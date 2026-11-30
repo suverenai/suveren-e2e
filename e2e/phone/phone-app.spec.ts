@@ -585,7 +585,7 @@ test.describe('stage D3: replace the recovery code on the phone', () => {
     await mail.getByRole('button', { name: 'Confirm the recovery' }).click();
     await expect(mail.getByRole('heading', { name: 'Done' })).toBeVisible();
 
-    await expect(page.getByText('Done. Your new recovery code works. The old one does not.')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('Done. Your new master code works. The old one does not.')).toBeVisible({ timeout: 20_000 });
     const state = await verifiedChain(stack, phone.person, root.did);
     expect(state.root_pub).toBe(b64uEncode((await rootKeyFromRecoveryCode(newCode)).publicKey));
     const rot = (await chainOf(stack, phone.person, root.did)).entries[2];

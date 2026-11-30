@@ -205,20 +205,20 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
   if (PASSWORD_CHECK) {
     const field = page.locator('#setup-password');
     await expect(field).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByRole('heading', { name: 'Your recovery code' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Your master code' })).toHaveCount(0);
     await shot(page, info, 'a-setup-password');
     await field.fill('not the unlock password');
     await page.getByTestId('setup-begin-password').click();
     await expect(page.getByRole('alert').first()).toBeVisible({ timeout: 30_000 });
     await expect(field).toBeVisible();
     await expect(field, 'the field is cleared after a try').toHaveValue('');
-    await expect(page.getByRole('heading', { name: 'Your recovery code' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Your master code' })).toHaveCount(0);
     await shot(page, info, 'a-setup-wrong-password');
     await field.fill(PASSWORD);
     await page.getByTestId('setup-begin-password').click();
   }
   // The recovery code on ONE screen.
-  await expect(page.getByRole('heading', { name: 'Your recovery code' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('heading', { name: 'Your master code' })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText('Touch the sensor')).toHaveCount(0);
   const code = page.locator('.recovery-code');
   await expect(code).toBeVisible();
