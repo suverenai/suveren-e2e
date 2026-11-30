@@ -152,6 +152,6 @@ describe.skipIf(!available)('first contact (real AS + gateway in simulation mode
     // The email simulator is installed but not activated here: named, with where to activate it.
     // gateway >= 0.35.1 calls the simulated mail "Email" (label "Test mailbox")
     expect(text).toMatch(/\*\*Available but not activated:\*\* [^\n]*\*\*Email( \(simulation\))?\*\*/);
-    expect(text).toMatch(/Never ask for, read or type the person's API key/);
+    expect(text).toMatch(/Never ask for, read or type the person's unlock password, recovery code, API key or any other password\./);
   });
 });
