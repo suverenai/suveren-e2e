@@ -21,12 +21,12 @@
  * because the gateway page refuses sign-in in a browser that says it is automated.
  */
 import { test, expect, type Page, type BrowserContext, type TestInfo } from '@playwright/test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { ProcessManager } from '../../src/helpers/process-manager';
-import { newSecret, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
+import { GW_DIR, newSecret, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
 import { http, show, stackFromEnv, type PhoneStack } from '../../src/helpers/phone-app';
 
 /**
@@ -45,6 +45,10 @@ test.skip(({ browserName }) => browserName !== 'chromium', 'the gateway page is 
 test.use({ launchOptions: { args: ['--disable-blink-features=AutomationControlled'] } });
 
 const PASSWORD = 'correct horse battery staple 42';
+// The password check key (gateway branch fix/small-code-fixes, no release yet): on a computer without Touch ID (not macOS, or
+// not Apple silicon: the gateway's own rule) set-up asks for the unlock password first.
+const PASSWORD_CHECK = existsSync(join(GW_DIR, 'apps', 'control-plane', 'src', 'lib', 'password-check.ts'))
+  && (process.platform !== 'darwin' || process.arch !== 'arm64');
 // Ports of the fresh gateways this file starts (not in any lane of the machine map, nor the phone suite's 19940–19944).
 const BASE_PORT = Number(process.env.HAP_E2E_SETUP_GW_BASE_PORT ?? 19950);
 
@@ -196,7 +200,24 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
   await page.getByLabel('Password again').fill(PASSWORD);
   await page.getByRole('button', { name: 'Set password' }).click();
 
-  // 4. No helper on this computer (CI): no Touch ID step. The recovery code on ONE screen.
+  // 4. No helper on this computer (CI): no Touch ID step. A gateway with the password check key (owner decision 2026-11-30)
+  //    asks for the unlock password where a Touch ID Mac asks for a touch: a wrong one keeps the step, the right one goes on.
+  if (PASSWORD_CHECK) {
+    const field = page.locator('#setup-password');
+    await expect(field).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('heading', { name: 'Your recovery code' })).toHaveCount(0);
+    await shot(page, info, 'a-setup-password');
+    await field.fill('not the unlock password');
+    await page.getByTestId('setup-begin-password').click();
+    await expect(page.getByRole('alert').first()).toBeVisible({ timeout: 30_000 });
+    await expect(field).toBeVisible();
+    await expect(field, 'the field is cleared after a try').toHaveValue('');
+    await expect(page.getByRole('heading', { name: 'Your recovery code' })).toHaveCount(0);
+    await shot(page, info, 'a-setup-wrong-password');
+    await field.fill(PASSWORD);
+    await page.getByTestId('setup-begin-password').click();
+  }
+  // The recovery code on ONE screen.
   await expect(page.getByRole('heading', { name: 'Your recovery code' })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText('Touch the sensor')).toHaveCount(0);
   const code = page.locator('.recovery-code');
