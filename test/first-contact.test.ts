@@ -146,7 +146,7 @@ describe.skipIf(!available)('first contact (real AS + gateway in simulation mode
     const r = await agent.callTool({ name: 'setup__get_guide', arguments: {} });
     const text = (r.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('\n');
     expect(r.isError).not.toBe(true);
-    expect(text).toContain('**Approvals:** every mandate and brief you propose waits until the person approves it under **Approvals** on the Suveren Gateway page, which they open themselves in their own browser. Tell them each time you propose one.');
+    expect(text).toContain('**Approvals:** every mandate and brief you propose waits until the person approves it under **Approvals** on the Suveren Gateway page, or in the Suveren app on their phone if they added one. Tell them each time you propose one.');
     expectNoPageAddress(agent.getInstructions() ?? '');
     expectNoPageAddress(text);
     // The email simulator is installed but not activated here: named, with where to activate it.
