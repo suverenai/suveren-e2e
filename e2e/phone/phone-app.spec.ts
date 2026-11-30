@@ -582,7 +582,7 @@ test.describe('stage D3: replace the recovery code on the phone', () => {
     await mail.goto(link.replace(/^https?:\/\/[^/]+/, stack.asUrl));
     await mail.getByRole('button', { name: 'Continue' }).click();
     await expect(mail.locator('.code')).toHaveText(confirmCode);
-    await mail.getByRole('button', { name: 'Confirm the recovery' }).click();
+    await mail.getByRole('button', { name: 'Replace your master code' }).click();
     await expect(mail.getByRole('heading', { name: 'Done' })).toBeVisible();
 
     await expect(page.getByText('Done. Your new master code works. The old one does not.')).toBeVisible({ timeout: 20_000 });
