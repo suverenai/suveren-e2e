@@ -317,7 +317,7 @@ runs two parallel legs and uploads logs per leg (`e2e-logs-device-keys-off`,
 gh workflow run e2e.yml -f as_ref=<branch> -f gateway_ref=<branch> -f device_keys=both
 ```
 
-Defaults are `main`, `main` and `off`. Dispatches for different refs run side
+Defaults are `main`, `main` and `both` (device keys are on in production; older gateways still run with them off). Dispatches for different refs run side
 by side; the same refs dispatched again replace the earlier run. The Authority
 Server applies its migrations when it starts, so a branch with new migrations
 needs nothing extra. `workflow_dispatch` runs the workflow file from the

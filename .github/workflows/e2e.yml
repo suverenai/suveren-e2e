@@ -47,12 +47,13 @@ on:
         # Quoted: bare on/off are YAML booleans, and GitHub then refused
         # device_keys=on as "not in the list of allowed values".
         options: ['off', 'on', 'both']
-        default: 'off'
+        # both: production runs with device keys on (since 2026-11-26); older gateways still run with them off.
+        default: 'both'
 
 # The refs are part of the group so dispatches for different branches run side
 # by side; the same refs dispatched again replace the earlier run.
 concurrency:
-  group: e2e-${{ github.ref }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.profiles_ref || 'main' }}-${{ github.event.inputs.device_keys || 'off' }}
+  group: e2e-${{ github.ref }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.profiles_ref || 'main' }}-${{ github.event.inputs.device_keys || 'both' }}
   cancel-in-progress: true
 
 jobs:
@@ -109,7 +110,7 @@ jobs:
         run: npm run test:offline
 
   # Turns the device_keys input into the list of legs. Every trigger other than
-  # a dispatch runs the single default leg (off).
+  # a dispatch runs both legs (off and on) in parallel.
   legs:
     name: Plan legs
     runs-on: ubuntu-24.04
@@ -119,7 +120,7 @@ jobs:
     steps:
       - id: plan
         env:
-          DEVICE_KEYS: ${{ github.event.inputs.device_keys || 'off' }}
+          DEVICE_KEYS: ${{ github.event.inputs.device_keys || 'both' }}
         run: |
           case "$DEVICE_KEYS" in
             off)  echo 'matrix={"device_keys":["off"]}' >> "$GITHUB_OUTPUT" ;;
