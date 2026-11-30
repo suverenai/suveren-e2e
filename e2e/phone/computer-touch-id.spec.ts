@@ -119,7 +119,7 @@ test.describe('turn on Touch ID for approvals on a computer set up without it (r
     await mail.goto(link.replace(/^https?:\/\/[^/]+/, stack.asUrl));
     await shot(mail, '2-email-link');
     await mail.getByRole('button', { name: 'Continue' }).click();
-    await expect(mail.getByText('Go back to the page your computer opened in this browser')).toBeVisible();
+    await expect(mail.getByText('Go back to the Suveren Gateway page in this browser')).toBeVisible();
     await shot(mail, '3-link-continued');
 
     // Back on the page the computer opened: it now shows what the change does and the six digits, then Confirm.
@@ -137,7 +137,7 @@ test.describe('turn on Touch ID for approvals on a computer set up without it (r
     const six = (await page.locator('.code').textContent())!.trim();
     expect(six).toMatch(/^\d{6}$/);
     await shot(page, '4-confirm-page');
-    await page.getByRole('button', { name: 'Confirm the recovery' }).click();
+    await page.getByRole('button', { name: 'Turn on Touch ID' }).click();
     await until('the loopback redirect', async () => callback ?? undefined, 20_000);
     expect(callback!.pathname).toBe('/recover/callback');
     expect(callback!.searchParams.get('state')).toBe(state);

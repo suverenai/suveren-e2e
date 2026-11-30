@@ -55,6 +55,11 @@ async function receiptCount(): Promise<number> {
   return (page as { tickets?: unknown[] }).tickets?.length ?? 0;
 }
 
+/** What the agent is told once the server ended the session, by the device-keys switch of this leg. */
+const ENDED = process.env.SUVEREN_DEVICE_KEYS === 'on'
+  ? /sign-in to \S+ has ended\. Nothing ran and the mandates are safe\. TELL THE USER: .*unlock it .*then press \*\*Connect\*\*/
+  : /LOCKED/;
+
 /** Sign in the way the gateway does: API key plus the gateway version header. */
 async function gatewaySignIn(key: string): Promise<{ token: string; expiresAt: number; maxAge: number }> {
   const res = await fetch(`${SP_URL}/api/auth/session`, {
@@ -181,7 +186,9 @@ describe('Gateway sign-in: 30 days, and a visible lock when it ends', () => {
     expect(result.isError, 'the write ran on an ended session').toBe(true);
     // The agent is told what happened and what the user must do, not
     // "Authentication required".
-    expect(text).toMatch(/LOCKED/);
+    // Device keys on (approved copy 2026-11-30): "sign-in to <host> has ended … unlock it …, then press Connect";
+    // device keys off: the older LOCKED text.
+    expect(text).toMatch(ENDED);
     expect(text.toLowerCase()).toMatch(/sign(ed)?[- ]?in|api key/);
     expect(text).not.toMatch(/Authentication required/);
     expect(await receiptCount(), 'a ticket was issued on an ended session').toBe(before);
@@ -190,6 +197,6 @@ describe('Gateway sign-in: 30 days, and a visible lock when it ends', () => {
   it('stays locked: the following call is refused the same way, without asking the server again', async () => {
     const result = await createContact('Still After Session End');
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toMatch(/LOCKED/);
+    expect(textOf(result)).toMatch(ENDED);
   }, 60_000);
 });
