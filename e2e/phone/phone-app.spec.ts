@@ -1191,6 +1191,9 @@ test.describe('the phone\'s home screen (Andreas 2026-11-23, shared pages 2026-1
     await cards.first().locator('.ob-head').click();
     await expect(cards.first().getByText(/^until .*\d{4}/)).toBeVisible({ timeout: 15_000 });
     await expect(cards.first().getByText(/today/i)).toHaveCount(0);
+    // The limits the person signed are shown (the phone checked them against the signed bounds), not the "on the computer" line.
+    await expect(cards.first().getByTestId('mandate-limits')).toBeVisible();
+    await expect(cards.first().getByTestId('mandate-limits-absent')).toHaveCount(0);
     const pathM = test.info().outputPath('home-1b-mandates.png');
     await phone.page.screenshot({ path: pathM, fullPage: true });
     await test.info().attach('home-1b-mandates', { path: pathM, contentType: 'image/png' });
