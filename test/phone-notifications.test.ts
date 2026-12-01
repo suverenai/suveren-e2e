@@ -9,8 +9,8 @@
  * Cases
  *   1. A waiting request sends one notification per phone that can read it; the payload is the id only, encrypted.
  *   2. A request this phone holds no wrap of sends nothing to it.
- *   3. Grouping (DEC-40): after three in ten minutes the next are held; ten minutes later one notification names them
- *      all (the Authority Server's clock is moved, the proposals are real).
+ *   3. Every waiting request notifies at once, however many came just before (owner decision 2026-12-01: the
+ *      Authority Server no longer holds notifications back; the phone groups them under one notice).
  *   4. A removed phone's subscription is deleted with it; a push service answering 410 deletes it too.
  *   5. Only a phone session may subscribe; an endpoint that is not a push service is refused.
  *   6. With the switch off every new route answers 404.
@@ -301,23 +301,14 @@ describe.skipIf(!available)('notifications to phones (step 15, real Authority Se
     expect(got).toHaveLength(0);
   });
 
-  it('3. after three in ten minutes the next are held; ten minutes later one notification names them all', async () => {
+  it('3. every waiting request notifies at once, however many came just before: nothing is held back', async () => {
     const p = await person('Burst');
     const s = await addPhone(p);
     const k = [s.phone.record.key_id];
-    const first: string[] = [];
     const filed = async () => { const r = await file(p, k); expect(r.status, JSON.stringify(r.json)).toBe(201); return r.id; };
-    for (let i = 0; i < 3; i++) first.push(await filed());
-    const held = [await filed(), await filed()];
-    expect(received(s)).toEqual(first.map((id) => ({ ids: [id] })));
-    try {
-      await clock.set(601);
-      got.length = 0;
-      const next = await filed();
-      expect(received(s)).toEqual([{ ids: [...held].sort().concat(next) }]);
-    } finally {
-      await clock.set(0);
-    }
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push(await filed());
+    expect(received(s)).toEqual(ids.map((id) => ({ ids: [id] })));
   });
 
   it('4a. a removed phone\'s subscription is deleted with it', async () => {
