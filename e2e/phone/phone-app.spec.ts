@@ -1218,8 +1218,9 @@ test.describe('the phone\'s home screen (Andreas 2026-11-23, shared pages 2026-1
     const sealed = await encryptProposalContent(content, readers);
     const prep = await http(stack.asUrl, 'POST', '/api/mandates/prepared', { token, body: { mandate_id: mandateId, mandate_version: 1, ciphertext: sealed.content.ciphertext, device_keys: sealed.content.encrypted_keys } });
     expect(prep.status, show(prep)).toBe(201);
+    // Back on Approvals the list is read again at once; the give then opens full screen by itself (no Refresh needed — a click on
+    // Refresh would race the panel that replaces the list).
     await phone.page.getByRole('tab', { name: 'Approvals' }).click();
-    await phone.page.getByRole('button', { name: 'Refresh' }).click();
     // The give opens full screen by itself (DEC-86); The panel's ✕ (Later) goes back to the list, where it is the one waiting row (the card's own Cancel button became this ✕ in the shared layout).
     const card = phone.page.getByTestId('give-card');
     await expect(card).toBeVisible({ timeout: 30_000 });
