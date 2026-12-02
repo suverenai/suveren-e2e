@@ -1155,7 +1155,7 @@ async function liveMandate(comp: Computer, o: { profileDir: string; bounds: Reco
 test.describe('the phone\'s home screen (Andreas 2026-11-23, shared pages 2026-12-01)', () => {
   test.skip(chromiumOnly, NO_VIRTUAL_AUTHENTICATOR);
 
-  test('nothing waiting: the gateway\'s empty text right under "Approvals"; the Mandates tab lists the gateway\'s titles and the end when opened', async ({ browser }) => {
+  test('nothing waiting: the gateway\'s empty text right under the tabs; the Mandates tab lists the gateway\'s titles and the end when opened', async ({ browser }) => {
     const phone = await joinedPhone(browser, 'Home Phone', 'Office Mac');
     const comp = phone.person;
     const setupTitle = 'Setup: calendar, master-data, charge, publish, customers, purchase, deploy, records, email, reporting, files, sales, invoicing';
@@ -1170,10 +1170,15 @@ test.describe('the phone\'s home screen (Andreas 2026-11-23, shared pages 2026-1
     await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
     const empty = phone.page.getByTestId('queue-empty');
     await expect(empty).toHaveText('Nothing waiting for you.', { timeout: 30_000 });
-    // Right under the page's heading; no mandate notes on the Approvals page.
+    // The phone shows no page title (the selected tab names the page); the heading stays for screen readers, 1 px big. The empty text sits
+    // right under the tabs. No mandate notes on the Approvals page.
     const heading = phone.page.getByRole('heading', { name: 'Approvals' });
-    const [hb, eb] = await Promise.all([heading.boundingBox(), empty.boundingBox()]);
-    expect(eb!.y).toBeGreaterThan(hb!.y);
+    await expect(heading).toHaveCount(1);
+    expect((await heading.boundingBox())!.width, 'the heading is not drawn on the phone').toBeLessThanOrEqual(2);
+    const navBox = (await phone.page.getByTestId('app-nav').boundingBox())!;
+    const eb = (await empty.boundingBox())!;
+    expect(eb.y).toBeGreaterThanOrEqual(navBox.y + navBox.height - 1);
+    expect(eb.y, 'right under the tabs').toBeLessThan(navBox.y + navBox.height + 160);
     await expect(phone.page.getByText(/was given on/)).toHaveCount(0);
     // The tabs are inside the screen, not above it.
     const tabs = await phone.page.getByTestId('app-nav').boundingBox();

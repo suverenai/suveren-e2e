@@ -257,8 +257,13 @@ test.describe.serial('Core objects — dashboard, tickets, approvals (real stack
     await page.waitForURL('**/tickets');
     await expect(page.locator('.ticket-obj-card').first()).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('area-filter')).toHaveCount(0);
-    await expect(page.locator('.ticket-obj-card').first().locator('.obj-line')).toContainText(area);
-    await expect(page.locator('.ticket-obj-card').first().locator('.obj-line')).toContainText('via CRM');
+    // The list card's first label is the area; the connector ("via CRM") shows only in the opened ticket.
+    const firstTicket = page.locator('.ticket-obj-card').first();
+    await expect(firstTicket.locator('.obj-line .ob-tag-area')).toContainText(area);
+    await expect(firstTicket.locator('.obj-line')).not.toContainText('via');
+    await expect(firstTicket.locator('.obj-line')).not.toContainText(/^Ticket\b/);
+    await firstTicket.locator('.ob-head').click();
+    await expect(firstTicket.getByTestId('ticket-connector')).toHaveText('via CRM');
 
     // Search: typing never blanks the page (2026-10-17: a ticket without
     // path/attestationHash threw), and it finds what the row shows.
