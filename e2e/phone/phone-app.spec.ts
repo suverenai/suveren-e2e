@@ -682,7 +682,7 @@ test.describe('stage D3: confirm a computer\'s change to a connector login on th
     ct[ct.length - 5] ^= 1;
     await db.query('update change_confirmations set ciphertext = $1 where request_id = $2', [ct.toString('base64url'), sent.requestId]);
     await openRequests(phone.page);
-    await expect(phone.page.getByTestId('list-empty')).toBeVisible({ timeout: 20_000 });
+    await expect(phone.page.getByTestId('queue-empty')).toBeVisible({ timeout: 20_000 });
     await expect(phone.page.getByTestId('change-card')).toHaveCount(0);
 
     // Signed by another key while naming this computer: refused.
@@ -904,7 +904,7 @@ test.describe('stage D3: give a mandate on the phone (plan 4.4 Transport, DEC-86
     const comp = phone.person;
     await phone.page.goto(stack.appUrl);
     await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
-    await expect(phone.page.getByRole('tab', { name: 'Requests' }).or(phone.page.getByRole('button', { name: 'Requests', exact: true })).first()).toBeVisible({ timeout: 20_000 });
+    await expect(phone.page.getByRole('tab', { name: 'Approvals' }).or(phone.page.getByRole('button', { name: 'Approvals', exact: true })).first()).toBeVisible({ timeout: 20_000 });
 
     // The computer prepares a give while the app is open (the gateway's `sendToPhone`).
     const chain = await chainOf(stack, comp, comp.root.did);
@@ -1009,7 +1009,7 @@ test.describe('stage D3: give a mandate on the phone (plan 4.4 Transport, DEC-86
     expect((await http(stack.asUrl, 'POST', '/api/mandates/prepared', { token, body: { mandate_id: mandateId, mandate_version: 1, ciphertext: sealed.content.ciphertext, device_keys: sealed.content.encrypted_keys } })).status).toBe(201);
     await phone.page.goto(stack.appUrl);
     await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
-    await expect(phone.page.getByRole('tab', { name: 'Requests' }).or(phone.page.getByRole('button', { name: 'Requests', exact: true })).first()).toBeVisible({ timeout: 20_000 });
+    await expect(phone.page.getByRole('tab', { name: 'Approvals' }).or(phone.page.getByRole('button', { name: 'Approvals', exact: true })).first()).toBeVisible({ timeout: 20_000 });
     await phone.page.waitForTimeout(3000);
     await expect(phone.page.getByTestId('give-card')).toHaveCount(0);
     await expect(phone.page.getByTestId('give-row')).toHaveCount(0);
@@ -1104,7 +1104,7 @@ test.describe('stage D3: change a mandate on the phone (mockup B1, DEC-90)', () 
     await seal(v.comp, v.token, v.state, { v: 2, mandate_id: v.mandateId, mandate_version: 2, scope: v.scope, intent: v.intent, give: { op: 'change', profile: v.profile, bounds: bounds2, payload: p2, place: { authorization_id: `authz_${randomUUID()}`, group_id: v.groupId, replaces: v.authz1, chain_dids: [v.comp.root.did] }, title: 'Quotes', prepared_at: nowSec(), previous } }, 2);
     await v.phone.page.reload();
     await v.phone.page.getByRole('button', { name: 'Open with a touch' }).click();
-    await expect(v.phone.page.getByRole('tab', { name: 'Requests' }).or(v.phone.page.getByRole('button', { name: 'Requests', exact: true })).first()).toBeVisible({ timeout: 20_000 });
+    await expect(v.phone.page.getByRole('tab', { name: 'Approvals' }).or(v.phone.page.getByRole('button', { name: 'Approvals', exact: true })).first()).toBeVisible({ timeout: 20_000 });
     await v.phone.page.waitForTimeout(3000);
     await expect(v.phone.page.getByTestId('give-card')).toHaveCount(0);
     const grants = await http(stack.asUrl, 'GET', `/api/mandates/${encodeURIComponent(v.mandateId)}/grants`, { token: v.token });
@@ -1114,8 +1114,8 @@ test.describe('stage D3: change a mandate on the phone (mockup B1, DEC-90)', () 
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
-// The phone's home screen (Andreas on his iPhone, 2026-11-23): Waiting holds only waiting items, the empty text sits right under
-// its heading, "Your mandates" shows the gateway's titles and the end as a date and time.
+// The phone's home screen: the gateway's pages and words (one UI for all devices, Andreas 2026-12-01). Approvals holds only waiting
+// items with the gateway's empty text right under its heading; Mandates is its own tab with the gateway's titles (Andreas 2026-11-23).
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 
 /** A live mandate of the computer's person, granted on the computer (its check) and signed by the Authority Server, as a gateway does. */
@@ -1152,10 +1152,10 @@ async function liveMandate(comp: Computer, o: { profileDir: string; bounds: Reco
   return { authorizationId, title: o.title };
 }
 
-test.describe('the phone\'s home screen (Andreas 2026-11-23)', () => {
+test.describe('the phone\'s home screen (Andreas 2026-11-23, shared pages 2026-12-01)', () => {
   test.skip(chromiumOnly, NO_VIRTUAL_AUTHENTICATOR);
 
-  test('nothing waiting: the empty text right under "Waiting for you", no notes there, "Your mandates" with the gateway\'s titles and the end as date and time', async ({ browser }) => {
+  test('nothing waiting: the gateway\'s empty text right under "Approvals"; the Mandates tab lists the gateway\'s titles and the end when opened', async ({ browser }) => {
     const phone = await joinedPhone(browser, 'Home Phone', 'Office Mac');
     const comp = phone.person;
     const setupTitle = 'Setup: calendar, master-data, charge, publish, customers, purchase, deploy, records, email, reporting, files, sales, invoicing';
@@ -1168,31 +1168,13 @@ test.describe('the phone\'s home screen (Andreas 2026-11-23)', () => {
 
     await phone.page.goto(stack.appUrl);
     await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
-    const own = phone.page.getByTestId('own-mandate');
-    await expect(own).toHaveCount(2, { timeout: 30_000 });
-    const empty = phone.page.getByTestId('list-empty');
-    await expect(empty).toHaveText('Nothing is waiting for you.');
-    // Right under the heading and its line: above "Your mandates", nothing between but the intro line.
-    const heading = phone.page.getByRole('heading', { name: 'Waiting for you' });
-    const section = phone.page.getByTestId('own-mandates');
-    const [hb, eb, sb] = await Promise.all([heading.boundingBox(), empty.boundingBox(), section.boundingBox()]);
+    const empty = phone.page.getByTestId('queue-empty');
+    await expect(empty).toHaveText('Nothing waiting for you.', { timeout: 30_000 });
+    // Right under the page's heading; no mandate notes on the Approvals page.
+    const heading = phone.page.getByRole('heading', { name: 'Approvals' });
+    const [hb, eb] = await Promise.all([heading.boundingBox(), empty.boundingBox()]);
     expect(eb!.y).toBeGreaterThan(hb!.y);
-    expect(eb!.y).toBeLessThan(sb!.y);
-    // No mandate notes under "Waiting for you" (between the heading and "Your mandates").
     await expect(phone.page.getByText(/was given on/)).toHaveCount(0);
-    // The titles are the gateway's, without "The mandate for"; the end is a date and time, never "today".
-    const titles = (await phone.page.getByTestId('own-mandate-title').allTextContents()).sort();
-    expect(titles).toEqual(gatewayTitles);
-    for (const u of await phone.page.getByTestId('own-mandate-until').allTextContents()) {
-      expect(u).toMatch(/^Active until .*\d{4}.*\d{1,2}:\d{2}/);
-      expect(u).not.toMatch(/today/i);
-    }
-    // "Your mandates" is a section heading: smaller than the screen's heading.
-    const sizes = await phone.page.evaluate(() => ({
-      h1: parseFloat(getComputedStyle(document.querySelector('.device-screen h1')!).fontSize),
-      h2: parseFloat(getComputedStyle(document.querySelector('[data-testid="own-mandates"] h2')!).fontSize),
-    }));
-    expect(sizes.h2).toBeLessThan(sizes.h1);
     // The tabs are inside the screen, not above it.
     const tabs = await phone.page.getByTestId('app-nav').boundingBox();
     expect(tabs!.y).toBeGreaterThanOrEqual(0);
@@ -1200,7 +1182,23 @@ test.describe('the phone\'s home screen (Andreas 2026-11-23)', () => {
     await phone.page.screenshot({ path, fullPage: true });
     await test.info().attach('home-1-nothing-waiting', { path, contentType: 'image/png' });
 
-    // A mandate to give waits: it is the waiting item, the empty text is gone, and it sits above "Your mandates".
+    // Mandates: the gateway's page, the gateway's titles (without "The mandate for"); opened, the end is a date.
+    await phone.page.getByRole('tab', { name: 'Mandates' }).click();
+    const cards = phone.page.getByTestId('mandate-card');
+    await expect(cards).toHaveCount(2, { timeout: 30_000 });
+    const titles = (await cards.locator('.ob-title').allTextContents()).sort();
+    expect(titles).toEqual(gatewayTitles);
+    await cards.first().locator('.ob-head').click();
+    await expect(cards.first().getByText(/^until .*\d{4}/)).toBeVisible({ timeout: 15_000 });
+    await expect(cards.first().getByText(/today/i)).toHaveCount(0);
+    // The limits the person signed are shown (the phone checked them against the signed bounds), not the "on the computer" line.
+    await expect(cards.first().getByTestId('mandate-limits')).toBeVisible();
+    await expect(cards.first().getByTestId('mandate-limits-absent')).toHaveCount(0);
+    const pathM = test.info().outputPath('home-1b-mandates.png');
+    await phone.page.screenshot({ path: pathM, fullPage: true });
+    await test.info().attach('home-1b-mandates', { path: pathM, contentType: 'image/png' });
+
+    // A mandate to give waits: it is the waiting item and the empty text is gone.
     const state = await verifiedChain(stack, comp, comp.root.did);
     const chain = await chainOf(stack, comp, comp.root.did);
     const token = await sessionFor(stack, comp.root, comp.dev, chain.head);
@@ -1223,16 +1221,16 @@ test.describe('the phone\'s home screen (Andreas 2026-11-23)', () => {
     const sealed = await encryptProposalContent(content, readers);
     const prep = await http(stack.asUrl, 'POST', '/api/mandates/prepared', { token, body: { mandate_id: mandateId, mandate_version: 1, ciphertext: sealed.content.ciphertext, device_keys: sealed.content.encrypted_keys } });
     expect(prep.status, show(prep)).toBe(201);
-    await phone.page.getByRole('button', { name: 'Refresh' }).click();
+    // Back on Approvals the list is read again at once; the give then opens full screen by itself (no Refresh needed — a click on
+    // Refresh would race the panel that replaces the list).
+    await phone.page.getByRole('tab', { name: 'Approvals' }).click();
     // The give opens full screen by itself (DEC-86); The panel's ✕ (Later) goes back to the list, where it is the one waiting row (the card's own Cancel button became this ✕ in the shared layout).
     const card = phone.page.getByTestId('give-card');
     await expect(card).toBeVisible({ timeout: 30_000 });
     await phone.page.getByTestId('approval-later').click();
     const row = phone.page.getByTestId('give-row');
     await expect(row).toBeVisible({ timeout: 15_000 });
-    await expect(phone.page.getByTestId('list-empty')).toHaveCount(0);
-    const [rb, sb2] = await Promise.all([row.boundingBox(), phone.page.getByTestId('own-mandates').boundingBox()]);
-    expect(rb!.y).toBeLessThan(sb2!.y);
+    await expect(phone.page.getByTestId('queue-empty')).toHaveCount(0);
     const path2 = test.info().outputPath('home-2-one-waiting.png');
     await phone.page.screenshot({ path: path2, fullPage: true });
     await test.info().attach('home-2-one-waiting', { path: path2, contentType: 'image/png' });
