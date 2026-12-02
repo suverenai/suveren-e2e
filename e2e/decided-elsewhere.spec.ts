@@ -9,7 +9,7 @@
  *
  *   E1  the card is open; the same proposal is approved elsewhere: the card is gone in under 10 s; exactly one ticket, one execution.
  *   E2  a second Approve on the now stale card is refused (the Authority Server refuses it, nothing is weakened); the page says
- *       "Already decided on another device. Nothing changed here." and keeps it on screen after the card closed; still one ticket,
+ *       "This request was already decided, or it ran out. Nothing changed here." and keeps it on screen after the card closed; still one ticket,
  *       one execution.
  *
  * Not covered here: a gateway with device keys (its decision goes through /device-decision and answers 409 proposal_not_pending; the
@@ -25,7 +25,7 @@ import {
   spApiAttest, latestProfileId, waitForPageGate } from './fixtures';
 import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 
-const NOTICE = 'Already decided on another device. Nothing changed here.'; // approved 2026-12-02
+const NOTICE = 'This request was already decided, or it ran out. Nothing changed here.'; // approved 2026-12-02 (B)
 const CUSTOMERS_PROFILE = latestProfileId('customers');
 const KEY_ORDER = ['profile', 'read_access', 'export_access', 'write_daily_max', 'delete_daily_max', 'setup_daily_max'];
 const SCOPE = { contact_type: 'customer' };
