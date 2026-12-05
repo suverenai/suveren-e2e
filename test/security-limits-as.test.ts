@@ -7,25 +7,24 @@
  *  - email@0.12 makes `send_daily_max` required: a mandate without it cannot be created.
  *
  * Needs hap-profiles with calendar@0.7 and email@0.12 (the `sec/limits` branch until it is merged):
- * point HAP_E2E_PROFILES_DIR at it. Skipped, loudly, when the checkout lacks them.
+ * point HAP_E2E_PROFILES_DIR at it. Skipped, loudly, when the checkout lacks them, and FAILED when CI or
+ * E2E_REQUIRE_NEW_PROFILES=1 is set (src/helpers/new-profiles.ts).
  *
  * NOT RUN when written: the full suite was held back for the central run.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
 import { hashGateContent, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, PROFILE_0520, profileHashFor, executionContextHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { newProfilesAvailable } from '../src/helpers/new-profiles.js';
 
 const SP_PORT = e2ePort(15262);
 const SP_URL = `http://localhost:${SP_PORT}`;
 
-const available = existsSync(join(PROFILES_DIR, 'calendar', '0.7.profile.json')) && existsSync(join(PROFILES_DIR, 'email', '0.12.profile.json'));
-if (!available) console.warn('[SECURITY LIMITS E2E] SKIPPED — needs hap-profiles calendar@0.7 and email@0.12 (set HAP_E2E_PROFILES_DIR to the sec/limits checkout).');
+const available = newProfilesAvailable('security-limits-as');
 
 const CAL07 = PROFILE_0520.calendar;
 const CAL06 = PROFILE_V07.calendar;

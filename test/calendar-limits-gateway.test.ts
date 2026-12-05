@@ -11,15 +11,14 @@
  *
  * CREDENTIAL-GATED like calendar-read.test.ts: needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and
  * GOOGLE_CALENDAR_REFRESH_TOKEN, and hap-profiles with calendar@0.7 (HAP_E2E_PROFILES_DIR). There is no practice
- * calendar. NOT RUN when written: it has never been run, not even with credentials.
+ * calendar. The missing-credentials skip prints a warning; a missing new-profiles checkout FAILS when CI or
+ * E2E_REQUIRE_NEW_PROFILES=1 is set (src/helpers/new-profiles.ts). NOT RUN when written: it has never been run, not even with credentials.
  *
  * Not tested here, and why: the AI sending `duration_minutes` is NOT refused as an unknown argument. The gateway
  * removes the argument from the tool schema the AI sees and overwrites it with the computed value; the property
  * that matters (the stated number is never trusted) is the second refusal below.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
@@ -29,11 +28,15 @@ import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, PROFILE_0520, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { newProfilesAvailable } from '../src/helpers/new-profiles.js';
 
 const CLIENT_ID = process.env.GOOGLE_CLIENT_ID ?? '';
 const CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET ?? '';
 const REFRESH_TOKEN = process.env.GOOGLE_CALENDAR_REFRESH_TOKEN ?? '';
-const HAS_CAL = !!(CLIENT_ID && CLIENT_SECRET && REFRESH_TOKEN) && existsSync(join(PROFILES_DIR, 'calendar', '0.7.profile.json'));
+const HAS_PROFILES = newProfilesAvailable('calendar-limits-gateway');
+const HAS_CREDENTIALS = !!(CLIENT_ID && CLIENT_SECRET && REFRESH_TOKEN);
+if (HAS_PROFILES && !HAS_CREDENTIALS) console.warn('[calendar-limits-gateway] SKIPPED — needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_CALENDAR_REFRESH_TOKEN (no practice calendar exists). Nothing in this file was tested.');
+const HAS_CAL = HAS_PROFILES && HAS_CREDENTIALS;
 
 const SP_PORT = e2ePort(17282);
 const GW_PORT = e2ePort(17283);
@@ -115,6 +118,8 @@ describe.skipIf(!HAS_CAL)('a delete under calendar@0.6 and under calendar@0.7 wi
     await grant(CAL07, KEYS_07, { profile: CAL07, booking_daily_max: 5, delete_daily_max: 0, booking_duration_max: 60, lookahead_days_max: 30 });
     const r = await call('calendar__delete_event', { eventId: 'does-not-exist-e2e' });
     expect(r.isError, r.text).toBe(true);
+    // The gateway's own refusal for a limit of 0, naming the limit and the action: not any error, and not the 0.6 text.
+    expect(r.text).toMatch(/delete_daily_max is 0 — this mandate does not allow "delete"/);
     expect(r.text).not.toMatch(/too old to cover/);
   }, 90_000);
 });
@@ -127,7 +132,10 @@ describe.skipIf(!HAS_CAL)('event times are computed from start and end (the cale
     const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
     const r = await create(`${future}T09:00:00+01:00`, `${future}T14:00:00+01:00`, { duration_minutes: 1 });
     expect(r.isError, r.text).toBe(true);
-    expect(r.text).toMatch(/booking_duration_max|duration|limit/i);
+    // The booking-duration limit refused it (the length was computed from start and end: 300 minutes against 60) ...
+    expect(r.text).toMatch(/booking_duration_max/);
+    // ... and it is neither an unknown-argument error nor the "times are unclear" refusal.
+    expect(r.text).not.toMatch(/unknown|unexpected|unrecognized|invalid argument|times are unclear/i);
   }, 60_000);
 
   it('a time without a UTC offset is refused before any ticket', async () => {
