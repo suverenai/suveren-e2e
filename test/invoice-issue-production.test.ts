@@ -42,6 +42,7 @@ import { ControlPlaneClient, GW_DIR, PROFILES_DIR } from '../src/helpers/gateway
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 const AS_PORT = e2ePort(19910);
 const MCP_PORT = e2ePort(19911);
@@ -173,7 +174,7 @@ async function grant(profileId: string, keys: string[], bounds: Record<string, u
 
 function erpCli(...args: string[]): string {
   const dataDir = pm.getDataDir();
-  const bin = join(dataDir, 'integrations', 'node_modules', '@humanagencyp', 'erp-mcp', 'dist', 'index.js');
+  const bin = connectorFile(dataDir, '@humanagencyp/erp-mcp', 'dist', 'index.js');
   const env: NodeJS.ProcessEnv = { ...process.env, HAP_DATA_DIR: dataDir, ERP_MODE: 'live', ERP_LIVE_ADAPTER: 'local', ERP_LIVE_COMPANY_FILE: COMPANY_FILE };
   delete env.DATABASE_URL;
   return execFileSync('node', [bin, ...args], { env, encoding: 'utf8' });

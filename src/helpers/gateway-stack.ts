@@ -68,6 +68,12 @@ export interface StackOptions {
   secret: string;
   /** Sets SUVEREN_AS_URL. Omit to exercise saved-config / default resolution. */
   asUrl?: string;
+  /**
+   * The gateway runs only connectors it ships a manifest for (`/internal/add-integration` builds the entry from the manifest). The
+   * suites add their own fixture connectors, so by default the stack sets SUVEREN_ALLOW_CUSTOM_CONNECTORS=1. `strictConnectors: true`
+   * leaves it off: the gateway as installed (see test/connector-manifest-only.test.ts).
+   */
+  strictConnectors?: boolean;
   /** Applied last, e.g. NODE_EXTRA_CA_CERTS for an AS behind an internal CA. */
   extraEnv?: Record<string, string>;
 }
@@ -112,6 +118,8 @@ export function stackEnv(o: StackOptions): NodeJS.ProcessEnv {
     SUVEREN_INTEGRATIONS_DIR: join(o.dataDir, 'integrations'),
     ...npmLimits(),
   });
+  delete env.SUVEREN_ALLOW_CUSTOM_CONNECTORS;
+  if (!o.strictConnectors) env.SUVEREN_ALLOW_CUSTOM_CONNECTORS = '1';
   if (o.asUrl) env.SUVEREN_AS_URL = o.asUrl;
   Object.assign(env, o.extraEnv ?? {});
   return env;

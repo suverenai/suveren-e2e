@@ -41,6 +41,7 @@ import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 const AS_PORT = e2ePort(19800);
 const CP_PORT = e2ePort(19801);
@@ -132,7 +133,7 @@ async function approvalPreviewText(): Promise<{ status: string | null; text: str
 }
 
 function erpCli(extraEnv: Record<string, string>, ...args: string[]): string {
-  const bin = join(dataDir, 'integrations', 'node_modules', '@humanagencyp', 'erp-mcp', 'dist', 'index.js');
+  const bin = connectorFile(dataDir, '@humanagencyp/erp-mcp', 'dist', 'index.js');
   const env: NodeJS.ProcessEnv = { ...process.env, HAP_DATA_DIR: dataDir, ...extraEnv };
   delete env.DATABASE_URL;
   return execFileSync('node', [bin, ...args], { env, encoding: 'utf8' });

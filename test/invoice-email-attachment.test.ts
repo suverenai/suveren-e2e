@@ -59,6 +59,7 @@ import { ControlPlaneClient, GW_DIR, PROFILES_DIR } from '../src/helpers/gateway
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 const AS_PORT = e2ePort(19910);
 const MCP_PORT = e2ePort(19911);
@@ -222,7 +223,7 @@ function emailBounds(profileId: string) {
 
 function erpCli(...args: string[]): string {
   const dataDir = pm.getDataDir();
-  const bin = join(dataDir, 'integrations', 'node_modules', '@humanagencyp', 'erp-mcp', 'dist', 'index.js');
+  const bin = connectorFile(dataDir, '@humanagencyp/erp-mcp', 'dist', 'index.js');
   const env: NodeJS.ProcessEnv = { ...process.env, HAP_DATA_DIR: dataDir, ERP_COMPANY_FILE: COMPANY_FILE };
   delete env.DATABASE_URL;
   return execFileSync('node', [bin, ...args], { env, encoding: 'utf8' });
@@ -274,7 +275,7 @@ describe.skipIf(!available)('Issue an invoice, then email it as an attachment (s
     writeFileSync(COMPANY_FILE, JSON.stringify(COMPANY_DATA, null, 2));
     erpCli('export');
 
-    const mailBin = join(pm.getDataDir(), 'integrations', 'node_modules', '@humanagencyp', 'email-mcp', 'dist', 'index.js');
+    const mailBin = connectorFile(pm.getDataDir(), '@humanagencyp/email-mcp', 'dist', 'index.js');
     const mailEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'DATABASE_URL') mailEnv[k] = v;
     mailbox = new Client({ name: 'operator-mailbox', version: '1.0.0' }, { capabilities: {} });

@@ -54,6 +54,7 @@ import {
   sha256, wav, webm, webp, xlsx, zip,
 } from '../src/helpers/file-fixtures.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile, connectorPackageDir } from '../src/helpers/connector-path.js';
 
 // 19970–19979 belong to this file.
 const AS_PORT = e2ePort(19970);
@@ -131,7 +132,7 @@ function overwriteStoreFile(path: string, bytes: Buffer) {
 }
 
 function connectorEntry(pkg: string, bin: string): string {
-  const dir = join(pm.getDataDir(), 'integrations', 'node_modules', ...pkg.split('/'));
+  const dir = connectorPackageDir(pm.getDataDir(), pkg);
   const pj = readJson(join(dir, 'package.json'));
   expect(pj, `${pkg} is not installed under the gateway's integrations dir`).toBeTruthy();
   const rel = typeof pj.bin === 'string' ? pj.bin : pj.bin?.[bin];
@@ -906,7 +907,7 @@ describe.skipIf(!available)('Files connector (real AS + gateway + files-mcp + pr
         const sha = sha256(original);
         const id = randomUUID();
         writeFileSync(join(storeDir(), id), original, { mode: 0o444 });
-        const nodeRequire = createRequire(join(pm.getDataDir(), 'integrations', 'node_modules', '@humanagencyp', 'files-mcp', 'package.json'));
+        const nodeRequire = createRequire(connectorFile(pm.getDataDir(), '@humanagencyp/files-mcp', 'package.json'));
         const Database = nodeRequire('better-sqlite3');
         const db = new Database(join(pm.getDataDir(), 'files.db'));
         db.prepare('INSERT INTO files (id, filename, content_type, bytes, sha256, created_at, ticket_id, warnings) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)')

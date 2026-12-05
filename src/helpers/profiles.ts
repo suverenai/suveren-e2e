@@ -36,6 +36,13 @@ export const PROFILE_V07 = {
   delegation: 'github.com/humanagencyprotocol/hap-profiles/delegation@0.3',
 } as const;
 
+/** The versions gateway 0.52.0 needs (hap-profiles `sec/limits` until it is merged): a delete limit on calendar and publish, a required send limit on email. */
+export const PROFILE_0520 = {
+  calendar: 'github.com/humanagencyprotocol/hap-profiles/calendar@0.7',
+  publish: 'github.com/humanagencyprotocol/hap-profiles/publish@0.10',
+  email: 'github.com/humanagencyprotocol/hap-profiles/email@0.12',
+} as const;
+
 interface ProfilesIndex {
   profiles: Record<string, string>;
 }

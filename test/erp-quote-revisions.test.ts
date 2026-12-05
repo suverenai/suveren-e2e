@@ -35,6 +35,7 @@ import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 const SP_PORT = e2ePort(17365);
 const GW_PORT = e2ePort(17395);
@@ -94,7 +95,7 @@ function erpCli(...args: string[]): string {
 
 function erpCliWith(extraEnv: Record<string, string>, ...args: string[]): string {
   const dataDir = pm.getDataDir();
-  const bin = join(dataDir, 'integrations', 'node_modules', '@humanagencyp', 'erp-mcp', 'dist', 'index.js');
+  const bin = connectorFile(dataDir, '@humanagencyp/erp-mcp', 'dist', 'index.js');
   const env: NodeJS.ProcessEnv = { ...process.env, HAP_DATA_DIR: dataDir, ...extraEnv };
   delete env.DATABASE_URL;
   return execFileSync('node', [bin, ...args], { env, encoding: 'utf8' });

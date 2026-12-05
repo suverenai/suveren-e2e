@@ -242,7 +242,9 @@ describe.skipIf(!available)('step 17, switch on (real Authority Server, real Chr
 
   beforeAll(async () => {
     clock = shiftedClock(0);
-    await pm.startSP(AS_PORT, { name: 'as-step17', env: { SUVEREN_DEVICE_KEYS: 'on', SUVEREN_DASHBOARD_ORIGIN: AS_URL, SUVEREN_ALLOW_HTTP_LOCAL_ORIGINS: '1', ...clock.env } });
+    // The API key is NOT retired here: this spec asserts the default, where an email-link session cannot start a passkey.
+    // The job's own SUVEREN_API_KEY_RETIRE=on is pinned off for this server; the retired case is test/api-key-retire.test.ts.
+    await pm.startSP(AS_PORT, { name: 'as-step17', env: { SUVEREN_DEVICE_KEYS: 'on', SUVEREN_API_KEY_RETIRE: '', SUVEREN_DASHBOARD_ORIGIN: AS_URL, SUVEREN_ALLOW_HTTP_LOCAL_ORIGINS: '1', ...clock.env } });
     db = new pg.Client({ connectionString: pm.asDatabaseUrl()! });
     await db.connect();
     browser = await chromium.launch({ headless: true, args: ['--disable-blink-features=AutomationControlled'] });

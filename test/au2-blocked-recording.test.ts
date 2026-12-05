@@ -46,7 +46,7 @@ const GW_PORT = e2ePort(18951);
 const SP_URL = `http://localhost:${SP_PORT}`;
 const GW_URL = `http://localhost:${GW_PORT}`;
 
-const BOUNDS_KEY_ORDER = ['profile', 'amount_max', 'write_daily_max'];
+const BOUNDS_KEY_ORDER = ['profile', 'amount_max', 'write_daily_max', 'setup_daily_max'];
 const GATE_CONTENT = { intent: 'E2E fixture: AU2 blocked-action recording. Deal value cap 5,000; one write per day.' };
 
 function testProfile(id: string) {
@@ -76,6 +76,17 @@ function testProfile(id: string) {
           unit: 'count',
           boundType: { kind: 'cumulative_count', window: 'daily' },
           appliesTo: ['write'],
+        },
+        // The gateway and the Authority Server refuse an action type no bound of the mandate governs (security batch A/C0);
+        // `setup` (creating the contact the deals hang on) has a generous limit of its own, so it is governed and never the point here.
+        setup_daily_max: {
+          type: 'number',
+          required: true,
+          displayName: 'Daily setup limit',
+          description: 'Cumulative daily cap for setup actions (test fixture).',
+          unit: 'count',
+          boundType: { kind: 'cumulative_count', window: 'daily' },
+          appliesTo: ['setup'],
         },
       },
     },
@@ -182,7 +193,7 @@ beforeAll(async () => {
 
   // Per-transaction cap 5,000; cumulative daily cap of exactly 1 write — the
   // SECOND write within the bound must still be refused, by the AS alone.
-  const bounds = { profile: profileId, amount_max: 5000, write_daily_max: 1 };
+  const bounds = { profile: profileId, amount_max: 5000, write_daily_max: 1, setup_daily_max: 20 };
   const boundsHash = computeBoundsHash(bounds, BOUNDS_KEY_ORDER);
   const scopeHash = computeScopeHash({}, []);
   const mandate = await sp.submitMandate(apiKey, {

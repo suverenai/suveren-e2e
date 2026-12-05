@@ -301,6 +301,8 @@ async function startServersInner(): Promise<void> {
       SUVEREN_DATA_DIR: dataDir,
       ...npmLimits(),
       SUVEREN_INTERNAL_SECRET: INTERNAL_SECRET,
+      // The specs add their own fixture connectors; the installed gateway runs only shipped manifests.
+      SUVEREN_ALLOW_CUSTOM_CONNECTORS: '1',
       // Its own control plane. Without this the MCP server falls back to the
       // default 3402 — on a developer machine that is the running dev gateway,
       // so encrypt/decrypt and every other MCP→CP call went to the wrong one.

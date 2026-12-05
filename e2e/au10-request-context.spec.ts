@@ -47,6 +47,7 @@ import { randomUUID } from 'node:crypto';
 import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCREENSHOT_DIR = join(__dirname, '..', 'test-results', 'au10');
@@ -496,7 +497,7 @@ test.describe.serial('AU10: request and customer history on the approval card (r
     // push, sign-in), so "down" here is a CRM that cannot start: its
     // installed package is moved away, then the running process is stopped.
     // The registration stays — installed, but not reachable.
-    const pkg = join(gatewayDataDir(), 'integrations', 'node_modules', '@humanagencyp', 'crm-mcp');
+    const pkg = connectorFile(gatewayDataDir(), '@humanagencyp/crm-mcp');
     renameSync(pkg, `${pkg}.broken`);
     try {
     const stop = await fetch(`${GW_MCP_URL}/internal/stop-all-running`, {
