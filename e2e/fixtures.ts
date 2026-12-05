@@ -188,10 +188,10 @@ export async function startServers(): Promise<void> {
 }
 
 /** Spawn as its own process group (so stopServers reaches forked workers) and track it. */
-function launch(name: string, command: string, args: string[], options: Parameters<typeof spawn>[2]): ChildProcess {
+function launch(name: string, command: string, args: string[], options: Parameters<typeof spawn>[2], outlivesThisProcess = false): ChildProcess {
   const proc = spawn(command, args, { ...options, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
   processes.push(proc);
-  trackProcess(proc, name, `${command} ${args.join(' ')}`);
+  trackProcess(proc, name, `${command} ${args.join(' ')}`, { outlivesThisProcess });
   return proc;
 }
 
@@ -199,9 +199,27 @@ function launch(name: string, command: string, args: string[], options: Paramete
  * Start the gateway's two halves (MCP server, then control plane) on the shared data folder. Called once by the global setup, and
  * again by `startOverForAnotherAccount` once the data has been moved aside.
  */
-async function launchGateway(): Promise<void> {
+async function launchGateway(outlivesThisProcess = false): Promise<void> {
   const dataDir = gatewayDataDir();
   const ERP_COMPANY_FILE = join(dataDir, 'erp-company.json');
+  // Written at every start: a start over for another account moves the data folder's files aside, this one with them.
+  // AU8 (temp/briefs/au8-brief.md) — a company file for the erp connector's
+  // own ERP_COMPANY_FILE mechanism: any command seeds it into the (otherwise
+  // empty, since erp-mcp 0.4.0) local database on first open, with NO
+  // mandate/ticket needed (same technique hap-e2e's
+  // test/erp-quote-revisions.test.ts uses, via erp-mcp's own CLI, instead
+  // applied to the shared Playwright gateway). No other spec here activates
+  // ERP, so this is additive — nothing else is affected.
+  writeFileSync(ERP_COMPANY_FILE, JSON.stringify({
+    name: 'AU8 E2E Co', currency: 'EUR',
+    items: [
+      { id: 'item-1', sku: 'KB-4410', name: 'Keilriemen SPB 2000', unit: 'pcs', list_price: 38.5, stock: 40 },
+    ],
+    customers: [
+      { id: 'cust-1', name: 'Steiner Landtechnik GmbH', email: 'einkauf@steiner-landtechnik.example', country: 'AT', credit_limit: 10000, open_balance: 1200, payment_terms: 'NET30' },
+    ],
+  }));
+
   // Start gateway MCP server
   const mcp = launch('mcp', 'node', ['apps/mcp-server/dist/http.mjs'], {
     cwd: GW_DIR,
@@ -228,7 +246,7 @@ async function launchGateway(): Promise<void> {
       // seeds this company into its empty database on first open.
       ERP_COMPANY_FILE,
     },
-  });
+  }, outlivesThisProcess);
   pipe(mcp, 'MCP');
   await waitFor(`${GW_MCP_URL}/health`, 30_000);
   console.error('[E2E] MCP ready.');
@@ -247,7 +265,7 @@ async function launchGateway(): Promise<void> {
       HAP_UI_DIST: join(GW_DIR, 'apps/ui/dist'), // still HAP_-prefixed in v0.4
       ...simulationEnv(),
     },
-  });
+  }, outlivesThisProcess);
   pipe(cp, 'CP');
   await waitFor(`${GW_URL}/health`, 15_000);
   console.error('[E2E] Control plane ready.');
@@ -327,24 +345,6 @@ async function startServersInner(): Promise<void> {
     if (preinstalled) cpSync(preinstalled, join(dataDir, 'integrations'), { recursive: true });
   }
 
-  // AU8 (temp/briefs/au8-brief.md) — a company file for the erp connector's
-  // own ERP_COMPANY_FILE mechanism: any command seeds it into the (otherwise
-  // empty, since erp-mcp 0.4.0) local database on first open, with NO
-  // mandate/ticket needed (same technique hap-e2e's
-  // test/erp-quote-revisions.test.ts uses, via erp-mcp's own CLI, instead
-  // applied to the shared Playwright gateway). No other spec here activates
-  // ERP, so this is additive — nothing else is affected.
-  const ERP_COMPANY_FILE = join(dataDir, 'erp-company.json');
-  writeFileSync(ERP_COMPANY_FILE, JSON.stringify({
-    name: 'AU8 E2E Co', currency: 'EUR',
-    items: [
-      { id: 'item-1', sku: 'KB-4410', name: 'Keilriemen SPB 2000', unit: 'pcs', list_price: 38.5, stock: 40 },
-    ],
-    customers: [
-      { id: 'cust-1', name: 'Steiner Landtechnik GmbH', email: 'einkauf@steiner-landtechnik.example', country: 'AT', credit_limit: 10000, open_balance: 1200, payment_terms: 'NET30' },
-    ],
-  }));
-
   await launchGateway();
 
   // Register test users
@@ -364,6 +364,8 @@ export function gatewayDataDir(): string {
 }
 
 export async function stopServers(): Promise<void> {
+  // The halves started since by a start over are not in `processes`.
+  await stopGatewayHalves().catch(() => undefined);
   // Whole process groups, SIGCONT first (as-frozen-retry freezes the AS with
   // SIGSTOP), waiting until nothing of them is left.
   for (const proc of [...processes].reverse()) await stopTracked(proc, 3_000);
@@ -503,13 +505,8 @@ export async function waitForPageGate(page: Page, timeout = 30_000): Promise<voi
   }, undefined, { timeout });
 }
 
-/**
- * A person who wants this gateway for another account starts it over on the computer (`suveren-gateway reset-data`): the data is
- * moved aside, never deleted, and the gateway starts empty. The page no longer wipes it (security batch, "no wipe over HTTP").
- * This does the same for the shared test gateway, with the gateway's own code: stop both halves, let `applyPendingReset`
- * (bundle/lib/reset-pending.mjs, what the supervisor runs at start) move the data aside, start both again.
- */
-async function startOverForAnotherAccount(): Promise<void> {
+/** Stop the gateway's two halves as the pid records name them (the ones the global setup started, or the ones started since). */
+async function stopGatewayHalves(): Promise<void> {
   const dir = process.env.HAP_E2E_PID_DIR;
   if (!dir) throw new Error('no pid directory: the gateway was not started by this harness');
   for (const f of readdirSync(dir)) {
@@ -520,6 +517,16 @@ async function startOverForAnotherAccount(): Promise<void> {
       untrack(rec.pid);
     }
   }
+}
+
+/**
+ * A person who wants this gateway for another account starts it over on the computer (`suveren-gateway reset-data`): the data is
+ * moved aside, never deleted, and the gateway starts empty. The page no longer wipes it (security batch, "no wipe over HTTP").
+ * This does the same for the shared test gateway, with the gateway's own code: stop both halves, let `applyPendingReset`
+ * (bundle/lib/reset-pending.mjs, what the supervisor runs at start) move the data aside, start both again.
+ */
+async function startOverForAnotherAccount(): Promise<void> {
+  await stopGatewayHalves();
   const reset = await import(pathToFileURL(join(GW_DIR, 'bundle', 'lib', 'reset-pending.mjs')).href) as {
     writeResetMarker: (dataDir: string) => void;
     applyPendingReset: (dataDir: string) => { moved?: boolean; failed?: string };
@@ -527,7 +534,7 @@ async function startOverForAnotherAccount(): Promise<void> {
   reset.writeResetMarker(gatewayDataDir());
   const done = reset.applyPendingReset(gatewayDataDir());
   if (!done.moved) throw new Error(`the gateway data could not be moved aside: ${done.failed ?? 'no reset was pending'}`);
-  await launchGateway();
+  await launchGateway(true); // started by a worker: it must outlive that worker, which Playwright replaces after a failed test
 }
 
 export async function signInToGateway(page: Page, apiKey: string): Promise<void> {

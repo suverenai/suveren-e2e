@@ -126,11 +126,14 @@ function installHooks(): void {
  * Register a spawned child. Spawn it with `detached: true` so the group
  * (pgid === pid) can be signalled as a whole.
  */
-export function trackProcess(proc: ChildProcess, name: string, cmd: string): void {
+export function trackProcess(proc: ChildProcess, name: string, cmd: string, opts: { outlivesThisProcess?: boolean } = {}): void {
   if (!proc.pid) return;
   const pid = proc.pid;
   installHooks();
-  live.set(pid, { pid, name, cmd });
+  // A server that a Playwright WORKER starts for the whole run (the shared gateway, started over for another account) must
+  // outlive that worker: Playwright replaces the worker after a failed test, and the exit hook would take the gateway with it.
+  // It is still recorded, so the end-of-run check and the teardown find it.
+  if (!opts.outlivesThisProcess) live.set(pid, { pid, name, cmd });
   const file = recordPath(pid);
   if (file) writeFileSync(file, JSON.stringify({ pid, name, cmd, owner: process.pid }));
   proc.once('exit', () => {
