@@ -29,9 +29,9 @@ export function newProfilesRequired(env: NodeJS.ProcessEnv = process.env): boole
 export function newProfilesAvailable(spec: string, o: { dir?: string; env?: NodeJS.ProcessEnv } = {}): boolean {
   const env = o.env ?? process.env;
   const missing = missingNewProfiles(o.dir);
-  const unset = !env.HAP_E2E_PROFILES_DIR;
-  if (missing.length === 0 && !(newProfilesRequired(env) && unset)) return true;
-  const why = missing.length > 0 ? `the profiles checkout lacks ${missing.join(', ')}` : 'HAP_E2E_PROFILES_DIR is not set';
+  // The profiles checkout is HAP_E2E_PROFILES_DIR or the sibling hap-profiles (CI checks out profiles_ref there).
+  if (missing.length === 0) return true;
+  const why = `the profiles checkout lacks ${missing.join(', ')}`;
   const text = `${spec}: needs hap-profiles with calendar@0.7, publish@0.10 and email@0.12 (set HAP_E2E_PROFILES_DIR to the sec/limits checkout); ${why}.`;
   if (newProfilesRequired(env)) {
     describe(`${spec}: the new profiles are required`, () => { it('the profiles checkout has calendar@0.7, publish@0.10 and email@0.12', () => { throw new Error(text); }); });
