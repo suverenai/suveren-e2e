@@ -182,7 +182,7 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
   await page.goto(`${gw.url}/login#claim=${CLAIM}`); // the address `suveren-gateway open` builds; nobody types the code
   await page.waitForURL((u) => u.pathname === '/start', { timeout: 20_000 });
   expect(page.url(), 'the code is taken out of the address bar').not.toContain('claim');
-  await expect(page.getByLabel('Code from the terminal'), 'no typed field when the code came in the address').toHaveCount(0);
+  await expect(page.getByLabel('Setup code'), 'no typed field when the code came in the address').toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Connect to your Suveren account' })).toBeVisible();
   await shot(page, info, 'a-start');
   const s1 = await seen(page);
@@ -353,11 +353,11 @@ test('the typed code is the fallback: no code in the address shows the field, a 
   const gw = await freshGateway('setup-t');
   await page.goto(`${gw.url}/login`); // opened by hand: no #claim=
   await page.waitForURL((u) => u.pathname === '/start', { timeout: 20_000 });
-  const field = page.getByLabel('Code from the terminal');
+  const field = page.getByLabel('Setup code');
   await expect(field).toBeVisible();
   await field.fill('WRONG-CODE-1');
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
-  await expect(page.getByText('That code is not right.')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('The code does not match.')).toBeVisible({ timeout: 15_000 });
   await shot(page, info, 't-wrong-code');
   await field.fill(CLAIM);
   const popupP = context.waitForEvent('page');

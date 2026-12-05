@@ -1,0 +1,145 @@
+/**
+ * Gateway 0.52.0, Batch A through the real gateway and the real Google Calendar connector:
+ *  - a delete under a calendar@0.6 mandate (no delete limit) is refused by the gateway, before any ticket;
+ *  - under calendar@0.7 a delete limit of 0 refuses every delete (the within-limit case, and the Authority
+ *    Server answering a delete sent to it directly, are in security-limits-as.test.ts);
+ *  - the length and look-ahead of an event come from its start and end, never from numbers the AI states:
+ *    an event longer than booking_duration_max is refused even when the call says `duration_minutes: 1`;
+ *    a time without a UTC offset, and an end before the start, are refused with the "times are unclear" text.
+ *
+ * Every refusal here happens before a ticket is asked for, so nothing in the calendar changes.
+ *
+ * CREDENTIAL-GATED like calendar-read.test.ts: needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and
+ * GOOGLE_CALENDAR_REFRESH_TOKEN, and hap-profiles with calendar@0.7 (HAP_E2E_PROFILES_DIR). There is no practice
+ * calendar. NOT RUN when written: it has never been run, not even with credentials.
+ *
+ * Not tested here, and why: the AI sending `duration_minutes` is NOT refused as an unknown argument. The gateway
+ * removes the argument from the tool schema the AI sees and overwrites it with the computed value; the property
+ * that matters (the stated number is never trusted) is the second refusal below.
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { ProcessManager } from '../src/helpers/process-manager.js';
+import { SPClient } from '../src/helpers/sp-client.js';
+import { GatewayClient } from '../src/helpers/gateway-client.js';
+import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
+import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { PROFILE_V07, PROFILE_0520, profileHashFor } from '../src/helpers/profiles.js';
+import { e2ePort } from '../src/helpers/ports.js';
+
+const CLIENT_ID = process.env.GOOGLE_CLIENT_ID ?? '';
+const CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET ?? '';
+const REFRESH_TOKEN = process.env.GOOGLE_CALENDAR_REFRESH_TOKEN ?? '';
+const HAS_CAL = !!(CLIENT_ID && CLIENT_SECRET && REFRESH_TOKEN) && existsSync(join(PROFILES_DIR, 'calendar', '0.7.profile.json'));
+
+const SP_PORT = e2ePort(17282);
+const GW_PORT = e2ePort(17283);
+const SP_URL = `http://localhost:${SP_PORT}`;
+const GW_URL = `http://localhost:${GW_PORT}`;
+
+const CAL06 = PROFILE_V07.calendar;
+const CAL07 = PROFILE_0520.calendar;
+const KEYS_06 = ['profile', 'booking_daily_max', 'booking_duration_max', 'lookahead_days_max'];
+const KEYS_07 = ['profile', 'booking_daily_max', 'delete_daily_max', 'booking_duration_max', 'lookahead_days_max'];
+const SCOPE_KEYS = ['allowed_calendars', 'allowed_attendees', 'allowed_domains'];
+const SCOPE: Record<string, string> = { allowed_calendars: 'primary', allowed_attendees: '', allowed_domains: '' };
+
+const pm = new ProcessManager();
+const sp = new SPClient(SP_URL);
+const gw = new GatewayClient(GW_URL);
+let mcpClient: Client;
+let apiKey = '';
+let did = '';
+let groupId = '';
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+async function grant(profile: string, keys: string[], bounds: Record<string, string | number>): Promise<string> {
+  const boundsHash = computeBoundsHash(bounds, keys);
+  const contextHash = computeScopeHash(SCOPE, SCOPE_KEYS);
+  const gateContent = { intent: 'Calendar limits for E2E.' };
+  const att = await sp.submitMandate(apiKey, {
+    profile_id: profile, profile_hash: profileHashFor(profile, PROFILES_DIR), group_id: groupId, bounds, bounds_hash: boundsHash,
+    scope_hash: contextHash, domain: 'owner', did, commitment_mode: 'automatic',
+    gate_content_hashes: hashGateContent(gateContent), execution_context_hash: hashExecutionContext({ ...SCOPE }),
+  });
+  await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: SCOPE }, profile, gateContent);
+  return att.authorization_id as string;
+}
+
+async function call(name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  const r = await mcpClient.callTool({ name, arguments: args });
+  return { text: (r.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('\n'), isError: r.isError === true };
+}
+
+beforeAll(async () => {
+  if (!HAS_CAL) return;
+  pm.buildGateway();
+  await pm.startSP(SP_PORT);
+  const user = await sp.register('Calendar Limits E2E', `cal-limits-${Date.now()}@test.local`);
+  apiKey = user.apiKey; did = user.user.did;
+  groupId = await sp.getPersonalGroupId(apiKey);
+  await pm.startGateway({ port: GW_PORT, spUrl: SP_URL, spApiKey: apiKey, profilesDir: PROFILES_DIR });
+  await gw.configure({ sessionCookie: 'cal-limits-e2e', apiKey });
+  await gw.pushServiceCredentials('calendar', { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, refreshToken: REFRESH_TOKEN });
+  // A shipped connector is stored from its manifest, tool rules included: nothing is passed here but the credential mapping.
+  await gw.addIntegration({
+    id: 'calendar', name: 'Google Calendar', command: 'npx', args: [],
+    envKeys: { GOOGLE_CLIENT_ID: 'calendar.clientId', GOOGLE_CLIENT_SECRET: 'calendar.clientSecret', GOOGLE_CALENDAR_REFRESH_TOKEN: 'calendar.refreshToken' },
+    profile: 'calendar', enabled: true,
+  });
+  await sleep(8_000);
+  mcpClient = new Client({ name: 'hap-calendar-limits-e2e', version: '0.1.0' }, { capabilities: {} });
+  await mcpClient.connect(new SSEClientTransport(new URL(`${GW_URL}/sse`)));
+}, 180_000);
+
+afterAll(async () => {
+  if (mcpClient) { try { await mcpClient.close(); } catch { /* ignore */ } }
+  await pm.killAll();
+}, 30_000);
+
+describe.skipIf(!HAS_CAL)('a delete under calendar@0.6 and under calendar@0.7 with a limit of 0', () => {
+  it('calendar@0.6 has no delete limit: the gateway refuses the delete before any ticket', async () => {
+    const id = await grant(CAL06, KEYS_06, { profile: CAL06, booking_daily_max: 5, booking_duration_max: 60, lookahead_days_max: 30 });
+    const r = await call('calendar__delete_event', { eventId: 'does-not-exist-e2e' });
+    expect(r.isError, r.text).toBe(true);
+    expect(r.text).toMatch(/too old to cover delete/);
+    await sp.revokeAuthorization(apiKey, id, 'e2e: next case');
+    await sleep(1_500);
+  }, 90_000);
+
+  it('calendar@0.7 with delete_daily_max 0 refuses every delete', async () => {
+    await grant(CAL07, KEYS_07, { profile: CAL07, booking_daily_max: 5, delete_daily_max: 0, booking_duration_max: 60, lookahead_days_max: 30 });
+    const r = await call('calendar__delete_event', { eventId: 'does-not-exist-e2e' });
+    expect(r.isError, r.text).toBe(true);
+    expect(r.text).not.toMatch(/too old to cover/);
+  }, 90_000);
+});
+
+describe.skipIf(!HAS_CAL)('event times are computed from start and end (the calendar@0.7 mandate from above is still the only one)', () => {
+  const create = (start: string, end: string, extra: Record<string, unknown> = {}) =>
+    call('calendar__create_event', { summary: 'E2E limits', start: { dateTime: start }, end: { dateTime: end }, ...extra });
+
+  it('an event longer than booking_duration_max is refused, whatever duration_minutes says', async () => {
+    const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const r = await create(`${future}T09:00:00+01:00`, `${future}T14:00:00+01:00`, { duration_minutes: 1 });
+    expect(r.isError, r.text).toBe(true);
+    expect(r.text).toMatch(/booking_duration_max|duration|limit/i);
+  }, 60_000);
+
+  it('a time without a UTC offset is refused before any ticket', async () => {
+    const r = await create('2099-03-01T10:00:00', '2099-03-01T10:30:00+01:00');
+    expect(r.isError, r.text).toBe(true);
+    expect(r.text).toContain('The event times are unclear');
+    expect(r.text).toContain('Nothing ran and no ticket was requested.');
+  }, 60_000);
+
+  it('an end before the start is refused the same way', async () => {
+    const r = await create('2099-03-01T10:30:00+01:00', '2099-03-01T10:00:00+01:00');
+    expect(r.isError, r.text).toBe(true);
+    expect(r.text).toContain('The event times are unclear');
+  }, 60_000);
+});
