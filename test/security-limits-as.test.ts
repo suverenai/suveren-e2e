@@ -14,7 +14,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ProcessManager } from '../src/helpers/process-manager.js';
-import { SPClient } from '../src/helpers/sp-client.js';
+import { SPClient, mintAuthorizationId } from '../src/helpers/sp-client.js';
 import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
 import { hashGateContent, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, PROFILE_0520, profileHashFor, executionContextHashFor } from '../src/helpers/profiles.js';
@@ -39,6 +39,8 @@ let did = '';
 let group = '';
 
 const body = (profileId: string, bounds: Record<string, unknown>, scopeKeys: string[], scope: Record<string, unknown>) => ({
+  // submitMandateRaw sends exactly this: without an id the AS answers MALFORMED_MANDATE before it looks at the limits.
+  authorization_id: mintAuthorizationId(),
   profile_id: profileId,
   profile_hash: profileHashFor(profileId, PROFILES_DIR),
   group_id: group,

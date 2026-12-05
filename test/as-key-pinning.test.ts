@@ -187,18 +187,20 @@ describe('A different signing key at the same URL', () => {
         authorization_id: m.authorizationId,
         profile_id: RECORDS_PROFILE_ID,
         path: RECORDS_PROFILE_ID,
-        pending_domains: ['owner'],
         tool: 'records__create_record',
         tool_args: { type: 'note', title: 'pin-injected-by-substituted-server', content: 'should never run' },
         execution_context: { action_type: 'write' },
       }),
     });
     expect(created.status, await created.clone().text()).toBeLessThan(300);
-    const proposalId = ((await created.json()) as { proposal: { id: string } }).proposal.id;
+    // Who decides is what the SIGNED mandate names, never what the request says (security batch C1): read it from the proposal.
+    const filed = ((await created.json()) as { proposal: { id: string; pendingDomains: string[] } }).proposal;
+    const proposalId = filed.id;
+    expect(filed.pendingDomains, 'the proposal names the mandate\'s own deciding domain').toHaveLength(1);
     const committed = await fetch(`${AS_URL}/api/proposals/${proposalId}/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': SEED_API_KEY },
-      body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+      body: JSON.stringify({ action: 'commit', domain: filed.pendingDomains[0] }),
     });
     expect(((await committed.json()) as { status: string }).status).toBe('committed');
 

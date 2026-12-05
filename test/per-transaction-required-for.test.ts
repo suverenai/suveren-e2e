@@ -59,7 +59,7 @@ const GW_PORT = e2ePort(18201);
 const SP_URL = `http://localhost:${SP_PORT}`;
 const GW_URL = `http://localhost:${GW_PORT}`;
 
-const BOUNDS_KEY_ORDER = ['profile', 'amount_max'];
+const BOUNDS_KEY_ORDER = ['profile', 'amount_max', 'actions_daily_max'];
 const GATE_CONTENT = { intent: 'E2E fixture: per_transaction requiredFor coverage. Deal value cap 5,000, required for write calls.' };
 
 /**
@@ -85,6 +85,19 @@ function testProfile(id: string) {
           description: 'Per-transaction cap; required for write calls (test fixture).',
           unit: 'count',
           boundType: { kind: 'per_transaction', of: 'amount', requiredFor: ['write'] },
+        },
+        // The gateway and the Authority Server refuse an action type no bound of the mandate governs (security batch A/C0).
+        // One generous daily count over write, delete and setup (a count must name its action types, Bounds Schema rule 7)
+        // governs all three, so the question this spec asks stays the only one: does requiredFor ask for an amount, per
+        // action type.
+        actions_daily_max: {
+          type: 'number',
+          required: true,
+          displayName: 'Actions per day',
+          description: 'Cumulative daily cap over write, delete and setup (test fixture).',
+          unit: 'count',
+          boundType: { kind: 'cumulative_count', window: 'daily' },
+          appliesTo: ['write', 'delete', 'setup'],
         },
       },
     },
@@ -209,7 +222,7 @@ beforeAll(async () => {
   await gw.configure({ sessionCookie: 'required-for-e2e', apiKey });
 
   // 3. Grant: amount_max = 5,000 (per-transaction cap, required for `write`).
-  const bounds = { profile: profileId, amount_max: 5000 };
+  const bounds = { profile: profileId, amount_max: 5000, actions_daily_max: 100 };
   boundsHash = computeBoundsHash(bounds, BOUNDS_KEY_ORDER);
   const contextHash = computeScopeHash({}, []);
   const att = await sp.submitMandate(apiKey, {

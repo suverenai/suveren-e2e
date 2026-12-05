@@ -80,7 +80,7 @@ function fixtureProfile(id: string): Record<string, unknown> {
     description: 'Throwaway community profile for the v0.8 wire contract. Not a published hap-profiles profile.',
     boundsSchema: {
       actionTypes: ['charge', 'refund', 'delete'],
-      keyOrder: ['profile', 'amount_max', 'amount_daily_max', 'read_access'],
+      keyOrder: ['profile', 'amount_max', 'amount_daily_max', 'delete_daily_max', 'read_access'],
       fields: {
         profile: { type: 'string', required: true },
         amount_max: {
@@ -90,6 +90,12 @@ function fixtureProfile(id: string): Record<string, unknown> {
         amount_daily_max: {
           type: 'number', required: false, displayName: 'Per day', description: 'Fixture.', unit: 'currency:EUR',
           boundType: { kind: 'cumulative_sum', of: 'amount', window: 'daily' }, appliesTo: ['charge', 'refund'],
+        },
+        // Since the Authority Server refuses an action type no bound of the profile governs (C0), `delete` needs a bound of its
+        // own for the case below to mean what it says: the SUM bound excludes it, another bound governs it.
+        delete_daily_max: {
+          type: 'number', required: false, displayName: 'Deletes per day', description: 'Fixture.', unit: 'count',
+          boundType: { kind: 'cumulative_count', window: 'daily' }, appliesTo: ['delete'],
         },
         read_access: {
           type: 'string', required: false, displayName: 'Read access', description: 'Fixture.',
@@ -107,7 +113,7 @@ function fixtureProfile(id: string): Record<string, unknown> {
     ttl: { default: 3600, max: 86400 },
   };
 }
-const FIXTURE_KEY_ORDER = ['profile', 'amount_max', 'amount_daily_max', 'read_access'];
+const FIXTURE_KEY_ORDER = ['profile', 'amount_max', 'amount_daily_max', 'delete_daily_max', 'read_access'];
 
 let owner: User;
 let ownerGroupId: string;
@@ -320,7 +326,7 @@ describe('v0.8 — ticket issuance (protocol.md → Ticket Issuance, stages 1–
     expect(codeOf(r.body)).toBe('BOUND_EXCEEDED');
   });
 
-  it('an action type the sum bound excludes still issues without an amount (appliesTo)', async () => {
+  it('an action type the sum bound excludes, but another bound governs, still issues without an amount (appliesTo)', async () => {
     const r = await api(SP_URL, 'POST', '/api/as/ticket', owner.apiKey, ticketBody({ action: 'delete_payment_link', actionType: 'delete', executionContext: {} }));
     expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
   });

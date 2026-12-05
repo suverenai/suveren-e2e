@@ -18,7 +18,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -30,6 +30,7 @@ import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 // 19950–19954 belong to this file.
 const AS_PORT = 19950;
@@ -40,6 +41,17 @@ const PUBLISH_09 = `${P}/publish@0.9`;
 const PUBLISH_08 = `${P}/publish@0.8`;
 const EMAIL_11 = `${P}/email@0.11`;
 const DELEGATION = `${P}/delegation@0.6`;
+/** The Email profile an AI-proposed mandate is created under: the newest version the profiles directory holds. With
+ *  email@0.12 (send_daily_max required) that is 0.12; against a profiles directory without it, 0.11. */
+const newestEmail = (): string => {
+  const versions = readdirSync(join(PROFILES_DIR, 'email'))
+    .map((f) => /^(\d+)\.(\d+)\.profile\.json$/.exec(f))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .map((m) => [Number(m[1]), Number(m[2])] as const)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const [major, minor] = versions[versions.length - 1];
+  return `${P}/email@${major}.${minor}`;
+};
 const available = ['publish/0.9', 'email/0.11', 'delegation/0.6'].every((f) => existsSync(join(PROFILES_DIR, `${f}.profile.json`)));
 if (!available) console.warn('[WEEKLY LIMITS E2E] SKIPPED — needs hap-profiles publish@0.9, email@0.11 and delegation@0.6 (CI input profiles_ref).');
 
@@ -239,7 +251,7 @@ describe.skipIf(!available)('weekly limits: publish@0.9 and email@0.11 (real sta
       });
       await mcp.pushGateContent({ authorizationId: d.authorization_id, boundsHash: dBoundsHash, contextHash: dContextHash, context: dScope }, DELEGATION, dGate);
 
-      const mailBin = join(stack.dataDir, 'integrations', 'node_modules', '@humanagencyp', 'email-mcp', 'dist', 'index.js');
+      const mailBin = connectorFile(stack.dataDir, '@humanagencyp/email-mcp', 'dist', 'index.js');
       const env: Record<string, string> = {};
       for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'DATABASE_URL') env[k] = v;
       mailbox = new Client({ name: 'operator-mailbox', version: '1.0.0' }, { capabilities: {} });
@@ -254,7 +266,7 @@ describe.skipIf(!available)('weekly limits: publish@0.9 and email@0.11 (real sta
       expect(r.text).toContain('send_weekly_max');
     });
 
-    it('an AI-proposed Email mandate with a weekly limit is created under email@0.11 (the default)', async () => {
+    it('an AI-proposed Email mandate with a weekly limit is created under the newest Email profile (the default)', async () => {
       const r = await tool('setup__create_mandate', {
         profile: 'email', limits: { read_access: 'unlimited', recipient_max: 1, send_daily_max: 10, send_weekly_max: 3, setup_daily_max: 0 },
         scope: { allowed_domains: DOMAIN }, intent: 'Why — a few replies a week.', mode: 'automatic', duration_hours: 2, title: 'Weekly replies',
@@ -270,7 +282,7 @@ describe.skipIf(!available)('weekly limits: publish@0.9 and email@0.11 (real sta
         if (!m) await new Promise((res) => setTimeout(res, 500));
       }
       expect(m, 'no Email mandate appeared after approval').toBeTruthy();
-      expect(m!.profileId ?? m!.profile_id).toBe(EMAIL_11);
+      expect(m!.profileId ?? m!.profile_id).toBe(newestEmail());
       await new Promise((res) => setTimeout(res, 1_000));
     }, 60_000);
 
@@ -309,7 +321,7 @@ describe.skipIf(!available)('weekly limits: publish@0.9 and email@0.11 (real sta
         if (!m) await new Promise((res) => setTimeout(res, 500));
       }
       expect(m, 'no Email mandate appeared after approval').toBeTruthy();
-      expect(m!.profileId ?? m!.profile_id).toBe(EMAIL_11);
+      expect(m!.profileId ?? m!.profile_id).toBe(newestEmail());
       expect('send_weekly_max' in (m!.bounds ?? {})).toBe(false);
       await new Promise((res) => setTimeout(res, 1_000));
 
