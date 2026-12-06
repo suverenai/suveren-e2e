@@ -12,11 +12,10 @@
  * CREDENTIAL-GATED like calendar-read.test.ts: needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and
  * GOOGLE_CALENDAR_REFRESH_TOKEN, and hap-profiles with calendar@0.7 (HAP_E2E_PROFILES_DIR). There is no practice
  * calendar. The missing-credentials skip prints a warning; a missing new-profiles checkout FAILS when CI or
- * E2E_REQUIRE_NEW_PROFILES=1 is set (src/helpers/new-profiles.ts). NOT RUN when written: it has never been run, not even with credentials.
+ * E2E_REQUIRE_NEW_PROFILES=1 is set (src/helpers/new-profiles.ts). Run with credentials on 2026-12-06 (test account).
  *
- * Not tested here, and why: the AI sending `duration_minutes` is NOT refused as an unknown argument. The gateway
- * removes the argument from the tool schema the AI sees and overwrites it with the computed value; the property
- * that matters (the stated number is never trusted) is the second refusal below.
+ * The AI sending `duration_minutes` is refused: the gateway removes the argument from the tool's schema (it computes the value
+ * itself) and refuses a call that still carries it ("does not offer"), before any ticket.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -85,7 +84,8 @@ beforeAll(async () => {
   const user = await sp.register('Calendar Limits E2E', `cal-limits-${Date.now()}@test.local`);
   apiKey = user.apiKey; did = user.user.did;
   groupId = await sp.getPersonalGroupId(apiKey);
-  await pm.startGateway({ port: GW_PORT, spUrl: SP_URL, spApiKey: apiKey, profilesDir: PROFILES_DIR });
+  // As installed: the gateway builds the calendar connector from its shipped manifest (the request below only names it).
+  await pm.startGateway({ port: GW_PORT, spUrl: SP_URL, spApiKey: apiKey, profilesDir: PROFILES_DIR, strictConnectors: true });
   await gw.configure({ sessionCookie: 'cal-limits-e2e', apiKey });
   await gw.pushServiceCredentials('calendar', { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET, refreshToken: REFRESH_TOKEN });
   // A shipped connector is stored from its manifest, tool rules included: nothing is passed here but the credential mapping.
@@ -118,9 +118,11 @@ describe.skipIf(!HAS_CAL)('a delete under calendar@0.6 and under calendar@0.7 wi
     await grant(CAL07, KEYS_07, { profile: CAL07, booking_daily_max: 5, delete_daily_max: 0, booking_duration_max: 60, lookahead_days_max: 30 });
     const r = await call('calendar__delete_event', { eventId: 'does-not-exist-e2e' });
     expect(r.isError, r.text).toBe(true);
-    // The gateway's own refusal for a limit of 0, naming the limit and the action: not any error, and not the 0.6 text.
-    expect(r.text).toMatch(/delete_daily_max is 0 — this mandate does not allow "delete"/);
-    expect(r.text).not.toMatch(/too old to cover/);
+    // The gateway tries every mandate it holds for the area: the revoked 0.6 mandate of the case above is still in its cache for a
+    // moment (it learns of a revoke by its next sync), so the refusal lists both. What counts is the 0.7 mandate's own line: the
+    // limit of 0, naming the limit and the action, and not the "too old" text of the 0.6 mandate.
+    expect(r.text).toMatch(/calendar@0\.7: delete_daily_max is 0 — this mandate does not allow "delete"/);
+    expect(r.text).not.toMatch(/calendar@0\.7: [^\n]*too old to cover/);
   }, 90_000);
 });
 
@@ -128,14 +130,24 @@ describe.skipIf(!HAS_CAL)('event times are computed from start and end (the cale
   const create = (start: string, end: string, extra: Record<string, unknown> = {}) =>
     call('calendar__create_event', { summary: 'E2E limits', start: { dateTime: start }, end: { dateTime: end }, ...extra });
 
-  it('an event longer than booking_duration_max is refused, whatever duration_minutes says', async () => {
+  it('an event longer than booking_duration_max is refused: its length comes from start and end', async () => {
     const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
-    const r = await create(`${future}T09:00:00+01:00`, `${future}T14:00:00+01:00`, { duration_minutes: 1 });
+    const r = await create(`${future}T09:00:00+01:00`, `${future}T14:00:00+01:00`);
     expect(r.isError, r.text).toBe(true);
-    // The booking-duration limit refused it (the length was computed from start and end: 300 minutes against 60) ...
+    // The booking-duration limit refused it (300 minutes against 60) ...
     expect(r.text).toMatch(/booking_duration_max/);
     // ... and it is neither an unknown-argument error nor the "times are unclear" refusal.
     expect(r.text).not.toMatch(/unknown|unexpected|unrecognized|invalid argument|times are unclear/i);
+  }, 60_000);
+
+  it('a length the AI states is never taken: the argument is not offered, and a call that sends it is refused whole', async () => {
+    const future = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const r = await create(`${future}T09:00:00+01:00`, `${future}T14:00:00+01:00`, { duration_minutes: 1 });
+    expect(r.isError, r.text).toBe(true);
+    // The gateway removes `duration_minutes` from the tool's arguments (it computes the value itself) and refuses a call that
+    // still sends it, before any ticket: the stated 1 minute cannot make a five-hour event look short.
+    expect(r.text).toContain('does not offer "duration_minutes"');
+    expect(r.text).toContain('no ticket was requested');
   }, 60_000);
 
   it('a time without a UTC offset is refused before any ticket', async () => {
