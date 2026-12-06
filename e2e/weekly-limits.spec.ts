@@ -16,12 +16,14 @@
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect, SP_URL, registerOnSP, signInToGateway, handleOnboarding, activateIntegration } from './fixtures';
+import { test, expect, SP_URL, registerOnSP, signInToGateway, handleOnboarding, activateIntegration, latestProfileId } from './fixtures';
 import type { Page, APIRequestContext } from '@playwright/test';
 import { typeTitle } from '../src/helpers/give-page';
 import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
 
 const available = existsSync(join(PROFILES_DIR, 'email', '0.11.profile.json'));
+/** email@0.12 makes the daily send limit required; with an older newest version it is optional. */
+const dailyRequired = existsSync(join(PROFILES_DIR, 'email', '0.12.profile.json'));
 const FORM_HINT = 'At least one of these: Allowed recipients or Allowed domains. Needed while this mandate allows sending.';
 
 test.describe.serial('Weekly send limit (browser)', () => {
@@ -68,15 +70,16 @@ test.describe.serial('Weekly send limit (browser)', () => {
     while (Date.now() < until) {
       const res = await request.get(`${SP_URL}/api/mandates/mine?status=active`, { headers: { 'x-api-key': apiKey } });
       const rows = ((await res.json()).mandates ?? []) as Array<Record<string, any>>;
-      // The newest email@0.11 mandate (titles may be sealed, so not matched by title).
+      // The newest mandate under the newest Email profile, the one the form grants under (titles may be sealed, so not matched by title).
+      const email = latestProfileId('email').split('/').pop()!;
       const m = rows
-        .filter((r) => String(r.profileId ?? r.profile_id ?? '').endsWith('/email@0.11') && r.bounds)
+        .filter((r) => String(r.profileId ?? r.profile_id ?? '').endsWith(`/${email}`) && r.bounds)
         .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
         .pop();
       if (m && seen < rows.length) return m.bounds as Record<string, unknown>;
       await new Promise((r) => setTimeout(r, 500));
     }
-    throw new Error('no email@0.11 mandate with bounds on the Authority Server');
+    throw new Error(`no ${latestProfileId('email')} mandate with bounds on the Authority Server`);
   }
 
   async function activeCount(request: APIRequestContext): Promise<number> {
@@ -127,7 +130,7 @@ test.describe.serial('Weekly send limit (browser)', () => {
     expect('send_weekly_max' in bounds).toBe(false);
   });
 
-  test('generic: an optional DAILY limit left empty is not set either; a required limit left empty keeps Continue off', async ({ request }) => {
+  test('a required limit left empty keeps Continue off; the daily send limit is optional up to email@0.11, required from email@0.12', async ({ request }) => {
     test.setTimeout(90_000);
     await openEmailForm();
     // A required limit (here the test-data loads, shown in simulation, required in email@0.11) emptied: Continue waits.
@@ -138,7 +141,26 @@ test.describe.serial('Weekly send limit (browser)', () => {
     await page.screenshot({ path: test.info().outputPath('w5-required-empty.png'), fullPage: true });
     await setup.fill('0');
     await expect(page.getByTestId('required-limits-empty')).toHaveCount(0);
-    // email's send_daily_max is optional: left empty it is no daily limit; the weekly one is set.
+    if (dailyRequired) {
+      // email@0.12 (gateway 0.52.0): the daily send limit is REQUIRED. Left empty it keeps Continue off, like any required
+      // limit; with a value (and the weekly one) the mandate is signed with both.
+      await page.locator('#bounds-field-send_daily_max').fill('');
+      await expect(page.getByTestId('required-limits-empty')).toBeVisible();
+      await expect(page.locator('button:has-text("Next")')).toBeDisabled();
+      await page.locator('#bounds-field-send_daily_max').fill('5');
+      await expect(page.getByTestId('required-limits-empty')).toHaveCount(0);
+      await page.locator('#bounds-field-send_weekly_max').fill('3');
+      const before = await activeCount(request);
+      await toReview('Daily and weekly');
+      await expect(reviewRow('Emails per week')).toBeVisible();
+      await expect(reviewRow('Emails per day')).toBeVisible();
+      await sign();
+      const bounds = await signedBounds(request, before);
+      expect(bounds.send_weekly_max).toBe(3);
+      expect(bounds.send_daily_max).toBe(5);
+      return;
+    }
+    // email@0.11: send_daily_max is optional: left empty it is no daily limit; the weekly one is set.
     await page.locator('#bounds-field-send_daily_max').fill('');
     await expect(page.locator('#bounds-field-send_daily_max')).toHaveAttribute('placeholder', 'No limit');
     await page.locator('#bounds-field-send_weekly_max').fill('3');

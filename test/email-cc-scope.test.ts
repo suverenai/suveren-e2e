@@ -38,6 +38,7 @@ import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeH
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 // 18710–18719 belong to this file.
 const AS_PORT = e2ePort(18710);
@@ -166,7 +167,7 @@ describe.skipIf(!available)('every recipient of an email is counted and checked,
     expect(act.status, await act.text()).toBe(200);
     await mcp.waitForIntegration('mail');
 
-    const mailBin = join(stack.dataDir, 'integrations', 'node_modules', '@humanagencyp', 'email-mcp', 'dist', 'index.js');
+    const mailBin = connectorFile(stack.dataDir, '@humanagencyp/email-mcp', 'dist', 'index.js');
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'DATABASE_URL') env[k] = v;
     mailbox = new Client({ name: 'operator-mailbox', version: '1.0.0' }, { capabilities: {} });
@@ -301,6 +302,21 @@ describe.skipIf(!available)('every recipient of an email is counted and checked,
       expect((await sent()).length).toBe(before);
       expect(await ticketsFor(id)).toHaveLength(ticketsBefore);
     }, 60_000);
+
+    it('a ticket link outside a ">" line is refused before anything runs: nothing sent, no ticket; the same link inside a ">" line passes', async () => {
+      const before = (await sent()).length;
+      const ticketsBefore = (await ticketsFor(id)).length;
+      const link = `${AS_URL}/t/not-the-gateways-1`;
+      for (const body of [`Bestätigt. Beleg: ${link}\nGruß`, `Hallo,\n> zitiert\nSiehe ${link}`]) {
+        const r = await send({ to: ['kunde@example.com'], body });
+        expect(r.denied, r.text).toBe(true);
+        expect(r.text).toBe('Refused: a link to a ticket page may only come from the gateway. Remove the link from the text. Nothing ran and no ticket was requested.');
+      }
+      expect((await sent()).length).toBe(before);
+      expect(await ticketsFor(id)).toHaveLength(ticketsBefore);
+      const quoted = await send({ to: ['kunde@example.com'], body: `Danke.\n\n> Beleg: ${link}` });
+      expect(quoted.denied, quoted.text).toBe(false);
+    }, 90_000);
 
     it('a quoted earlier mail ("> ") passes and is sent as written, with the new footer after it', async () => {
       const text = `Danke, bestätigt.\n\n> Passt Montag?\n> -- Sent by an AI agent via Suveren. Ticket: ${AS_URL}/t/quoted-1`;

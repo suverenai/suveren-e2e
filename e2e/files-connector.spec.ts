@@ -23,6 +23,7 @@ import {
 import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { mp4, pdfAnnotated, png, sha256 } from '../src/helpers/file-fixtures.js';
 import { typeTitle } from '../src/helpers/give-page';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const PROFILES_DIR = join(ROOT, 'hap-profiles');
@@ -210,7 +211,7 @@ test.describe.serial('Files connector: selector and approval card', () => {
     await card.locator('button:has-text("Approve")').click();
     await expect(page.getByTestId('decision-stamp')).toContainText('Approved', { timeout: 30_000 });
 
-    const pkg = join(gatewayDataDir(), 'integrations', 'node_modules', '@humanagencyp', 'email-mcp');
+    const pkg = connectorFile(gatewayDataDir(), '@humanagencyp/email-mcp');
     const pj = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8'));
     const entry = join(pkg, typeof pj.bin === 'string' ? pj.bin : pj.bin['email-mcp']);
     const env: Record<string, string> = {};

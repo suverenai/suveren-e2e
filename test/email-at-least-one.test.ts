@@ -34,6 +34,7 @@ import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeH
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor, newestProfileId } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 // 18700–18709 belong to this file.
 const AS_PORT = e2ePort(18700);
@@ -166,7 +167,7 @@ describe.skipIf(!available)('an Email mandate must name who it may write to (rea
     await grant(DELEGATION, DELEGATION_KEYS, { read_access: 'unlimited', brief_daily_max: 0, mandate_daily_max: 50 },
       { allowed_profiles: 'email', allowed_modes: 'review,automatic' }, ['allowed_profiles', 'allowed_modes'], 'review', 'E2E: let the AI propose Email mandates.');
 
-    const mailBin = join(stack.dataDir, 'integrations', 'node_modules', '@humanagencyp', 'email-mcp', 'dist', 'index.js');
+    const mailBin = connectorFile(stack.dataDir, '@humanagencyp/email-mcp', 'dist', 'index.js');
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'DATABASE_URL') env[k] = v;
     mailbox = new Client({ name: 'operator-mailbox', version: '1.0.0' }, { capabilities: {} });

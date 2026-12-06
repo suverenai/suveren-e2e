@@ -67,6 +67,7 @@ import { localProfilesForAs } from '../src/helpers/local-profiles.js';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 const AS_PORT = e2ePort(19600);
 const CP_PORT = e2ePort(19601);
@@ -278,7 +279,7 @@ async function asApi(method: string, path: string, body?: unknown) {
 
 /** The connector's own operator command, from the package the gateway installed, on the gateway's data dir. */
 function exportOf(c: System): any {
-  const bin = join(dataDir, 'integrations', 'node_modules', '@humanagencyp', PKG[c], 'dist', 'index.js');
+  const bin = connectorFile(dataDir, `@humanagencyp/${PKG[c]}`, 'dist', 'index.js');
   const env: NodeJS.ProcessEnv = { ...process.env, HAP_DATA_DIR: dataDir };
   delete env.DATABASE_URL;
   return JSON.parse(execFileSync('node', [bin, 'export'], { env, encoding: 'utf8' }));

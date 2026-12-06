@@ -36,6 +36,7 @@ import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 const SP_PORT = e2ePort(17460);
 const GW_PORT = e2ePort(17492);
@@ -120,7 +121,7 @@ async function call(tool: string, args: Record<string, unknown>) {
 /** The connector's own operator command, from the package the gateway installed, on the gateway's data dir. */
 function exportOf(c: 'erp' | 'crm' | 'mail') {
   const dataDir = pm.getDataDir();
-  const bin = join(dataDir, 'integrations', 'node_modules', '@humanagencyp', PKG[c], 'dist', 'index.js');
+  const bin = connectorFile(dataDir, `@humanagencyp/${PKG[c]}`, 'dist', 'index.js');
   const env: NodeJS.ProcessEnv = { ...process.env, HAP_DATA_DIR: dataDir };
   delete env.DATABASE_URL;
   return JSON.parse(execFileSync('node', [bin, 'export'], { env, encoding: 'utf8' }));

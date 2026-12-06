@@ -63,6 +63,9 @@ test.afterAll(async () => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
+/** The first-start code of every fresh gateway here. `suveren-gateway open` puts it in the address as #claim=CODE. */
+const CLAIM = 'E2E-CLAIM-0001';
+
 interface FreshGateway { url: string; stack: StackOptions; name: string }
 
 /** A gateway nobody has used: no account, no password, no data (DEC-93's "unclaimed"). */
@@ -72,7 +75,8 @@ async function freshGateway(name: string, dataDir?: string, opts?: Pick<StackOpt
   const ports = opts?.ports ?? { cp: nextPort++, mcp: nextPort++ };
   const o: StackOptions = {
     dataDir: dir, ports, secret: opts?.secret ?? newSecret(), asUrl: stack.asUrl,
-    extraEnv: { SUVEREN_DEVICE_KEYS: 'on', SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1' },
+    // SUVEREN_FIRST_START_CLAIM: a gateway with nobody at its terminal is given its first-start code by the operator.
+    extraEnv: { SUVEREN_DEVICE_KEYS: 'on', SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_FIRST_START_CLAIM: CLAIM },
   };
   await startControlPlane(pm, o, `${name}-cp`);
   await startMcpServer(pm, o, `${name}-mcp`);
@@ -175,8 +179,10 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
   const gw = await freshGateway('setup-a');
 
   // 1. /login on a new gateway: the sign-in greyed out (DEC-100, no turning mark), then /start; the account-key sign-in never shows.
-  await page.goto(`${gw.url}/login`);
+  await page.goto(`${gw.url}/login#claim=${CLAIM}`); // the address `suveren-gateway open` builds; nobody types the code
   await page.waitForURL((u) => u.pathname === '/start', { timeout: 20_000 });
+  expect(page.url(), 'the code is taken out of the address bar').not.toContain('claim');
+  await expect(page.getByLabel('Setup code'), 'no typed field when the code came in the address').toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Connect to your Suveren account' })).toBeVisible();
   await shot(page, info, 'a-start');
   const s1 = await seen(page);
@@ -265,7 +271,7 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
   //    The page must say what to do instead, not "Try again".
   const gw2 = await freshGateway('setup-b');
   const page2 = await context.newPage();
-  await page2.goto(`${gw2.url}/login`);
+  await page2.goto(`${gw2.url}/login#claim=${CLAIM}`);
   await page2.waitForURL((u) => u.pathname === '/start', { timeout: 20_000 });
   const popup2P = context.waitForEvent('page');
   await page2.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -283,7 +289,7 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
   const account2 = await newAccount('Second person');
   const gwC = await freshGateway('setup-c1');
   const pageC = await other.newPage();
-  await pageC.goto(`${gwC.url}/login`);
+  await pageC.goto(`${gwC.url}/login#claim=${CLAIM}`);
   await pageC.waitForURL((u) => u.pathname === '/start', { timeout: 20_000 });
   const popupCP = other.waitForEvent('page');
   await pageC.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -292,7 +298,7 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
   // This gateway stops here (no password, no genesis): the account still has no chain.
   const gwD = await freshGateway('setup-c2');
   const pageD = await other.newPage();
-  await pageD.goto(`${gwD.url}/login`);
+  await pageD.goto(`${gwD.url}/login#claim=${CLAIM}`);
   await pageD.waitForURL((u) => u.pathname === '/start', { timeout: 20_000 });
   const popupDP = other.waitForEvent('page');
   await pageD.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -324,7 +330,7 @@ test('the Connect waiting page says what is missing, and after 45 s offers "Star
   const gw = await freshGateway('setup-w');
   // Playwright's clock (not a test hook in the product): the page's 45-second timer runs on it; fastForward moves it on.
   await page.clock.install();
-  await page.goto(`${gw.url}/login`);
+  await page.goto(`${gw.url}/login#claim=${CLAIM}`);
   await page.waitForURL((u) => u.pathname === '/start', { timeout: 20_000 });
   const popupP = context.waitForEvent('page');
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -340,4 +346,21 @@ test('the Connect waiting page says what is missing, and after 45 s offers "Star
   await expect(page.getByRole('heading', { name: 'Connect to your Suveren account' })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeEnabled();
   await shot(page, info, 'c-start-again');
+});
+
+test('the typed code is the fallback: no code in the address shows the field, a wrong code is refused, the right one goes on', async ({ page, context }, info) => {
+  test.setTimeout(120_000);
+  const gw = await freshGateway('setup-t');
+  await page.goto(`${gw.url}/login`); // opened by hand: no #claim=
+  await page.waitForURL((u) => u.pathname === '/start', { timeout: 20_000 });
+  const field = page.getByLabel('Setup code');
+  await expect(field).toBeVisible();
+  await field.fill('WRONG-CODE-1');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByText('The code does not match.')).toBeVisible({ timeout: 15_000 });
+  await shot(page, info, 't-wrong-code');
+  await field.fill(CLAIM);
+  const popupP = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await (await popupP).close(); // the Authority Server's page opened: the code was accepted
 });

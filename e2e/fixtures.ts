@@ -8,14 +8,14 @@
 import { test as base, expect, type Page, type Browser, type APIRequestContext, type Locator } from '@playwright/test';
 import { spawn, execSync, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, cpSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveAsDir, resolveNextBin } from '../src/helpers/as-dir';
 import { localProfilesForAs } from '../src/helpers/local-profiles';
 import { profileHashFor } from '../src/helpers/profiles';
-import { assertPortFree, stopTracked, trackProcess } from '../src/helpers/process-registry';
+import { assertPortFree, stopGroup, stopTracked, trackProcess, untrack } from '../src/helpers/process-registry';
 import { typeTitle } from '../src/helpers/give-page';
 import { e2ePort, worldDbName, PORT_OFFSET } from '../src/helpers/ports.js';
 import { npmLimits } from '../src/helpers/gateway-stack.js';
@@ -188,11 +188,87 @@ export async function startServers(): Promise<void> {
 }
 
 /** Spawn as its own process group (so stopServers reaches forked workers) and track it. */
-function launch(name: string, command: string, args: string[], options: Parameters<typeof spawn>[2]): ChildProcess {
+function launch(name: string, command: string, args: string[], options: Parameters<typeof spawn>[2], outlivesThisProcess = false): ChildProcess {
   const proc = spawn(command, args, { ...options, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
   processes.push(proc);
-  trackProcess(proc, name, `${command} ${args.join(' ')}`);
+  trackProcess(proc, name, `${command} ${args.join(' ')}`, { outlivesThisProcess });
   return proc;
+}
+
+/**
+ * Start the gateway's two halves (MCP server, then control plane) on the shared data folder. Called once by the global setup, and
+ * again by `startOverForAnotherAccount` once the data has been moved aside.
+ */
+async function launchGateway(outlivesThisProcess = false): Promise<void> {
+  const dataDir = gatewayDataDir();
+  const ERP_COMPANY_FILE = join(dataDir, 'erp-company.json');
+  // Written at every start: a start over for another account moves the data folder's files aside, this one with them.
+  // AU8 (temp/briefs/au8-brief.md) — a company file for the erp connector's
+  // own ERP_COMPANY_FILE mechanism: any command seeds it into the (otherwise
+  // empty, since erp-mcp 0.4.0) local database on first open, with NO
+  // mandate/ticket needed (same technique hap-e2e's
+  // test/erp-quote-revisions.test.ts uses, via erp-mcp's own CLI, instead
+  // applied to the shared Playwright gateway). No other spec here activates
+  // ERP, so this is additive — nothing else is affected.
+  writeFileSync(ERP_COMPANY_FILE, JSON.stringify({
+    name: 'AU8 E2E Co', currency: 'EUR',
+    items: [
+      { id: 'item-1', sku: 'KB-4410', name: 'Keilriemen SPB 2000', unit: 'pcs', list_price: 38.5, stock: 40 },
+    ],
+    customers: [
+      { id: 'cust-1', name: 'Steiner Landtechnik GmbH', email: 'einkauf@steiner-landtechnik.example', country: 'AT', credit_limit: 10000, open_balance: 1200, payment_terms: 'NET30' },
+    ],
+  }));
+
+  // Start gateway MCP server
+  const mcp = launch('mcp', 'node', ['apps/mcp-server/dist/http.mjs'], {
+    cwd: GW_DIR,
+    env: {
+      ...process.env,
+      SUVEREN_MCP_PORT: String(GW_MCP_PORT),
+      SUVEREN_AS_URL: SP_URL,
+      SUVEREN_PROFILES_DIR: PROFILES_DIR,
+      // Read-only manifest source; runtime installs go to a separate dir.
+      SUVEREN_MANIFESTS_DIR: join(GW_DIR, 'content', 'integrations'),
+      SUVEREN_INTEGRATIONS_DIR: join(dataDir, 'integrations'),
+      SUVEREN_DATA_DIR: dataDir,
+      ...npmLimits(),
+      SUVEREN_INTERNAL_SECRET: INTERNAL_SECRET,
+      // The specs add their own fixture connectors; the installed gateway runs only shipped manifests.
+      SUVEREN_ALLOW_CUSTOM_CONNECTORS: '1',
+      // Its own control plane. Without this the MCP server falls back to the
+      // default 3402 — on a developer machine that is the running dev gateway,
+      // so encrypt/decrypt and every other MCP→CP call went to the wrong one.
+      SUVEREN_CP_PORT: String(GW_CP_PORT),
+      SUVEREN_CP_INTERNAL_URL: `http://127.0.0.1:${GW_CP_PORT}`,
+      ...simulationEnv(),
+      // erp.json declares `passEnv: ["ERP_COMPANY_FILE"]` — the connector
+      // seeds this company into its empty database on first open.
+      ERP_COMPANY_FILE,
+    },
+  }, outlivesThisProcess);
+  pipe(mcp, 'MCP');
+  await waitFor(`${GW_MCP_URL}/health`, 30_000);
+  console.error('[E2E] MCP ready.');
+
+  // Start gateway control plane
+  const cp = launch('cp', 'node', ['apps/control-plane/dist/index.mjs'], {
+    cwd: GW_DIR,
+    env: {
+      ...process.env,
+      SUVEREN_CP_PORT: String(GW_CP_PORT),
+      SUVEREN_AS_URL: SP_URL,
+      SUVEREN_MCP_INTERNAL_URL: `http://127.0.0.1:${GW_MCP_PORT}`,
+      SUVEREN_DATA_DIR: dataDir,
+      ...npmLimits(),
+      SUVEREN_INTERNAL_SECRET: INTERNAL_SECRET,
+      HAP_UI_DIST: join(GW_DIR, 'apps/ui/dist'), // still HAP_-prefixed in v0.4
+      ...simulationEnv(),
+    },
+  }, outlivesThisProcess);
+  pipe(cp, 'CP');
+  await waitFor(`${GW_URL}/health`, 15_000);
+  console.error('[E2E] Control plane ready.');
 }
 
 async function startServersInner(): Promise<void> {
@@ -269,71 +345,7 @@ async function startServersInner(): Promise<void> {
     if (preinstalled) cpSync(preinstalled, join(dataDir, 'integrations'), { recursive: true });
   }
 
-  // AU8 (temp/briefs/au8-brief.md) — a company file for the erp connector's
-  // own ERP_COMPANY_FILE mechanism: any command seeds it into the (otherwise
-  // empty, since erp-mcp 0.4.0) local database on first open, with NO
-  // mandate/ticket needed (same technique hap-e2e's
-  // test/erp-quote-revisions.test.ts uses, via erp-mcp's own CLI, instead
-  // applied to the shared Playwright gateway). No other spec here activates
-  // ERP, so this is additive — nothing else is affected.
-  const ERP_COMPANY_FILE = join(dataDir, 'erp-company.json');
-  writeFileSync(ERP_COMPANY_FILE, JSON.stringify({
-    name: 'AU8 E2E Co', currency: 'EUR',
-    items: [
-      { id: 'item-1', sku: 'KB-4410', name: 'Keilriemen SPB 2000', unit: 'pcs', list_price: 38.5, stock: 40 },
-    ],
-    customers: [
-      { id: 'cust-1', name: 'Steiner Landtechnik GmbH', email: 'einkauf@steiner-landtechnik.example', country: 'AT', credit_limit: 10000, open_balance: 1200, payment_terms: 'NET30' },
-    ],
-  }));
-
-  // Start gateway MCP server
-  const mcp = launch('mcp', 'node', ['apps/mcp-server/dist/http.mjs'], {
-    cwd: GW_DIR,
-    env: {
-      ...process.env,
-      SUVEREN_MCP_PORT: String(GW_MCP_PORT),
-      SUVEREN_AS_URL: SP_URL,
-      SUVEREN_PROFILES_DIR: PROFILES_DIR,
-      // Read-only manifest source; runtime installs go to a separate dir.
-      SUVEREN_MANIFESTS_DIR: join(GW_DIR, 'content', 'integrations'),
-      SUVEREN_INTEGRATIONS_DIR: join(dataDir, 'integrations'),
-      SUVEREN_DATA_DIR: dataDir,
-      ...npmLimits(),
-      SUVEREN_INTERNAL_SECRET: INTERNAL_SECRET,
-      // Its own control plane. Without this the MCP server falls back to the
-      // default 3402 — on a developer machine that is the running dev gateway,
-      // so encrypt/decrypt and every other MCP→CP call went to the wrong one.
-      SUVEREN_CP_PORT: String(GW_CP_PORT),
-      SUVEREN_CP_INTERNAL_URL: `http://127.0.0.1:${GW_CP_PORT}`,
-      ...simulationEnv(),
-      // erp.json declares `passEnv: ["ERP_COMPANY_FILE"]` — the connector
-      // seeds this company into its empty database on first open.
-      ERP_COMPANY_FILE,
-    },
-  });
-  pipe(mcp, 'MCP');
-  await waitFor(`${GW_MCP_URL}/health`, 30_000);
-  console.error('[E2E] MCP ready.');
-
-  // Start gateway control plane
-  const cp = launch('cp', 'node', ['apps/control-plane/dist/index.mjs'], {
-    cwd: GW_DIR,
-    env: {
-      ...process.env,
-      SUVEREN_CP_PORT: String(GW_CP_PORT),
-      SUVEREN_AS_URL: SP_URL,
-      SUVEREN_MCP_INTERNAL_URL: `http://127.0.0.1:${GW_MCP_PORT}`,
-      SUVEREN_DATA_DIR: dataDir,
-      ...npmLimits(),
-      SUVEREN_INTERNAL_SECRET: INTERNAL_SECRET,
-      HAP_UI_DIST: join(GW_DIR, 'apps/ui/dist'), // still HAP_-prefixed in v0.4
-      ...simulationEnv(),
-    },
-  });
-  pipe(cp, 'CP');
-  await waitFor(`${GW_URL}/health`, 15_000);
-  console.error('[E2E] Control plane ready.');
+  await launchGateway();
 
   // Register test users
   await ensureUsersRegistered();
@@ -352,6 +364,8 @@ export function gatewayDataDir(): string {
 }
 
 export async function stopServers(): Promise<void> {
+  // The halves started since by a start over are not in `processes`.
+  await stopGatewayHalves().catch(() => undefined);
   // Whole process groups, SIGCONT first (as-frozen-retry freezes the AS with
   // SIGSTOP), waiting until nothing of them is left.
   for (const proc of [...processes].reverse()) await stopTracked(proc, 3_000);
@@ -491,6 +505,38 @@ export async function waitForPageGate(page: Page, timeout = 30_000): Promise<voi
   }, undefined, { timeout });
 }
 
+/** Stop the gateway's two halves as the pid records name them (the ones the global setup started, or the ones started since). */
+async function stopGatewayHalves(): Promise<void> {
+  const dir = process.env.HAP_E2E_PID_DIR;
+  if (!dir) throw new Error('no pid directory: the gateway was not started by this harness');
+  for (const f of readdirSync(dir)) {
+    let rec: { pid?: number; name?: string } = {};
+    try { rec = JSON.parse(readFileSync(join(dir, f), 'utf8')); } catch { continue; }
+    if ((rec.name === 'mcp' || rec.name === 'cp') && typeof rec.pid === 'number') {
+      await stopGroup(rec.pid, 5_000);
+      untrack(rec.pid);
+    }
+  }
+}
+
+/**
+ * A person who wants this gateway for another account starts it over on the computer (`suveren-gateway reset-data`): the data is
+ * moved aside, never deleted, and the gateway starts empty. The page no longer wipes it (security batch, "no wipe over HTTP").
+ * This does the same for the shared test gateway, with the gateway's own code: stop both halves, let `applyPendingReset`
+ * (bundle/lib/reset-pending.mjs, what the supervisor runs at start) move the data aside, start both again.
+ */
+async function startOverForAnotherAccount(): Promise<void> {
+  await stopGatewayHalves();
+  const reset = await import(pathToFileURL(join(GW_DIR, 'bundle', 'lib', 'reset-pending.mjs')).href) as {
+    writeResetMarker: (dataDir: string) => void;
+    applyPendingReset: (dataDir: string) => { moved?: boolean; failed?: string };
+  };
+  reset.writeResetMarker(gatewayDataDir());
+  const done = reset.applyPendingReset(gatewayDataDir());
+  if (!done.moved) throw new Error(`the gateway data could not be moved aside: ${done.failed ?? 'no reset was pending'}`);
+  await launchGateway(true); // started by a worker: it must outlive that worker, which Playwright replaces after a failed test
+}
+
 export async function signInToGateway(page: Page, apiKey: string): Promise<void> {
   const lastGatewayKey = readLastGatewayKey();
   if (lastGatewayKey && lastGatewayKey !== apiKey) {
@@ -506,6 +552,8 @@ export async function signInToGateway(page: Page, apiKey: string): Promise<void>
     if (!out.ok() && out.status() !== 401) {
       throw new Error(`signing the previous account out failed: ${out.status()} ${await out.text()}`);
     }
+    // Signing out leaves the first account's data in the gateway, and the gateway refuses another account over it.
+    await startOverForAnotherAccount();
   }
   // `?account-key`: the ordinary sign-in, never moved on to the one-time start page of a new gateway (DEC-93).
   await page.goto(`${GW_URL}/login?account-key`, { waitUntil: 'networkidle' });
@@ -514,19 +562,15 @@ export async function signInToGateway(page: Page, apiKey: string): Promise<void>
 
   const leftLogin = (timeout: number) =>
     page.waitForURL(url => !url.toString().includes('/login'), { timeout });
-  const wipeBtn = page.locator('button:has-text("Wipe local data and sign in")');
   const rateLimited = page.locator('.error-message', { hasText: 'Too many login attempts' });
   const signInBtn = page.locator('button:has-text("Sign In")');
   const anotherAccount = page.locator('.error-message', { hasText: ANOTHER_ACCOUNT });
 
   await signInBtn.click();
 
-  // After submit, EITHER login succeeds (URL leaves /login), OR a "different
-  // account — wipe local data?" modal appears (switching accounts on the
-  // shared test gateway), OR the gateway's rate limiter answers 429. The
-  // modal only appears after the login round-trip + 409, so race all three
-  // rather than using a fixed short timeout. Confirming the wipe is safe —
-  // the test gateway uses an isolated temp data dir (SUVEREN_DATA_DIR).
+  // After submit, EITHER login succeeds (URL leaves /login), OR the gateway refuses another account (the page shows its words;
+  // switching accounts starts the gateway over first, above), OR the gateway's rate limiter answers 429. Race all three
+  // rather than using a fixed short timeout.
   //
   // Bounded retry (at most 2 extra attempts): a real rate-limited user would
   // also just wait and retry, but an unbounded retry loop would turn an
@@ -535,7 +579,6 @@ export async function signInToGateway(page: Page, apiKey: string): Promise<void>
     // (Single submit per iteration — a re-click would queue a late navigate('/').)
     await Promise.race([
       leftLogin(45_000).catch(() => {}),
-      wipeBtn.waitFor({ state: 'visible', timeout: 45_000 }).catch(() => {}),
       rateLimited.waitFor({ state: 'visible', timeout: 45_000 }).catch(() => {}),
       anotherAccount.waitFor({ state: 'visible', timeout: 45_000 }).catch(() => {}),
     ]);
@@ -557,12 +600,6 @@ export async function signInToGateway(page: Page, apiKey: string): Promise<void>
   await page.goto(`${GW_URL}/login?account-key`, { waitUntil: 'networkidle' });
       await page.locator('input[type="password"]').fill(apiKey);
       await signInBtn.click();
-      continue;
-    }
-    if (await wipeBtn.isVisible().catch(() => false)) {
-      // Confirming the wipe signs in again — that second attempt can itself
-      // hit the rate limiter, so keep watching instead of leaving the loop.
-      await wipeBtn.click();
       continue;
     }
     break;

@@ -17,6 +17,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { MANIFESTS_DIR, newSecret, startMcpServer, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { connectorFile } from '../src/helpers/connector-path.js';
 
 const MCP_PORT = e2ePort(19822);
 const MANIFEST = join(MANIFESTS_DIR, 'deploy-github.json');
@@ -52,7 +53,7 @@ describe.skipIf(!available)('the deploy connector starts in a real gateway (pinn
     await mcpInternal.waitForIntegration(m.id, 120_000);
     const row = (await mcpInternal.integrations()).find((i) => i.id === m.id);
     expect(row?.running, JSON.stringify(row)).toBe(true);
-    const bin = join(dataDir, 'integrations', 'node_modules', '@humanagencyp', 'deploy-mcp', 'package.json');
+    const bin = connectorFile(dataDir, '@humanagencyp/deploy-mcp', 'package.json');
     expect(JSON.parse(readFileSync(bin, 'utf8')).version).toBe(m.npmVersion);
   }, 180_000);
 });

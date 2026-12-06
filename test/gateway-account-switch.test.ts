@@ -15,9 +15,10 @@
  *    gains the verifier at Anna's next sign-in.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager';
+import { newSecret, startControlPlane } from '../src/helpers/gateway-stack';
 import { SPClient } from '../src/helpers/sp-client';
 import { computeBoundsHash, hashGateContent, hashExecutionContext } from '../src/helpers/crypto';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles';
@@ -167,6 +168,19 @@ describe('A3 — signed out: Mallory never takes over Anna\'s gateway silently',
     expect(await annaMandateIntent()).toBe('Anna: keep the customer list current.');
   });
 
+  it('confirmWipe: true changes nothing: the gateway never wipes over HTTP, the vault and Anna\'s mandate stay', async () => {
+    await annaSignsOut();
+    const before = readFileSync(join(dataDir, 'gates.enc.json'), 'utf-8');
+    const r = await login(malloryKey, { confirmWipe: true });
+    expect(r.status).toBe(409);
+    expect((await r.json() as { error?: string }).error).toBe('different_account');
+    expect((await health()).vaultUnlocked).toBe(false);
+    expect(readFileSync(join(dataDir, 'gates.enc.json'), 'utf-8')).toBe(before);
+    expect(readdirSync(dataDir).filter((n) => n.startsWith('reset-'))).toEqual([]);
+    expect((await login(annaKey)).status).toBe(200);
+    expect(await annaMandateIntent()).toBe('Anna: keep the customer list current.');
+  });
+
   it('a mandate but no credential at all, in a vault from before the verifier: still detected, and the vault gains the verifier', async () => {
     await annaSignsOut();
     // What such a vault looks like on disk: Anna's mandate in gates.enc.json,
@@ -188,4 +202,38 @@ describe('A3 — signed out: Mallory never takes over Anna\'s gateway silently',
     expect(readVault().verifier, 'the old vault gained its verifier').toBeTruthy();
     expect(await annaMandateIntent()).toBe('Anna: keep the customer list current.');
   });
+});
+
+// The one way to hand a gateway to someone else from the page: confirmed by the unlock password, data MOVED aside (never deleted).
+// The unlock password exists only with device keys on, so this runs in that leg (SUVEREN_DEVICE_KEYS=on). Last in the file: it stops the gateway.
+describe.skipIf(process.env.SUVEREN_DEVICE_KEYS !== 'on')('B6 — start over for another account, confirmed by the unlock password', () => {
+  const PW = 'a long unlock password for the reset';
+  const post = (path: string, body: unknown, key?: string) => fetch(`${CP_URL}${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: CP_URL, ...(key ? { 'X-API-Key': key } : {}) }, body: JSON.stringify(body),
+  });
+
+  it('a wrong password moves nothing; the right one stops the gateway and sets the data aside at the next start, keeping it', async () => {
+    if (!(await health()).vaultUnlocked) expect((await login(annaKey)).status).toBe(200);
+    expect((await post('/auth/password/set', { password: PW }, annaKey)).status).toBeLessThan(300);
+
+    const wrong = await post('/auth/reset-data', { password: 'not the password at all' });
+    expect(wrong.status).toBe(401);
+    expect(existsSync(vaultFile())).toBe(true);
+    expect(existsSync(join(dataDir, 'reset-pending.json'))).toBe(false);
+
+    const ok = await post('/auth/reset-data', { password: PW });
+    expect(ok.status).toBe(200);
+    // Nothing is moved while the gateway and its connectors run (on Windows an open database file cannot be renamed): a marker is
+    // written and the gateway stops. The data is moved aside, never deleted, at the next start, before any file is opened.
+    await new Promise((r) => setTimeout(r, 1500));
+    await expect(fetch(`${CP_URL}/health`, { signal: AbortSignal.timeout(2000) })).rejects.toThrow();
+    expect(existsSync(join(dataDir, 'reset-pending.json'))).toBe(true);
+    expect(existsSync(vaultFile())).toBe(true);
+    await startControlPlane(pm, { dataDir, ports: { cp: CP_PORT, mcp: MCP_PORT }, secret: newSecret(), asUrl: SP_URL }, 'reset-cp');
+    const moved = readdirSync(dataDir).filter((n) => n.startsWith('reset-') && n !== 'reset-pending.json');
+    expect(moved.length).toBe(1);
+    expect(existsSync(join(dataDir, moved[0], 'vault.enc.json'))).toBe(true);
+    expect(existsSync(join(dataDir, moved[0], 'gates.enc.json'))).toBe(true);
+    expect(existsSync(join(dataDir, 'reset-pending.json'))).toBe(false);
+  }, 60_000);
 });

@@ -297,6 +297,12 @@ export class ProcessManager {
      * passes `simulation: true`; one that needs a real connector must not.
      */
     simulation?: boolean;
+    /**
+     * Run the gateway as installed: it starts only the connectors it ships a manifest for, run as that manifest says (command,
+     * arguments, tool rules, pinned package from the shipped lock). Default false: the harness allows custom connectors, and the
+     * request body is then used as it is. A suite that wants the shipped connector exactly as a person gets it sets this.
+     */
+    strictConnectors?: boolean;
   }): Promise<ChildProcess> {
     const dataDir = this.getDataDir();
     const cpPort = opts.cpPort ?? await freePort();
@@ -308,6 +314,7 @@ export class ProcessManager {
       ports: { cp: cpPort, mcp: opts.port },
       secret,
       asUrl: opts.spUrl,
+      ...(opts.strictConnectors ? { strictConnectors: true } : {}),
       extraEnv: {
         SUVEREN_PROFILES_DIR: opts.profilesDir,
         SUVEREN_AS_API_KEY: opts.spApiKey,
