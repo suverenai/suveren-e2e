@@ -188,8 +188,14 @@ export async function startServers(): Promise<void> {
 }
 
 /** Spawn as its own process group (so stopServers reaches forked workers) and track it. */
-function launch(name: string, command: string, args: string[], options: Parameters<typeof spawn>[2], outlivesThisProcess = false): ChildProcess {
-  const proc = spawn(command, args, { ...options, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+function launch(name: string, command: string, args: string[], options: Parameters<typeof spawn>[2], outlivesThisProcess = false, fd3Secret?: string): ChildProcess {
+  const proc = spawn(command, args, { ...options, detached: true, stdio: fd3Secret !== undefined ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'] });
+  if (fd3Secret !== undefined) {
+    // As bundle/server.js: the secret on a pipe at fd 3, then the pipe closed. Never in the environment.
+    const p = proc.stdio[3] as NodeJS.WritableStream & { on(e: 'error', f: () => void): void };
+    p.on('error', () => {});
+    p.end(fd3Secret);
+  }
   processes.push(proc);
   trackProcess(proc, name, `${command} ${args.join(' ')}`, { outlivesThisProcess });
   return proc;
@@ -233,7 +239,8 @@ async function launchGateway(outlivesThisProcess = false): Promise<void> {
       SUVEREN_INTEGRATIONS_DIR: join(dataDir, 'integrations'),
       SUVEREN_DATA_DIR: dataDir,
       ...npmLimits(),
-      SUVEREN_INTERNAL_SECRET: INTERNAL_SECRET,
+      SUVEREN_INTERNAL_SECRET: undefined, // never inherited: the halves read it from fd 3, as installed
+      SUVEREN_INTERNAL_SECRET_FD: '3',
       // The specs add their own fixture connectors; the installed gateway runs only shipped manifests.
       SUVEREN_ALLOW_CUSTOM_CONNECTORS: '1',
       // Its own control plane. Without this the MCP server falls back to the
@@ -246,7 +253,7 @@ async function launchGateway(outlivesThisProcess = false): Promise<void> {
       // seeds this company into its empty database on first open.
       ERP_COMPANY_FILE,
     },
-  }, outlivesThisProcess);
+  }, outlivesThisProcess, INTERNAL_SECRET);
   pipe(mcp, 'MCP');
   await waitFor(`${GW_MCP_URL}/health`, 30_000);
   console.error('[E2E] MCP ready.');
@@ -261,11 +268,12 @@ async function launchGateway(outlivesThisProcess = false): Promise<void> {
       SUVEREN_MCP_INTERNAL_URL: `http://127.0.0.1:${GW_MCP_PORT}`,
       SUVEREN_DATA_DIR: dataDir,
       ...npmLimits(),
-      SUVEREN_INTERNAL_SECRET: INTERNAL_SECRET,
+      SUVEREN_INTERNAL_SECRET: undefined, // never inherited: the halves read it from fd 3, as installed
+      SUVEREN_INTERNAL_SECRET_FD: '3',
       HAP_UI_DIST: join(GW_DIR, 'apps/ui/dist'), // still HAP_-prefixed in v0.4
       ...simulationEnv(),
     },
-  }, outlivesThisProcess);
+  }, outlivesThisProcess, INTERNAL_SECRET);
   pipe(cp, 'CP');
   await waitFor(`${GW_URL}/health`, 15_000);
   console.error('[E2E] Control plane ready.');
