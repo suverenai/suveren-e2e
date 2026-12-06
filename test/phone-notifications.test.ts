@@ -46,8 +46,8 @@ import { shiftedClock } from '../src/helpers/clock.js';
 import { genesisEntry, headOf, newDevice, newRoot, signinBody, type Device, type Root } from '../src/helpers/device-chain.js';
 import { admitEntry, newPhone, phoneSigninBody, registration, removeEntry, type Phone } from '../src/helpers/phone-passkey.js';
 
-const AS_PORT = 19953;
-const AS_OFF_PORT = 19954;
+const AS_PORT = 19957; // 19953/19954 are stage-c-every-device gateway B (cp, mcp): running side by side, a request went to that gateway
+const AS_OFF_PORT = 19958;
 const AS_URL = `http://localhost:${AS_PORT}`;
 const APP_ORIGIN = 'https://approve.e2e.test';
 const PROFILE_ID = PROFILE_V07.charge;
