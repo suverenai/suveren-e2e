@@ -106,13 +106,15 @@ export function stackEnv(o: StackOptions): NodeJS.ProcessEnv {
   const integrationsDir = join(o.dataDir, 'integrations');
   if (preinstalled && !existsSync(integrationsDir)) cpSync(preinstalled, integrationsDir, { recursive: true });
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of ['SUVEREN_AS_URL', 'SUVEREN_AS_API_KEY', 'NODE_EXTRA_CA_CERTS', 'SUVEREN_CP_INTERNAL_URL']) delete env[k];
+  for (const k of ['SUVEREN_AS_URL', 'SUVEREN_AS_API_KEY', 'NODE_EXTRA_CA_CERTS', 'SUVEREN_CP_INTERNAL_URL', 'SUVEREN_INTERNAL_SECRET']) delete env[k];
   Object.assign(env, {
     SUVEREN_DATA_DIR: o.dataDir,
     SUVEREN_CP_PORT: String(o.ports.cp),
     SUVEREN_MCP_PORT: String(o.ports.mcp),
     SUVEREN_MCP_INTERNAL_URL: `http://127.0.0.1:${o.ports.mcp}`,
-    SUVEREN_INTERNAL_SECRET: o.secret,
+    // As bundle/server.js: the secret travels on a pipe at fd 3 (startManaged's `fd3Secret`), never in the environment,
+    // so every suite exercises the same handover an installed gateway uses (0.52.0 shipped a reader that only saw the env).
+    SUVEREN_INTERNAL_SECRET_FD: '3',
     SUVEREN_PROFILES_DIR: PROFILES_DIR,
     SUVEREN_MANIFESTS_DIR: MANIFESTS_DIR,
     SUVEREN_INTEGRATIONS_DIR: join(o.dataDir, 'integrations'),
@@ -131,6 +133,7 @@ export async function startControlPlane(pm: ProcessManager, o: StackOptions, nam
     env: stackEnv(o),
     healthUrl: `http://localhost:${o.ports.cp}/health`,
     port: o.ports.cp,
+    fd3Secret: o.secret,
   });
 }
 
@@ -140,6 +143,7 @@ export async function startMcpServer(pm: ProcessManager, o: StackOptions, name =
     env: stackEnv(o),
     healthUrl: `http://localhost:${o.ports.mcp}/health`,
     port: o.ports.mcp,
+    fd3Secret: o.secret,
   });
 }
 

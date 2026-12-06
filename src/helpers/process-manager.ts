@@ -364,6 +364,8 @@ export class ProcessManager {
       timeoutMs?: number;
       /** Fixed port the process will listen on: checked free BEFORE spawning. */
       port?: number;
+      /** Hand this secret over a pipe at fd 3, then close it — exactly as bundle/server.js does. */
+      fd3Secret?: string;
     },
   ): Promise<ChildProcess> {
     console.error(`[E2E] Starting ${name}: ${command} ${args.join(' ')}`);
@@ -372,8 +374,13 @@ export class ProcessManager {
       cwd: opts.cwd,
       env: opts.env,
       detached: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: opts.fd3Secret !== undefined ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
     });
+    if (opts.fd3Secret !== undefined) {
+      const pipe = proc.stdio[3] as NodeJS.WritableStream & { on(e: 'error', f: () => void): void };
+      pipe.on('error', () => {}); // a child that died before reading is reported by readyOrDied
+      pipe.end(opts.fd3Secret);
+    }
     const entry = this.register(name, proc, `${command} ${args.join(' ')}`);
     this.pipeOutput(proc, name.toUpperCase(), entry);
     if (opts.healthUrl) {
