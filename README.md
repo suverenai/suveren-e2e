@@ -317,6 +317,8 @@ runs two parallel legs and uploads logs per leg (`e2e-logs-device-keys-off`,
 gh workflow run e2e.yml -f as_ref=<branch> -f gateway_ref=<branch> -f device_keys=both
 ```
 
+The suite needs gateway 0.52.0 or newer: it hands the gateway its internal secret the way the installed gateway does.
+
 Defaults are `main`, `main` and `both` (device keys are on in production; older gateways still run with them off). Dispatches for different refs run side
 by side; the same refs dispatched again replace the earlier run. The Authority
 Server applies its migrations when it starts, so a branch with new migrations
