@@ -134,7 +134,7 @@ describe.skipIf(!available)('first-run card (real AS + gateway UI + simulation m
     await page.getByText('Get started', { exact: true }).waitFor({ timeout: 10_000 });
     await page.locator('text=Copy this into your AI:').waitFor();
     const body = await page.locator('body').innerText();
-    expect(body).toContain(`Please connect to the Suveren gateway: MCP server at http://localhost:${MCP_PORT}/mcp`);
+    expect(body).toContain(`Please connect to the Suveren gateway: MCP server at http://127.0.0.1:${MCP_PORT}/mcp`);
     expect(body).not.toMatch(/localhost:7430|localhost:3430/);
     // The stats grid and "Needs your attention" wait until the card is gone.
     expect(body).not.toContain('Needs your attention');

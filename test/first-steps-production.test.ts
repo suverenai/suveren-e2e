@@ -142,7 +142,7 @@ describe.skipIf(!available)('first steps and the mandate duration on a productio
     await page.getByText('Get started', { exact: true }).waitFor({ timeout: 20_000 });
     await page.locator('text=Copy this into your AI:').waitFor();
     const body = await page.locator('body').innerText();
-    expect(body).toContain(`MCP server at http://localhost:${MCP_PORT}/mcp`);
+    expect(body).toContain(`MCP server at http://127.0.0.1:${MCP_PORT}/mcp`);
     expect(body).not.toContain('Needs your attention');
     expect(await page.getByTestId('core-cols').count()).toBe(0);
   });
