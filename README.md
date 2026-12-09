@@ -16,7 +16,7 @@ most of it needs a checkout you may not have.
 | Layer | What it proves | What you need |
 |---|---|---|
 | **1. Offline conformance** | Canonicalisation bytes and hashes match the published vectors; every profile declares `actionTypes` and `appliesTo`; every mapped MUST resolves to a real test or a recorded gap | This repo and the public spec. `npm ci && npm run test:offline` — 70 tests, no server, no build, no credentials (it runs under its own `vitest.offline.config.ts`, which omits the build step the live suites need) |
-| **2. Live suite against Suveren** | The invariant itself: pre-flight tickets, fail-closed on an unreachable Authority Server, bounds, revocation, review flows, read governance, content binding | Everything in layer 1 **plus a checkout of `suveren-as`, which is proprietary and not public.** Without it, `npm test` fails in the build step |
+| **2. Live suite against Suveren** | The invariant itself: pre-flight tickets, fail-closed on an unreachable Authority Server, bounds, revocation, review flows, read governance, content binding | Everything in layer 1 **plus a checkout of `suveren-authority-server`, which is proprietary and not public.** Without it, `npm test` fails in the build step |
 | **3. Live suite against your own Authority Server** | That *your* implementation satisfies the same MUSTs | Not possible yet — see *Bring your own Authority Server* |
 
 **The Authority Server is proprietary.** Suveren's Gateway, the profiles, the
@@ -73,15 +73,16 @@ inside it:
   hap-profiles/       ← published profiles                            (public)
   suveren-gateway/    ← Gatekeeper + Executor                         (public)
   hap-records-mcp/    ← connector used by several suites (must be BUILT) (public)
-  suveren-as/         ← Authority Server — PROPRIETARY, not published
+  suveren-authority-server/ ← Authority Server — PROPRIETARY, not published
 ```
 
-The Authority Server's app may live at the repo root of `suveren-as/` or, in an
-npm-workspaces monorepo layout, at `suveren-as/apps/as/`. The suite resolves
-whichever is present; nothing else here needs to know which.
+The Authority Server's app lives at `suveren-authority-server/apps/as/` (an
+npm-workspaces monorepo; a standalone app at the checkout root also works). To
+use a checkout somewhere else, set `HAP_E2E_AS_REPO_DIR` to its root folder.
+There is no fallback to the old `suveren-as` checkout.
 
 Layers 1 and the parts of the browser suite that do not reach the Authority
-Server need the public five. Everything else needs `suveren-as`.
+Server need the public five. Everything else needs `suveren-authority-server`.
 
 ## Running it
 
@@ -174,7 +175,7 @@ grepping the files under-counts).
 | **suveren-e2e** | `test/` (vitest, real stack) | 955 + 30 skipped | ✅ `e2e.yml` |
 | | `e2e/` (Playwright, browser journeys) | 96 + 15 skipped (two projects) | ✅ same workflow |
 | | `conformance/` (the MUST map — data, not tests) | — | ✅ checked by `test/conformance-map.test.ts` |
-| **suveren-as** | `apps/as/src/__tests__/` | 1633 + 25 skipped | ✅ `ci.yml` |
+| **suveren-authority-server** | `apps/as/src/__tests__/` | 1633 + 25 skipped | ✅ `ci.yml` |
 | **suveren-gateway** | `apps/mcp-server/test/` | 2905 | ✅ `test.yml` |
 | | `apps/control-plane/src/__tests__/` | 1346 | ✅ same |
 | | `apps/ui/src/**` | 949 | ✅ same |
@@ -202,9 +203,9 @@ Default to **suveren-e2e, against real servers**. Use an in-repo unit test only
 where the wire boundary cannot reach the state under test, and say so in the
 file. Current legitimate examples:
 
-- time-warped cumulative windows (`suveren-as/cumulative-windows.test.ts`) —
+- time-warped cumulative windows (`suveren-authority-server/cumulative-windows.test.ts`) —
   needs control of the clock;
-- multi-owner coverage (`suveren-as/receipt-owner-coverage.test.ts`) — no live
+- multi-owner coverage (`suveren-authority-server/receipt-owner-coverage.test.ts`) — no live
   endpoint can mint a two-owner authorization;
 - canonicalization vectors (`hap-core`) — byte-level, no server involved.
 
@@ -308,7 +309,7 @@ them can see cross-repo drift, which is what this one is for.
 
 ## Running the full suite on any branch
 
-The full job can be dispatched against any `suveren-as` branch and any
+The full job can be dispatched against any `suveren-authority-server` branch and any
 `suveren-gateway` branch, with the device-keys switch off, on, or both. `both`
 runs two parallel legs and uploads logs per leg (`e2e-logs-device-keys-off`,
 `e2e-logs-device-keys-on`):

@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync, cpSync }
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolveAsDir, resolveNextBin } from '../src/helpers/as-dir';
+import { AS_DIR, resolveNextBin } from '../src/helpers/as-dir';
 import { localProfilesForAs } from '../src/helpers/local-profiles';
 import { profileHashFor } from '../src/helpers/profiles';
 import { assertPortFree, stopGroup, stopTracked, trackProcess, untrack } from '../src/helpers/process-registry';
@@ -46,9 +46,8 @@ async function worldDbUrl(url: string): Promise<string> {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const ROOT = join(__dirname, '..', '..');
-// suveren-as/ today, or suveren-as/apps/as/ in an npm-workspaces monorepo
-// layout — see src/helpers/as-dir.ts.
-const SP_DIR = resolveAsDir(ROOT);
+// suveren-authority-server/apps/as/ (or HAP_E2E_AS_REPO_DIR) — see src/helpers/as-dir.ts.
+const SP_DIR = AS_DIR;
 const GW_DIR = join(ROOT, 'suveren-gateway');
 const PROFILES_DIR = join(ROOT, 'hap-profiles');
 

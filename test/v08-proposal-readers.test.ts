@@ -19,7 +19,7 @@
  *     AS accepts it; the APPROVER's own gateway opens it.
  *
  * Needs: SUVEREN_DB_URL (Postgres admin URL), sibling checkouts
- * ../suveren-as, ../suveren-gateway, ../hap-profiles.
+ * ../suveren-authority-server, ../suveren-gateway, ../hap-profiles.
  * Run: npx vitest run test/v08-proposal-readers.test.ts
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';

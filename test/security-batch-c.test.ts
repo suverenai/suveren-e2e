@@ -8,7 +8,7 @@
  *  - C8  a negative or non-numeric amount is refused on a v0.7 mandate.
  *
  * C1, C3, C5, C6, C7 and C10 need a team, device keys or a changing published file; they are covered through the
- * real route handlers and Postgres in suveren-as (`security-batch-c*.test.ts`). They are NOT covered here.
+ * real route handlers and Postgres in suveren-authority-server (`security-batch-c*.test.ts`). They are NOT covered here.
  *
  * NOT RUN when written: the full suite was held back for the central run. Run this file alone first.
  */

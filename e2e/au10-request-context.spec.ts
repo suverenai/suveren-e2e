@@ -48,6 +48,7 @@ import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/hel
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
+import { AS_DIR } from '../src/helpers/as-dir.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCREENSHOT_DIR = join(__dirname, '..', 'test-results', 'au10');
@@ -82,7 +83,7 @@ const HAS_AU10 = gatewayHas('AU10 request context', '0.29.0', existsSync(GW_AU10
 // Phase B needs both sides: the gateway's snapshot store and an AS that
 // records shown_hash per decision.
 const GW_SHOWN_TS = join(__dirname, '..', '..', 'suveren-gateway', 'apps', 'control-plane', 'src', 'lib', 'shown-snapshot.ts');
-const AS_STORE_TS = join(__dirname, '..', '..', 'suveren-as', 'apps', 'as', 'src', 'lib', 'proposal-store.ts');
+const AS_STORE_TS = join(AS_DIR, 'src', 'lib', 'proposal-store.ts');
 const HAS_PHASE_B = gatewayHas('shown snapshot store', '0.29.0', existsSync(GW_SHOWN_TS))
   && existsSync(AS_STORE_TS) && readFileSync(AS_STORE_TS, 'utf8').includes('shownHashes');
 

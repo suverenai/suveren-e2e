@@ -19,33 +19,27 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CORE_MUSTS, TEST_ROOTS, type CoreMust } from '../conformance/core-musts';
+import { CORE_MUSTS, TEST_ROOTS, AS_TEST_PREFIX, type CoreMust } from '../conformance/core-musts';
+import { AS_REPO_DIR } from '../src/helpers/as-dir';
 
 const E2E_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO_ROOT = join(E2E_ROOT, '..');
 
 /**
- * Resolve a `tests` entry against whichever Authority Server layout is
- * actually checked out.
+ * Resolve a `tests` entry to a file on disk.
  *
- * `TEST_ROOTS` entries are joined with `rel` as-is, which is enough when a
- * root and a rel agree on where `suveren-as` sits (both do today — see the
- * comment on `TEST_ROOTS`). It is not enough for the nested `apps/as/`
- * layout: a `rel` like `../suveren-as/src/__tests__/foo.test.ts` names the
- * `suveren-as` segment itself, so no root can be *joined in front of* it to
- * reach `../suveren-as/apps/as/src/__tests__/foo.test.ts` — the segment has
- * to be rewritten. So: try the plain join first (today's layout, and
- * anything under suveren-gateway or this repo), then fall back to the
- * rewritten path (the monorepo layout).
+ * Authority Server entries (`../suveren-authority-server/…`) resolve inside
+ * the checkout the suite actually uses — `AS_REPO_DIR`, which honours
+ * HAP_E2E_AS_REPO_DIR — so a checkout outside the sibling layout is verified
+ * too. Everything else is joined with each of `TEST_ROOTS` in turn.
  */
 function resolveTest(rel: string): string | null {
+  if (rel.startsWith(AS_TEST_PREFIX)) {
+    const p = join(AS_REPO_DIR, rel.slice(AS_TEST_PREFIX.length));
+    return existsSync(p) ? p : null;
+  }
   for (const root of TEST_ROOTS) {
     const p = join(E2E_ROOT, root, rel);
-    if (existsSync(p)) return p;
-  }
-  if (rel.startsWith('../suveren-as/') && !rel.startsWith('../suveren-as/apps/')) {
-    const nested = rel.replace('../suveren-as/', '../suveren-as/apps/as/');
-    const p = join(E2E_ROOT, nested);
     if (existsSync(p)) return p;
   }
   return null;
@@ -114,7 +108,8 @@ describe('conformance map — the enforcement core of protocol.md v0.6', () => {
    * enforces what it can see and reports the rest.
    */
   const rootOf = (rel: string): string => (rel.startsWith('..') ? rel.split('/').slice(0, 2).join('/') : '.');
-  const rootPresent = (rel: string): boolean => existsSync(join(E2E_ROOT, rootOf(rel)));
+  const rootPresent = (rel: string): boolean =>
+    existsSync(rel.startsWith(AS_TEST_PREFIX) ? AS_REPO_DIR : join(E2E_ROOT, rootOf(rel)));
 
   it.each(CORE_MUSTS.filter(m => m.tests?.length).map(m => [m.id, m] as [string, CoreMust]))(
     '%s — its test files exist',
@@ -124,7 +119,7 @@ describe('conformance map — the enforcement core of protocol.md v0.6', () => {
         if (!rootPresent(rel)) { unverifiable.push(rel); continue; }
         expect(
           resolveTest(rel),
-          `${m.id} references ${rel}, which does not exist under any of: ${TEST_ROOTS.join(', ')}. ` +
+          `${m.id} references ${rel}, which does not exist under any of: ${[AS_REPO_DIR, ...TEST_ROOTS].join(', ')}. ` +
             'Either the test was renamed (update the map) or deleted (the requirement is now unmapped).',
         ).not.toBeNull();
       }

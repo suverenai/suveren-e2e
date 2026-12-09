@@ -21,7 +21,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AS_DIR } from '../src/helpers/as-dir';
+import { AS_DIR, AS_REPO_DIR } from '../src/helpers/as-dir';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CORE = '@humanagencyp/hap-core';
@@ -49,15 +49,14 @@ function resolvedVersion(nodeModulesRoot: string): string | null {
 /**
  * Same, but for the Authority Server specifically: in an npm-workspaces
  * monorepo layout, `next` and other shared deps can be hoisted up to
- * `suveren-as/node_modules` rather than living under the nested app at
+ * the checkout's root `node_modules` rather than living under the nested app at
  * AS_DIR. Try the app directory first, then the repo root.
  */
 function resolvedAsVersion(): string | null {
-  return resolvedVersion(AS_DIR) ?? resolvedVersion(join(ROOT, 'suveren-as'));
+  return resolvedVersion(AS_DIR) ?? resolvedVersion(AS_REPO_DIR);
 }
 
-// AS_DIR resolves to `suveren-as/` or, in an npm-workspaces monorepo layout,
-// `suveren-as/apps/as/` — see src/helpers/as-dir.ts.
+// AS_DIR is the Authority Server app: `suveren-authority-server/apps/as/` — see src/helpers/as-dir.ts.
 const AS_PKG = join(AS_DIR, 'package.json');
 // The gateway apps depend on the thin workspace wrapper, which is what pins
 // the published package — and what the npm bundle reads to build its alias.
@@ -73,11 +72,11 @@ describe('hap-core parity — the AS and the gateway share one wire contract', (
     const as = declaredRange(AS_PKG);
     const gw = declaredRange(GW_WRAPPER_PKG);
 
-    expect(as, `${CORE} not declared in suveren-as`).toBeTruthy();
+    expect(as, `${CORE} not declared in the Authority Server`).toBeTruthy();
     expect(gw, `${CORE} not declared in the gateway's hap-core wrapper`).toBeTruthy();
     expect(
       gw,
-      `hap-core drift: suveren-as declares ${as}, gateway wrapper declares ${gw}. ` +
+      `hap-core drift: the Authority Server declares ${as}, gateway wrapper declares ${gw}. ` +
         'These two must move together — a mismatch lets the AS and the Gatekeeper ' +
         'disagree about canonical bytes (hashes, signatures) while both appear healthy. ' +
         'Bump both, or neither.',
@@ -98,7 +97,7 @@ describe('hap-core parity — the AS and the gateway share one wire contract', (
 
     expect(
       gw,
-      `hap-core resolved drift: suveren-as has ${as}, gateway has ${gw}. ` +
+      `hap-core resolved drift: the Authority Server has ${as}, gateway has ${gw}. ` +
         'Run an install in both repos; if it persists, a lockfile is pinning an old copy.',
     ).toBe(as);
   });

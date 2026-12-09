@@ -29,6 +29,7 @@ import { GatewayClient, internalSecretHeaders } from '../src/helpers/gateway-cli
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { AS_DIR } from '../src/helpers/as-dir.js';
 
 const SP_PORT = e2ePort(17760);
 const GW_PORT = e2ePort(17792);
@@ -42,8 +43,7 @@ const MAIL_MANIFEST = join(INTEGRATIONS, 'mail.json');
 const available = existsSync(MAIL_MANIFEST) && !!process.env.SUVEREN_DB_URL;
 /** The REFUSED case needs both fixes: the AS's `refused` status (migration 010)
  *  and a gateway that reports it. Skipped until both are present. */
-const AS_MIGRATIONS = existsSync(join(ROOT, 'suveren-as', 'apps', 'as', 'migrations'))
-  ? join(ROOT, 'suveren-as', 'apps', 'as', 'migrations') : join(ROOT, 'suveren-as', 'migrations');
+const AS_MIGRATIONS = join(AS_DIR, 'migrations');
 const GW_JOURNAL = join(ROOT, 'suveren-gateway', 'apps', 'mcp-server', 'src', 'lib', 'execution-journal.ts');
 const refusedAvailable = available
   && existsSync(join(AS_MIGRATIONS, '010_proposal_refused.sql'))
