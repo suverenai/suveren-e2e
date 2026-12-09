@@ -16,7 +16,7 @@ name: Protocol conformance E2E
 #
 # Two jobs, because the Authority Server is proprietary:
 #   offline — vectors, profiles, the MUST map. No secrets, runs for forks too.
-#   e2e     — the real stack. Needs the private suveren-as checkout, so it is
+#   e2e     — the real stack. Needs the private suveren-authority-server checkout, so it is
 #             skipped for pull requests from forks rather than failing.
 
 on:
@@ -33,7 +33,7 @@ on:
         required: false
         default: 'main'
       as_ref:
-        description: 'suveren-as ref to test against (branch, tag or SHA). Defaults to main. Its migrations run when the Authority Server starts.'
+        description: 'suveren-authority-server ref to test against (branch, tag or SHA). Defaults to main. Its migrations run when the Authority Server starts.'
         required: false
         default: 'main'
       profiles_ref:
@@ -137,7 +137,8 @@ jobs:
       matrix: ${{ fromJSON(needs.legs.outputs.matrix) }}
     runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04 (ubuntu-latest since 2026-11-17)
     timeout-minutes: 75
-    # The Authority Server is proprietary and lives in another org, so this job
+    # The Authority Server is proprietary and private (the workflow's own
+    # GITHUB_TOKEN cannot read another repository), so this job
     # needs a token that a fork's pull request will never receive. Gating on the
     # token means a fork PR skips this job with a clear name instead of failing
     # at the checkout step; `offline` above is the check that still runs for it.
@@ -193,14 +194,15 @@ jobs:
           # on a schedule it takes main, which is the point of the nightly.
           ref: ${{ github.event.inputs.gateway_ref || 'main' }}
 
-      # PRIVATE, and in a different org — needs a token with read access.
+      # PRIVATE — needs a token with read access to this repository (the
+      # workflow's own GITHUB_TOKEN reaches only suveren-e2e).
       # Without HAP_CI_TOKEN this step fails and the job stops here rather than
       # silently running a partial suite.
-      - name: Check out suveren-as
+      - name: Check out suveren-authority-server
         uses: actions/checkout@v6
         with:
-          repository: suverenai/suveren-as
-          path: suveren-as
+          repository: suverenai/suveren-authority-server
+          path: suveren-authority-server
           token: ${{ secrets.HAP_CI_TOKEN }}
           ref: ${{ github.event.inputs.as_ref || 'main' }}
 
@@ -250,7 +252,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install — Authority Server
-        working-directory: suveren-as
+        working-directory: suveren-authority-server
         run: npm ci
 
       - name: Install — records MCP
@@ -374,11 +376,11 @@ jobs:
           repository: suverenai/suveren-gateway
           path: suveren-gateway
           ref: ${{ github.event.inputs.gateway_ref || 'main' }}
-      - name: Check out suveren-as
+      - name: Check out suveren-authority-server
         uses: actions/checkout@v6
         with:
-          repository: suverenai/suveren-as
-          path: suveren-as
+          repository: suverenai/suveren-authority-server
+          path: suveren-authority-server
           token: ${{ secrets.HAP_CI_TOKEN }}
           ref: ${{ github.event.inputs.as_ref || 'main' }}
       - name: Check out hap-profiles
@@ -405,7 +407,7 @@ jobs:
         working-directory: suveren-gateway/packages/unlock-helper/macos
         run: CONFIG=debug ./build-app.sh "$RUNNER_TEMP/helper" && echo "HAP_E2E_HELPER_APP=$RUNNER_TEMP/helper/Suveren.app" >> "$GITHUB_ENV"
       - name: Install — Authority Server
-        working-directory: suveren-as
+        working-directory: suveren-authority-server
         run: npm ci
       - name: Install and build — records MCP
         working-directory: hap-records-mcp

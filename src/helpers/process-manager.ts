@@ -115,8 +115,8 @@ export class ProcessManager {
    *     is not set" message (lib/db.ts) — the same fail-closed behaviour a
    *     real deployment gets, not a suite-specific workaround.
    *
-   * AS_DIR resolves to `suveren-as/` or, in an npm-workspaces monorepo layout,
-   * `suveren-as/apps/as/` (see src/helpers/as-dir.ts). We run the `next` CLI
+   * AS_DIR is the Authority Server app (`suveren-authority-server/apps/as/`,
+   * see src/helpers/as-dir.ts). We run the `next` CLI
    * directly (resolved via Node's own module resolution, which finds a
    * hoisted `next` just as well as a local one) rather than through `npx`, so
    * there is no wrapper process between us and the server — see

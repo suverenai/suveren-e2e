@@ -10,7 +10,7 @@
  * most 20000, so they stay below the range macOS and Linux hand out for outgoing connections (from
  * 32768 on Linux, 49152 on macOS — 33000–39999 is clear of macOS but not of Linux; use 10000 there).
  *
- * A world is one folder (suveren-e2e beside its own suveren-gateway, suveren-as, …): its builds, its
+ * A world is one folder (suveren-e2e beside its own suveren-gateway, suveren-authority-server, …): its builds, its
  * test-results/ and its temp files are its own already. What two worlds would share is the ports and
  * the Playwright run's database; this file moves both. The vitest suites create a throwaway database
  * with a random name per suite, so they never shared one.

@@ -48,7 +48,7 @@
  * Not covered here: the approval page in a browser; the MCP server's own call into the control plane (needs a
  * connector); a grant made by a gateway's own check key (CI computers have no Touch ID; the grant is signed here).
  *
- * Needs: SUVEREN_DB_URL (Postgres admin URL), sibling checkouts ../suveren-as (with migration 029 and
+ * Needs: SUVEREN_DB_URL (Postgres admin URL), sibling checkouts ../suveren-authority-server (with migration 029 and
  * POST /api/proposals/:id/wraps), ../suveren-gateway (stage C: lib/{device-readers,content-wraps,proposal-rewrap}.ts),
  * ../hap-profiles. Otherwise the suite skips.
  * Run: npx vitest run test/stage-c-every-device.test.ts

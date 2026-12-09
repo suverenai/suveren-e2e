@@ -13,7 +13,7 @@
  *        NOT_AUTHORIZED_FOR_MANDATE (closes cross-tenant bound consumption).
  *
  * H3 (fail-closed when Redis / signing key is absent in production) is covered
- * by unit tests in suveren-as (redis.ts / keys.ts).
+ * by unit tests in suveren-authority-server (redis.ts / keys.ts).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ProcessManager } from '../src/helpers/process-manager.js';

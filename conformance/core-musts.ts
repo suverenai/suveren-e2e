@@ -40,15 +40,17 @@ export interface CoreMust {
  * Repo roots a `tests` path may be relative to, tried in order.
  *
  * `tests` entries below that reach into the Authority Server are written as
- * `../suveren-as/src/__tests__/…` — the layout of the standalone Next.js app
- * that lives at the repo root today. The Authority Server may instead live at
- * `suveren-as/apps/as/` (an npm-workspaces monorepo layout). `'../suveren-as/apps/as'`
- * is listed here for that case; `resolveTest` in `test/conformance-map.test.ts`
- * is what actually tries the nested form (a straight root-join can't turn
- * `../suveren-as/src/…` into `../suveren-as/apps/as/src/…` — the `suveren-as`
- * segment has to be rewritten, not just prefixed).
+ * `../suveren-authority-server/apps/as/src/__tests__/…` — the private
+ * checkout beside this repo. They are not resolved through these roots:
+ * `resolveTest` in `test/conformance-map.test.ts` maps the
+ * `../suveren-authority-server/` prefix to the checkout the suite actually
+ * uses (`AS_REPO_DIR` in src/helpers/as-dir.ts, which honours
+ * HAP_E2E_AS_REPO_DIR).
  */
-export const TEST_ROOTS = ['.', '../suveren-as', '../suveren-as/apps/as', '../suveren-gateway'];
+export const TEST_ROOTS = ['.', '../suveren-gateway'];
+
+/** The prefix that marks a `tests` entry as living in the Authority Server checkout. */
+export const AS_TEST_PREFIX = '../suveren-authority-server/';
 
 export const CORE_MUSTS: CoreMust[] = [
   // ── Receipt Issuance ──────────────────────────────────────────────────────
@@ -58,7 +60,7 @@ export const CORE_MUSTS: CoreMust[] = [
     requirement:
       "actionType MUST be a member of the profile's boundsSchema.actionTypes; the AS MUST reject others with INVALID_ACTION_TYPE",
     tests: [
-      '../suveren-as/src/__tests__/receipt-action-type.test.ts',
+      '../suveren-authority-server/apps/as/src/__tests__/receipt-action-type.test.ts',
       'test/authorization-bounds.test.ts',
     ],
   },
@@ -81,7 +83,7 @@ export const CORE_MUSTS: CoreMust[] = [
     section: 'Receipt Issuance',
     requirement:
       'A replayed idempotencyKey MUST return the ORIGINAL receipt without re-consuming bounds — even after revocation or expiry',
-    tests: ['test/idempotency.test.ts', '../suveren-as/src/__tests__/receipt-after-revocation.test.ts'],
+    tests: ['test/idempotency.test.ts', '../suveren-authority-server/apps/as/src/__tests__/receipt-after-revocation.test.ts'],
   },
   {
     id: 'RI-idempotency-mismatch',
@@ -93,7 +95,7 @@ export const CORE_MUSTS: CoreMust[] = [
     id: 'RI-revoked',
     section: 'Receipt Issuance',
     requirement: 'The AS MUST refuse a receipt against a revoked attestation (ATTESTATION_REVOKED)',
-    tests: ['../suveren-as/src/__tests__/receipt-after-revocation.test.ts', 'test/crm-lifecycle.test.ts'],
+    tests: ['../suveren-authority-server/apps/as/src/__tests__/receipt-after-revocation.test.ts', 'test/crm-lifecycle.test.ts'],
   },
   {
     id: 'RI-expired',
@@ -111,35 +113,35 @@ export const CORE_MUSTS: CoreMust[] = [
     id: 'RI-cumulative-bounds',
     section: 'Receipt Issuance',
     requirement: 'A cumulative limit that would be exceeded MUST be rejected (CUMULATIVE_LIMIT_EXCEEDED)',
-    tests: ['test/cumulative-tracking.test.ts', '../suveren-as/src/__tests__/cumulative-windows.test.ts'],
+    tests: ['test/cumulative-tracking.test.ts', '../suveren-authority-server/apps/as/src/__tests__/cumulative-windows.test.ts'],
   },
   {
     id: 'RI-review-mode',
     section: 'Receipt Issuance',
     requirement:
       'In review mode the AS MUST NOT issue a receipt for an action the human has not approved (PROPOSAL_REQUIRED)',
-    tests: ['test/deferred-commitment.test.ts', '../suveren-as/src/__tests__/proposal-approve-reject.test.ts'],
+    tests: ['test/deferred-commitment.test.ts', '../suveren-authority-server/apps/as/src/__tests__/proposal-approve-reject.test.ts'],
   },
   {
     id: 'RI-proposal-match',
     section: 'Receipt Issuance',
     requirement:
       'A receipt request that does not match the approved proposal (tool, args, context) MUST be refused (PROPOSAL_MISMATCH)',
-    tests: ['../suveren-as/src/__tests__/receipt-proposal-match.test.ts'],
+    tests: ['../suveren-authority-server/apps/as/src/__tests__/receipt-proposal-match.test.ts'],
   },
   {
     id: 'RI-above-cap',
     section: 'Receipt Issuance',
     requirement:
       'In review_above_cap mode, exceeding a cap MUST return APPROVAL_REQUIRED with the approver list — never a silent downgrade to BOUND_EXCEEDED',
-    tests: ['test/team-approval.test.ts', '../suveren-as/src/__tests__/receipt-cap-enforcement.test.ts'],
+    tests: ['test/team-approval.test.ts', '../suveren-authority-server/apps/as/src/__tests__/receipt-cap-enforcement.test.ts'],
   },
   {
     id: 'RI-owner-coverage',
     section: 'Receipt Issuance',
     requirement:
       'Before issuing, the AS MUST validate that attesting owners cover the required approver set',
-    tests: ['../suveren-as/src/__tests__/receipt-owner-coverage.test.ts'],
+    tests: ['../suveren-authority-server/apps/as/src/__tests__/receipt-owner-coverage.test.ts'],
   },
   {
     id: 'RI-retired-identifiers',
@@ -153,7 +155,7 @@ export const CORE_MUSTS: CoreMust[] = [
     section: 'Receipt Issuance',
     requirement:
       'A caller who neither created the authorization nor belongs to its group MUST NOT obtain a receipt against it',
-    tests: ['test/authority-hardening.test.ts', '../suveren-as/src/__tests__/authority-hardening.test.ts'],
+    tests: ['test/authority-hardening.test.ts', '../suveren-authority-server/apps/as/src/__tests__/authority-hardening.test.ts'],
   },
 
   // ── Gatekeeper & Executor ─────────────────────────────────────────────────
@@ -228,7 +230,7 @@ export const CORE_MUSTS: CoreMust[] = [
       'A declared-field binding whose required field is absent MUST refuse the call rather than bind less',
     tests: [
       '../suveren-gateway/apps/mcp-server/test/content-binding-fields.test.ts',
-      '../suveren-as/src/__tests__/content-binding-fields-receipt.test.ts',
+      '../suveren-authority-server/apps/as/src/__tests__/content-binding-fields-receipt.test.ts',
     ],
   },
   {

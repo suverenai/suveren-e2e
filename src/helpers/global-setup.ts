@@ -59,8 +59,8 @@ async function build(): Promise<void> {
   // dev` re-compiles every route on first request in every suite, which is
   // where the bulk of the CI time went.
   //
-  // AS_DIR resolves to `suveren-as/` or, in an npm-workspaces monorepo layout,
-  // `suveren-as/apps/as/` — see src/helpers/as-dir.ts.
+  // AS_DIR is the Authority Server app (`suveren-authority-server/apps/as/`)
+  // — see src/helpers/as-dir.ts.
   console.error('[E2E] Building Authority Server (once for the whole run)...');
   // Storage: the AS has no in-memory
   // fallback, and `next build` attempts to statically render several API
