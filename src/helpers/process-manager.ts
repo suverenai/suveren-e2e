@@ -202,7 +202,9 @@ export class ProcessManager {
     if (!callerUrl) return {};
 
     const admin = new URL(callerUrl);
-    const dbName = `hap_e2e_${randomBytes(6).toString('hex')}`;
+    // HAP_E2E_DB_PREFIX: a local run that shares the Postgres with other work can name its databases apart.
+    const prefix = /^[a-z_][a-z0-9_]{0,30}$/.test(process.env.HAP_E2E_DB_PREFIX ?? '') ? process.env.HAP_E2E_DB_PREFIX : 'hap_e2e_';
+    const dbName = `${prefix}${randomBytes(6).toString('hex')}`;
 
     const adminClient = new Client({ connectionString: admin.toString() });
     await adminClient.connect();
