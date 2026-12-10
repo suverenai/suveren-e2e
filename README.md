@@ -370,7 +370,7 @@ gateway archived verifies against the image's `/api/as/pubkey`.
 `test/self-hosted-team-only.test.ts` (image mode, team-only image): the administrator leads the company team, a second
 `create-admin` account is a member with no Personal workspace, its real gateway gives a mandate without naming a team
 and it lands in the company team, its AI acts under it and gets a ticket; creating, leaving and deleting a team are
-refused.
+refused; once the team admin removes it, its lists answer `NO_TEAM` and its gateway refuses a new mandate.
 
 In CI: `gh workflow run e2e.yml -f as_mode=image` (or `both`). The image is built from the checked-out
 `as_ref`'s Dockerfile; `image_gateway_sha` chooses the gateway commit its phone app is built from.

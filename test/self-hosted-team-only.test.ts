@@ -13,7 +13,9 @@
  *   - the team admin enables a profile for the member; the member's real gateway gives a mandate WITHOUT naming a team
  *     (the sign page's request, POST /api/mandate/sign) and it lands in the company team;
  *   - the member's AI acts under it in the practice CRM and the Authority Server issues the ticket;
- *   - creating, leaving and deleting a team are refused (TEAM_ONLY).
+ *   - creating, leaving and deleting a team are refused (TEAM_ONLY);
+ *   - once the team admin removes the member, its lists answer NO_TEAM (not a 500), and its gateway refuses a new
+ *     mandate with the no-workspace sentence.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -148,14 +150,37 @@ describe.skipIf(!AS_IMAGE_MODE)('self-hosted: accounts are team only, and a crea
     if (!teamOnly) return;
     const create = await as(member.apiKey, 'POST', '/api/groups', { name: 'Side team' });
     expect(create.status).toBe(403);
-    expect(create.body.code).toBe('TEAM_ONLY');
+    expect(create.body).toEqual({ error: 'This server has one team. Your administrator adds people to it.', code: 'TEAM_ONLY' });
     const leave = await as(member.apiKey, 'POST', `/api/groups/${team.id}/leave`);
     expect(leave.status).toBe(403);
-    expect(leave.body.code).toBe('TEAM_ONLY');
+    expect(leave.body).toEqual({ error: 'You cannot leave the team yourself. Ask your administrator to remove your account.', code: 'TEAM_ONLY' });
     const del = await as(admin.apiKey, 'DELETE', `/api/groups/${team.id}`, { confirmation: `Delete team ${team.name}` });
     expect(del.status).toBe(403);
-    expect(del.body.code).toBe('TEAM_ONLY');
+    expect(del.body).toEqual({ error: 'The company team cannot be deleted. Remove accounts one by one instead.', code: 'TEAM_ONLY' });
     // Still one team, the member still in it.
     expect((await groupsOf(member.apiKey)).map((g) => g.id)).toEqual([team.id]);
   });
+
+  it('the team admin removes the member: its lists answer NO_TEAM, and its gateway refuses a new mandate', async () => {
+    if (!teamOnly) return;
+    const removed = await as(admin.apiKey, 'POST', `/api/groups/${team.id}/members/${member.user.id}/disable`);
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    const noTeam = { error: 'Your account is in no team right now. Ask your administrator.', code: 'NO_TEAM' };
+    const mine = await as(member.apiKey, 'GET', '/api/mandates/mine');
+    expect(mine.status).toBe(403);
+    expect(mine.body).toEqual(noTeam);
+    const proposals = await as(member.apiKey, 'GET', '/api/proposals?status=committed');
+    expect(proposals.status).toBe(403);
+    expect(proposals.body).toEqual(noTeam);
+    const res = await fetch(`http://localhost:${CP_PORT}/api/mandate/sign`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': member.apiKey },
+      body: JSON.stringify({
+        profile: CUSTOMERS,
+        limits: { read_access: 'unlimited', export_access: 'none', write_daily_max: 1, delete_daily_max: 0, setup_daily_max: 0 },
+        scope: { contact_type: 'customer' }, intent: 'Why — after removal.', mode: 'automatic', ttlSeconds: 3600, title: 'After removal',
+      }),
+    });
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain('No workspace found for this account. Ask its administrator to add it to the team.');
+  }, 60_000);
 });
