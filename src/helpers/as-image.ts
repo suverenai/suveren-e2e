@@ -14,10 +14,12 @@
  *
  * The self-hosted edition deliberately has no public registration (POST /api/auth/register answers 404) and refuses
  * the seeded test operator (SUVEREN_SEED_DEV_USERS=1). So accounts are made the only way a self-hosted server makes
- * them: `docker exec <container> suveren-as create-admin` (see `registerAccount`). An account made that way has no
- * Personal workspace, which every account made by registration has. Until the Authority Server makes one there, the
- * harness adds it (the same two rows `createPersonalWorkspace` writes) and says so in the log; set
- * E2E_AS_IMAGE_PERSONAL_WORKSPACE=off to run without it.
+ * them: `docker exec <container> suveren-as create-admin` (see `registerAccount`). A self-hosted server is team only:
+ * `create-admin` puts every account into the company team (the first one creates it and is its team admin), and no
+ * account has a Personal workspace. Images from before that made accounts with no workspace at all; for those the
+ * harness adds the Personal workspace registration makes (the same two rows `createPersonalWorkspace` writes) and
+ * says so in the log. E2E_AS_IMAGE_PERSONAL_WORKSPACE: `auto` (default) adds it only when the image left the new
+ * account in no workspace (an older image), `on` always adds it (the old behaviour), `off` never.
  *
  * Network: Docker's default bridge. The suite's port is published on both loopback addresses (127.0.0.1 and ::1,
  * as `next start` listens on both). The container reaches the harness's Postgres through `host.docker.internal`
@@ -247,6 +249,36 @@ async function didOf(asUrl: string, apiKey: string): Promise<string> {
 
 let warnedPersonal = false;
 
+type PersonalSwitch = 'auto' | 'on' | 'off';
+function personalSwitch(): PersonalSwitch {
+  const v = process.env.E2E_AS_IMAGE_PERSONAL_WORKSPACE ?? 'auto';
+  if (v !== 'auto' && v !== 'on' && v !== 'off') throw new Error(`E2E_AS_IMAGE_PERSONAL_WORKSPACE must be auto, on or off (got "${v}")`);
+  return v;
+}
+
+/** How many workspaces (team or Personal) the account is in, read from the server's database. */
+async function workspaceCount(dbUrl: string, userId: string): Promise<number> {
+  const c = new pg.Client({ connectionString: dbUrl });
+  await c.connect();
+  try {
+    const r = await c.query<{ n: number }>('select count(*)::int as n from group_members where user_id = $1', [userId]);
+    return r.rows[0]?.n ?? 0;
+  } finally {
+    await c.end();
+  }
+}
+
+/**
+ * The Personal stand-in for an account `create-admin` just made, per E2E_AS_IMAGE_PERSONAL_WORKSPACE. `auto`: only
+ * when the image put the account in no workspace (an image from before accounts were team only).
+ */
+async function personalStandIn(dbUrl: string, userId: string, name: string): Promise<void> {
+  const mode = personalSwitch();
+  if (mode === 'off') return;
+  if (mode === 'auto' && (await workspaceCount(dbUrl, userId)) > 0) return;
+  await addPersonalWorkspace(dbUrl, userId, name);
+}
+
 /**
  * Make an account on the self-hosted server at `asUrl` — the response shape of POST /api/auth/register, so callers
  * do not change. Self-hosted, the only way to make an account is `suveren-as create-admin` (an account is an
@@ -267,7 +299,7 @@ export async function imageRegister(asUrl: string, name: string, email: string):
     throw new Error(`register failed (suveren-as create-admin): ${(err.stderr || err.stdout || err.message).trim()}`);
   }
   const { id, apiKey } = parseCreateAdmin(out);
-  if (process.env.E2E_AS_IMAGE_PERSONAL_WORKSPACE !== 'off') await addPersonalWorkspace(s.dbUrl, id, name);
+  await personalStandIn(s.dbUrl, id, name);
   const did = await didOf(asUrl, apiKey);
   return { user: { id, name, email: email.toLowerCase().trim(), did }, apiKey };
 }
@@ -279,8 +311,9 @@ export async function imageRegister(asUrl: string, name: string, email: string):
 async function addPersonalWorkspace(dbUrl: string, userId: string, userName: string): Promise<void> {
   if (!warnedPersonal) {
     warnedPersonal = true;
-    console.error('[E2E] Self-hosted image: accounts made by `suveren-as create-admin` have no Personal workspace; ' +
-      'the harness adds the one registration makes (E2E_AS_IMAGE_PERSONAL_WORKSPACE=off runs without it).');
+    console.error('[E2E] Self-hosted image: this image made an account with no workspace (an image from before accounts ' +
+      'were team only); the harness adds the Personal workspace registration makes (E2E_AS_IMAGE_PERSONAL_WORKSPACE=off ' +
+      'runs without it).');
   }
   const id = `grp_${randomBytes(16).toString('hex')}`;
   const invite = randomBytes(6).toString('hex').toUpperCase();
