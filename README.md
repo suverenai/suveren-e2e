@@ -256,8 +256,6 @@ and one component of this one is proprietary.)
 |---|---|
 | **Multi-owner approval** | The *check* at ticket time is implemented and tested, but multi-owner ceremonies are **not reachable**: personal groups resolve to one owner, team groups to the attester, and the only endpoint that could require two returns 410. There is no feature to test end to end. Team governance is expressed through above-cap approvers instead. |
 | **Per-correspondent read overrides** | Specified, not built. |
-| **Owner mandate signatures** | Specification-led; nothing implemented (phased P1–P5 in the ledger). |
-| **Mollie reads** | Its MCP server is remote and publishes no tool list, so anything unclassified is gated as a **write** — safe, but reads consume a write budget and need a ticket. Classifying them needs credentials to capture the live tool list. |
 | **Credential-gated suites** | Four suites and the Stripe half of `e2e.test.ts` self-skip in CI (below). |
 
 ## Test processes worth knowing
