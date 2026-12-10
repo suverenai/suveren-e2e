@@ -101,7 +101,7 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   // and it carries the Authority Server's address).
   if (process.env.HAP_E2E_SKIP_BUILD !== '1') {
     console.error('[E2E] Building Authority Server (phone suite)...');
-    execSync('npm run build', { cwd: AS_DIR, stdio: 'pipe', timeout: 300_000, env: { ...process.env, SUVEREN_ALLOW_EPHEMERAL: '1' } });
+    execSync('npm run build', { cwd: AS_DIR, stdio: 'pipe', timeout: 300_000, env: process.env });
   }
   const outDir = mkdtempSync(join(tmpdir(), 'hap-e2e-approve-'));
   console.error('[E2E] Building the phone app...');
