@@ -3,7 +3,8 @@
  * gateway + the CRM connector; the agent is a real MCP client.
  *
  *   setup  an automatic customers mandate → 3 contacts created (automatic
- *          tickets); then a review mandate → 2 contacts proposed (waiting)
+ *          tickets); then a review mandate → 2 contacts proposed (waiting);
+ *          they open the approval panel, "Later" sends it to the strip
  *   A      dashboard: waiting for you (2), done automatically (3 × Contact
  *          created, 3 new), mandates at work today (3 of 20)
  *   B      "Automatic tickets" lands on Tickets filtered to Automatic; the
@@ -125,6 +126,17 @@ test.describe.serial('Core objects — dashboard, tickets, approvals (real stack
     // Created after the seeding: when both match, the review mandate wins.
     await mandate(request, apiKey, did, 'review', 'Core objects e2e: review new customers.');
     await createContacts(['Dora Review', 'Emil Review']);
+
+    // The two approvals reach the open page by themselves, and the approval panel slides in over
+    // it (it opens on every arrival). Wait for that, then send it to the strip with "Later", as a
+    // person would. Without this the arrival raced test A's click on the Dashboard: when the page
+    // learned of the approvals after that click, the panel opened over the Dashboard and covered
+    // the button test B clicks (CI 2026-12-10, e2e PR #131).
+    const panel = page.getByTestId('approval-panel');
+    await expect(panel).toHaveAttribute('aria-hidden', 'false', { timeout: 30_000 });
+    await expect(page.getByTestId('approval-position')).toContainText('of 2', { timeout: 30_000 });
+    await page.getByTestId('approval-later').click();
+    await expect(panel).toHaveAttribute('aria-hidden', 'true');
   });
 
   test('A: the dashboard shows what waits, what ran automatically, and the mandate at work', async () => {
