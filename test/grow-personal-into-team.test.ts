@@ -207,8 +207,11 @@ describe.skipIf(!available)('grow a Personal workspace into a team (SUVEREN_GROW
     // A member sees nothing of Kim's.
     expect((await as(omar, 'GET', `/api/groups/${personalId}/earlier-rules`)).body).toEqual({ role: 'member', notice: null, mandates: [] });
 
+    expect((await as(kim, 'GET', '/api/groups/me')).body.group.isAdmin).toBe(true);
+    expect((await as(omar, 'GET', '/api/groups/me')).body.group.isAdmin).toBe(false);
     const t = await as(kim, 'POST', `/api/groups/${personalId}/admin-transfer`, { newAdminUserId: omar.user.id });
     expect(t.status, JSON.stringify(t.body)).toBe(200);
+    expect((await as(omar, 'GET', '/api/groups/me')).body.group.isAdmin).toBe(true);
     const e = await as(omar, 'GET', `/api/groups/${personalId}/earlier-rules`);
     expect(e.body.notice).toMatchObject({ kind: 'handover' });
     expect(e.body.mandates.map((m: { authorizationId: string }) => m.authorizationId)).toContain(kept);
@@ -216,7 +219,7 @@ describe.skipIf(!available)('grow a Personal workspace into a team (SUVEREN_GROW
     const own = await as(kim, 'GET', `/api/groups/${personalId}/earlier-rules`);
     expect(own.body.mandates.map((m: { authorizationId: string }) => m.authorizationId)).toEqual([kept]);
 
-    const end = await as(omar, 'POST', `/api/authorizations/${kept}/revoke`, { reason: 'Ended by the team admin after a review of earlier mandates' });
+    const end = await as(omar, 'POST', `/api/authorizations/${kept}/revoke`, { reason: "Ended in the admin's review" });
     expect(end.status, JSON.stringify(end.body)).toBe(201);
     expect((await as(omar, 'POST', `/api/groups/${personalId}/earlier-rules/dismiss`)).body).toEqual({ dismissed: true });
     expect((await as(omar, 'GET', `/api/groups/${personalId}/earlier-rules`)).body.notice).toBeNull();
