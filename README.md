@@ -16,17 +16,10 @@ most of it needs a checkout you may not have.
 | Layer | What it proves | What you need |
 |---|---|---|
 | **1. Offline conformance** | Canonicalisation bytes and hashes match the published vectors; every profile declares `actionTypes` and `appliesTo`; every mapped MUST resolves to a real test or a recorded gap | This repo and the public spec. `npm ci && npm run test:offline` — 70 tests, no server, no build, no credentials (it runs under its own `vitest.offline.config.ts`, which omits the build step the live suites need) |
-| **2. Live suite against Suveren** | The invariant itself: pre-flight tickets, fail-closed on an unreachable Authority Server, bounds, revocation, review flows, read governance, content binding | Everything in layer 1 **plus a checkout of `suveren-authority-server`, which is proprietary and not public.** Without it, `npm test` fails in the build step |
-| **3. Live suite against your own Authority Server** | That *your* implementation satisfies the same MUSTs | Not possible yet — see *Bring your own Authority Server* |
+| **2. Live suite against Suveren** | The invariant itself: pre-flight tickets, fail-closed on an unreachable Authority Server, bounds, revocation, review flows, read governance, content binding | Everything in layer 1 **plus a checkout of `suveren-authority-server`, which is private for now.** Without it, `npm test` fails in the build step |
+| **3. Live suite against your own Authority Server** | That *your* implementation satisfies the same MUSTs | Not yet: the suite cannot be pointed at a running Authority Server. See *Bring your own Authority Server*. |
 
-**The Authority Server is proprietary.** Suveren's Gateway, the profiles, the
-core library, the connectors, the specification and this suite are open; the
-Suveren Authority Server is not. That is a deliberate split, stated in the
-protocol's own positioning, and it has a consequence you should know before you
-start: the layer-2 tests spawn Suveren's Authority Server from source, so
-without that checkout they cannot run. What you *can* run is layer 1, and what
-you can *read* is [`CONFORMANCE.md`](https://github.com/suverenai/suveren-gateway/blob/main/docs/CONFORMANCE.md) — Suveren's report of where its
-implementation stands against the specification, requirement by requirement.
+The Authority Server is private for now. The gateway, profiles, core library, connectors, specification and this suite are public. The live tests start Suveren's Authority Server from its source. Without that checkout, you can run layer 1 only.
 
 ## Bring your own Authority Server
 
@@ -73,7 +66,7 @@ inside it:
   hap-profiles/       ← published profiles                            (public)
   suveren-gateway/    ← Gatekeeper + Executor                         (public)
   hap-records-mcp/    ← connector used by several suites (must be BUILT) (public)
-  suveren-authority-server/ ← Authority Server — PROPRIETARY, not published
+  suveren-authority-server/ ← Authority Server — private for now
 ```
 
 The Authority Server's app lives at `suveren-authority-server/apps/as/` (an
@@ -100,7 +93,10 @@ npm ci
 npx vitest run            # protocol conformance
 npx playwright test       # browser journeys, production gateway
 npx playwright test -c playwright.simulation.config.ts   # the specs that use the practice CRM/ERP/mailbox (simulation gateway)
+npm run test:phone        # the phone approval app against a real Authority Server it starts itself
 ```
+
+`npm run test:browser` runs both Playwright configs in a row (`test:browser:headed` with a visible browser).
 
 A gateway is EITHER in simulation mode OR in production, never both: suites that use the practice CRM / ERP / mailbox start their gateway with `simulation: true` (vitest) or are listed in `e2e/simulation-specs.ts` (Playwright); a suite that needs a real connector (records, calendar, ERP/CRM live, email in Gmail mode) runs on a production gateway. They cannot be mixed in one gateway.
 
@@ -159,11 +155,11 @@ attestation), **mandate ticket** or **ticket** (was execution receipt),
 **scope** (was context), **Mandate Owner** (was Decision Owner). The invariant
 is *no mandate, no ticket; no ticket, no execution.*
 
-Test names, helper files and assertions here still use the older words, because
-they test the running implementation and its wire has not been renamed yet. The
-rename is tracked in the protocol's changelog and in `CONFORMANCE.md`; this
-README uses the current words for concepts and the old ones when naming a file
-or a field that really is still called that.
+Test names, helper files and assertions here still use the older words (for
+example `src/helpers/sp-client.ts`). The wire itself has been renamed: the
+Authority Server answers `410` on the old `/api/as/receipt` and issues tickets
+at `/api/as/ticket`. This README uses the current words for concepts and the
+old ones when naming a file or a field that really is still called that.
 
 ## Where the tests are
 
@@ -236,8 +232,9 @@ authorize) and `as-tls-pinning` (with `pin-tls` on, a relay with a different
 certificate receives no credential). Without `pin-tls`, only TLS protects the
 connection — recorded as an explicit skipped case, not a gap.
 
-`conformance/core-musts.ts` maps 31 normative MUSTs from *Ticket Issuance*,
-*Gatekeeper & Executor* and *Read Authorization* to the tests that hold them.
+`conformance/core-musts.ts` maps 52 normative MUSTs from *Ticket Issuance*,
+*Gatekeeper & Executor*, *Read Authorization*, *Mandate Issuance* and
+*Proposals* to the tests that hold them.
 It doubles as the checklist an independent implementation would work through.
 Every entry resolves to real test files **or** to where its gap is recorded —
 never neither. The checker fails if a referenced file disappears or a ledger
@@ -250,7 +247,7 @@ authoritative list is **[`CONFORMANCE.md`](https://github.com/suverenai/suveren-
 implementation report. (It used to be a register inside the specification's
 `review.md`; implementation status left the specification on 2026-09-03,
 because a spec must be checkable by readers who cannot see the implementation,
-and one component of this one is proprietary.)
+and one component of this one is private for now.)
 
 | Gap | Status |
 |---|---|
@@ -317,6 +314,8 @@ runs two parallel legs and uploads logs per leg (`e2e-logs-device-keys-off`,
 ```
 gh workflow run e2e.yml -f as_ref=<branch> -f gateway_ref=<branch> -f device_keys=both
 ```
+
+`-f profiles_ref=<branch>` also picks the `hap-profiles` ref the Authority Server and the gateway load (default `main`). With device keys on, the job also runs the phone app journeys (`playwright.phone.config.ts`).
 
 The suite needs gateway 0.52.0 or newer: it hands the gateway its internal secret the way the installed gateway does.
 
