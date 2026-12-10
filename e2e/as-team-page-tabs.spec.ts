@@ -12,6 +12,7 @@
  * cap rows (numeric and enum), not just empty cards.
  */
 import { test, expect, SP_URL, signInToSP, latestProfileId } from './fixtures';
+import { registerAccount } from '../src/helpers/as-image';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
@@ -19,9 +20,9 @@ type AsUser = { id: string; apiKey: string; name: string };
 
 async function registerAsUser(request: APIRequestContext, name: string): Promise<AsUser> {
   const email = `${name.toLowerCase().replace(/\s+/g, '-')}-${randomUUID()}@test.local`;
-  const res = await request.post(`${SP_URL}/api/auth/register`, { data: { name, email } });
-  if (!res.ok()) throw new Error(`register ${name} failed: ${res.status()} ${await res.text()}`);
-  const body = await res.json() as { apiKey: string; user: { id: string } };
+  void request;
+  // POST /api/auth/register, or with E2E_AS_MODE=image `suveren-as create-admin` (src/helpers/as-image.ts).
+  const body = await registerAccount(SP_URL, name, email);
   return { id: body.user.id, apiKey: body.apiKey, name };
 }
 

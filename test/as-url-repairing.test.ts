@@ -35,7 +35,17 @@ import {
   readPairingFile, recordTitles, seedOperatorGroup, startControlPlane, startMcpServer, textOf,
   type StackOptions,
 } from '../src/helpers/gateway-stack';
+import { AS_IMAGE_MODE } from '../src/helpers/as-image.js';
 import { e2ePort } from '../src/helpers/ports.js';
+
+
+/**
+ * Not with E2E_AS_MODE=image: this suite needs ONE operator API key accepted by TWO independent Authority Servers (the
+ * seeded test operator, the same on every server). A self-hosted server refuses that seed by design; each one makes
+ * its own administrator with its own key (suveren-as create-admin), so the premise cannot be built. Skipped, loudly.
+ */
+const SKIP_IMAGE = AS_IMAGE_MODE;
+if (SKIP_IMAGE) console.error('[E2E] SKIPPED with E2E_AS_MODE=image: needs one operator key on two Authority Servers (see the note in this file).');
 
 const AS1_PORT = e2ePort(18110);
 const AS2_PORT = e2ePort(18111);
@@ -52,6 +62,7 @@ let group1 = '';
 let group2 = '';
 
 beforeAll(async () => {
+  if (SKIP_IMAGE) return;
   if (!existsSync(RECORDS_DIST)) {
     execSync('npm run build', { cwd: join(ROOT, 'hap-records-mcp'), stdio: 'pipe', timeout: 120_000 });
   }
@@ -71,7 +82,7 @@ const ORDERS = [
   { label: 'MCP server boots first', cpFirst: false, cp: e2ePort(18114), mcp: e2ePort(18115) },
 ];
 
-describe.each(ORDERS)('Re-pairing on an AS URL change ($label)', ({ label, cpFirst, cp: cpPort, mcp: mcpPort }) => {
+describe.skipIf(SKIP_IMAGE).each(ORDERS)('Re-pairing on an AS URL change ($label)', ({ label, cpFirst, cp: cpPort, mcp: mcpPort }) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'hap-e2e-repair-'));
   const secret = newSecret();
   const at = (asUrl: string): StackOptions => ({ dataDir, ports: { cp: cpPort, mcp: mcpPort }, secret, asUrl });
@@ -232,7 +243,7 @@ describe.each(ORDERS)('Re-pairing on an AS URL change ($label)', ({ label, cpFir
  * data dir is produced by this build and then stripped of both pairing files,
  * which is exactly what an older gateway leaves behind.
  */
-describe('Upgrade from a gateway with no pairing record, switching AS in the same restart', () => {
+describe.skipIf(SKIP_IMAGE)('Upgrade from a gateway with no pairing record, switching AS in the same restart', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'hap-e2e-repair-upgrade-'));
   const secret = newSecret();
   const ports = { cp: e2ePort(18116), mcp: e2ePort(18117) };
@@ -293,7 +304,7 @@ describe('Upgrade from a gateway with no pairing record, switching AS in the sam
  * and scope (the AS never sees them), and a grant without it is dropped from
  * the agent's authorizations.
  */
-describe('Upgrade from a gateway with no pairing record, SAME Authority Server', () => {
+describe.skipIf(SKIP_IMAGE)('Upgrade from a gateway with no pairing record, SAME Authority Server', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'hap-e2e-repair-sameas-'));
   const secret = newSecret();
   const ports = { cp: e2ePort(18118), mcp: e2ePort(18119) };

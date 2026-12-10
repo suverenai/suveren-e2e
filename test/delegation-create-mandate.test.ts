@@ -36,7 +36,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
-import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
+import { ControlPlaneClient, newSecret, seedOperator, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor, newestProfileId } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -221,7 +221,7 @@ describe.skipIf(!available)('delegation: the AI proposes a mandate, a person app
 
     it('standing "always show my name": an AI-created mandate and its tickets carry the verified name', async () => {
       const verify = await fetch(`${AS_URL}/api/admin/users/${encodeURIComponent(anna.user.id)}/verify`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': 'local-dev-key' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': seedOperator(AS_URL).apiKey },
         body: JSON.stringify({ name: 'Anna Verified' }),
       });
       expect(verify.status).toBe(200);

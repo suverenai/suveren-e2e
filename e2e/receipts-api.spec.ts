@@ -1,4 +1,5 @@
 import { test, expect, PROFILE_IDS, SP_URL } from './fixtures';
+import { registerAccount } from '../src/helpers/as-image';
 
 /**
  * Profile-config API (the v0.4 replacement for the removed /limits endpoint).
@@ -18,13 +19,9 @@ test.describe('Profile-config (group caps) API', () => {
 
   test.beforeAll(async ({ request }) => {
     const register = async (name: string): Promise<{ apiKey: string; id: string }> => {
-      const r = await request.post(`${SP_URL}/api/auth/register`, {
-        headers: { 'Content-Type': 'application/json' },
-        data: { name, email: `${name}-${Date.now()}@test.local` },
-      });
-      expect(r.ok()).toBe(true);
-      const data = await r.json();
-      return { apiKey: data.apiKey as string, id: data.user.id as string };
+      // POST /api/auth/register, or with E2E_AS_MODE=image `suveren-as create-admin` (src/helpers/as-image.ts); throws if refused.
+      const data = await registerAccount(SP_URL, name, `${name}-${Date.now()}@test.local`);
+      return { apiKey: data.apiKey, id: data.user.id };
     };
     adminKey = (await register('rc-admin')).apiKey;
     const member = await register('rc-member');

@@ -89,6 +89,22 @@ interface Tracked {
   pid: number;
   name: string;
   cmd: string;
+  /** A container this process runs in the foreground (`docker run --rm`, as-image.ts). Signalling the docker CLI does
+   *  not reliably stop the container (SIGKILL is not forwarded), so it is removed by name. */
+  container?: string;
+}
+
+/** pid of a foreground `docker run` → its container's name (set before trackProcess writes the record). */
+const containers = new Map<number, string>();
+
+export function setContainerFor(pid: number, container: string): void {
+  containers.set(pid, container);
+}
+
+/** Remove a container (stop + delete), synchronously; quiet when it is already gone. */
+function removeContainerSync(container: string | undefined): void {
+  if (!container) return;
+  try { execFileSync('docker', ['rm', '-f', container], { stdio: 'ignore', timeout: 30_000 }); } catch { /* gone */ }
 }
 
 const live = new Map<number, Tracked>();
@@ -101,7 +117,8 @@ function recordPath(pid: number): string | null {
 
 /** Kill every group tracked by THIS process, synchronously (exit hooks). */
 export function killTrackedSync(): void {
-  for (const { pid } of live.values()) {
+  for (const { pid, container } of live.values()) {
+    removeContainerSync(container);
     signalGroup(pid, 'SIGCONT');
     signalGroup(pid, 'SIGKILL');
   }
@@ -133,9 +150,10 @@ export function trackProcess(proc: ChildProcess, name: string, cmd: string, opts
   // A server that a Playwright WORKER starts for the whole run (the shared gateway, started over for another account) must
   // outlive that worker: Playwright replaces the worker after a failed test, and the exit hook would take the gateway with it.
   // It is still recorded, so the end-of-run check and the teardown find it.
-  if (!opts.outlivesThisProcess) live.set(pid, { pid, name, cmd });
+  const container = containers.get(pid);
+  if (!opts.outlivesThisProcess) live.set(pid, { pid, name, cmd, ...(container ? { container } : {}) });
   const file = recordPath(pid);
-  if (file) writeFileSync(file, JSON.stringify({ pid, name, cmd, owner: process.pid }));
+  if (file) writeFileSync(file, JSON.stringify({ pid, name, cmd, owner: process.pid, ...(container ? { container } : {}) }));
   proc.once('exit', () => {
     // The leader is gone; keep the record while forked workers may remain, so
     // the end-of-run check still sees them.
@@ -146,6 +164,7 @@ export function trackProcess(proc: ChildProcess, name: string, cmd: string, opts
 /** Forget a process whose group is confirmed gone. */
 export function untrack(pid: number): void {
   live.delete(pid);
+  containers.delete(pid);
   const file = recordPath(pid);
   if (file) rmSync(file, { force: true });
 }
@@ -157,6 +176,8 @@ export function isRunning(proc: ChildProcess): boolean {
 /** Stop one tracked child (whole group) and forget it. */
 export async function stopTracked(proc: ChildProcess, termMs?: number): Promise<void> {
   if (!proc.pid) return;
+  // A container first (its docker CLI then exits by itself); `docker rm -f` also ends a paused one.
+  removeContainerSync(containers.get(proc.pid));
   await stopGroup(proc.pid, termMs);
   untrack(proc.pid);
 }
@@ -213,7 +234,8 @@ function sweepSync(dir: string): void {
   if (!existsSync(dir)) return;
   for (const f of readdirSync(dir)) {
     try {
-      const { pid } = JSON.parse(readFileSync(join(dir, f), 'utf8')) as Tracked;
+      const { pid, container } = JSON.parse(readFileSync(join(dir, f), 'utf8')) as Tracked;
+      removeContainerSync(container);
       if (groupAlive(pid)) {
         signalGroup(pid, 'SIGCONT');
         signalGroup(pid, 'SIGKILL');
@@ -255,6 +277,7 @@ export async function finishRun(): Promise<Tracked[]> {
       rec = JSON.parse(readFileSync(join(dir, f), 'utf8')) as Tracked;
     } catch { continue; }
     if (groupAlive(rec.pid)) leaked.push(rec);
+    else removeContainerSync(rec.container); // its CLI is gone; make sure the container is too
   }
 
   if (leaked.length > 0) {
@@ -264,7 +287,10 @@ export async function finishRun(): Promise<Tracked[]> {
       leaked.map((l) => `[E2E]   pid ${l.pid}  ${l.name}  ${l.cmd}`).join('\n') +
       '\n[E2E] Killing them now. Something started a server and did not stop it — see src/helpers/process-registry.ts.',
     );
-    for (const l of leaked) await stopGroup(l.pid, 1_000);
+    for (const l of leaked) {
+      removeContainerSync(l.container);
+      await stopGroup(l.pid, 1_000);
+    }
   }
   rmSync(dir, { recursive: true, force: true });
   delete process.env.HAP_E2E_PID_DIR;

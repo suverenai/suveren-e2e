@@ -25,13 +25,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager';
 import {
-  GW_DIR, ROOT, SEED_API_KEY, ControlPlaneClient, asKeyEnv, ed25519Keypair, readPairingFile, sleep,
+  GW_DIR, ROOT, seedOperator, ControlPlaneClient, asKeyEnv, ed25519Keypair, readPairingFile, sleep,
 } from '../src/helpers/gateway-stack';
 import { e2ePort } from '../src/helpers/ports.js';
 
 const CP_PORT = e2ePort(18130);
 const MCP_PORT = e2ePort(18139);
 const AS_PORT = e2ePort(18140);
+/** The operator's API key on the server (seedOperator; set once it runs). */
+let SEED_API_KEY = '';
 const TLS_PORT = e2ePort(18141);
 const TLS_URL = `https://localhost:${TLS_PORT}`;
 
@@ -182,6 +184,7 @@ describe('--ca-file: an Authority Server behind an internal CA', () => {
       '-out', 'leaf.pem', '-days', '2', '-extfile', 'leaf.ext']);
 
     await pm.startSP(AS_PORT, { env: asKeyEnv(asKey) });
+    SEED_API_KEY = seedOperator(`http://localhost:${AS_PORT}`).apiKey;
 
     // TLS in front of the real AS — a plain forwarding proxy, nothing rewritten.
     tls = createHttpsServer(

@@ -3,6 +3,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AS_DIR } from './as-dir';
 import { beginRun, finishRun } from './process-registry';
+import { AS_IMAGE_MODE, asImage, describeImage } from './as-image';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
@@ -42,6 +43,7 @@ export default async function setup(): Promise<() => Promise<void>> {
 async function build(): Promise<void> {
   if (process.env.HAP_E2E_SKIP_BUILD === '1') {
     console.error('[E2E] HAP_E2E_SKIP_BUILD=1 — reusing existing build output.');
+    if (AS_IMAGE_MODE) console.error(`[E2E] Authority Server: self-hosted image ${asImage()} (${describeImage()}).`);
     process.env.HAP_E2E_PREBUILT = '1';
     return;
   }
@@ -54,6 +56,15 @@ async function build(): Promise<void> {
     stdio: 'pipe',
     timeout: 300_000,
   });
+
+  // E2E_AS_MODE=image: the Authority Server is the shipped image (as-image.ts), so there is nothing to build from
+  // source. Say exactly which image runs, and fail now if it does not exist.
+  if (AS_IMAGE_MODE) {
+    console.error(`[E2E] Authority Server: self-hosted image ${asImage()} (${describeImage()}) — not built from source.`);
+    process.env.HAP_E2E_PREBUILT = '1';
+    console.error(`[E2E] Builds complete in ${Math.round((Date.now() - started) / 1000)}s.`);
+    return;
+  }
 
   // A production build, so suites can start the AS with `next start`. `next
   // dev` re-compiles every route on first request in every suite, which is
