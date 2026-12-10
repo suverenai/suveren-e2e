@@ -58,7 +58,7 @@ const GW_A = { cp: e2ePort(19736), mcp: e2ePort(19737) };
 const GW_L = { cp: e2ePort(19738), mcp: e2ePort(19739) };
 const GATEWAY_HEADER = { 'x-suveren-gateway-version': '0.53.0' };
 const PASSWORD = 'correct horse battery staple';
-const REFUSAL = 'This account uses device keys: end the mandate in your Suveren Gateway, or sign in here with your passkey.';
+const REFUSAL = 'To end this mandate, use your Suveren Gateway, or sign in here with your passkey.';
 
 const CHARGE = PROFILE_V07.charge;
 const CHARGE_KEYS = ['profile', 'amount_max', 'amount_daily_max', 'amount_monthly_max', 'transaction_count_daily_max'];
