@@ -18,8 +18,8 @@ import { profileHashFor } from '../src/helpers/profiles';
 import { assertPortFree, stopGroup, stopTracked, trackProcess, untrack } from '../src/helpers/process-registry';
 import { typeTitle } from '../src/helpers/give-page';
 import { e2ePort, worldDbName, PORT_OFFSET } from '../src/helpers/ports.js';
-import { npmLimits } from '../src/helpers/gateway-stack.js';
 import { AS_IMAGE_MODE, imageAsReady, pauseImageAs, registerAccount, startImageAs, unpauseImageAs } from '../src/helpers/as-image.js';
+import { asKeyEnv, ed25519Keypair, npmLimits } from '../src/helpers/gateway-stack.js';
 import pg from 'pg';
 
 /**
@@ -292,7 +292,7 @@ async function startServersInner(): Promise<void> {
       cwd: SP_DIR,
       stdio: 'pipe',
       timeout: 300_000,
-      env: { ...process.env, SUVEREN_ALLOW_EPHEMERAL: '1' },
+      env: process.env,
     });
   }
   console.error('[E2E] Build complete.');
@@ -332,10 +332,12 @@ async function startServersInner(): Promise<void> {
         SUVEREN_TEST_DIRECT_REGISTER: 'true',
         SP_KV_REST_API_URL: '',
         SP_KV_REST_API_TOKEN: '',
-        SUVEREN_ALLOW_EPHEMERAL: '1',
-        // This AS build refuses to start with no durable store even with
-        // SUVEREN_ALLOW_EPHEMERAL set — point it at the local test Postgres
-        // (already running) rather than loosening that refusal.
+        // A production build signs only with a configured key: a throwaway one
+        // for this run (unless the caller's environment names one).
+        ...(process.env.SP_PRIVATE_KEY || process.env.SUVEREN_SIGNING_KEY_FILE ? {} : asKeyEnv(ed25519Keypair())),
+        // This AS build refuses to start with no durable store — point it at
+        // the local test Postgres (already running) rather than loosening that
+        // refusal.
         SUVEREN_DB_URL: dbUrl,
         ...localProfiles.env,
       },

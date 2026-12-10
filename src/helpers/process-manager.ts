@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
 import { AS_DIR, resolveNextBin } from './as-dir';
 import { localProfilesForAs } from './local-profiles';
-import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, type StackOptions } from './gateway-stack';
+import { ControlPlaneClient, asKeyEnv, ed25519Keypair, newSecret, startControlPlane, startMcpServer, type StackOptions } from './gateway-stack';
 import { registerGatewaySecret } from './gateway-client';
 import { assertPortFree, isRunning, stopTracked, trackProcess } from './process-registry';
 import { AS_IMAGE_MODE, imageAsReady, startImageAs } from './as-image';
@@ -168,6 +168,13 @@ export class ProcessManager {
       return proc;
     }
 
+    // A production build signs only with a configured key, so each server gets
+    // a throwaway one unless the suite pins its own (opts.env) or the caller's
+    // environment already names one. A new key per start, as each start had
+    // its own random key before.
+    const keyGiven = [opts.env, process.env].some((e) => e?.SP_PRIVATE_KEY || e?.SUVEREN_SIGNING_KEY_FILE);
+    const keyEnv = keyGiven ? {} : asKeyEnv(ed25519Keypair());
+
     const nextBin = resolveNextBin(AS_DIR);
     const cwd = opts.cwd ?? localProfiles!.cwd;
     const args = cwd === AS_DIR ? [nextBin, 'start', '-p', String(port)] : [nextBin, 'start', AS_DIR, '-p', String(port)];
@@ -182,9 +189,8 @@ export class ProcessManager {
         ALLOW_REGISTRATION: 'true',
         SUVEREN_TEST_DIRECT_REGISTER: 'true',
         // Seed local-admin (key 'local-dev-key') is an operator → can verify
-        // identities (v0.6 Identity Assurance e2e). Its own flag, deliberately
-        // NOT SUVEREN_ALLOW_EPHEMERAL: that one means "ephemeral SIGNING KEY"
-        // only — seeding writes a PUBLIC, hardcoded credential into whatever
+        // identities (v0.6 Identity Assurance e2e). Its own flag, tied to
+        // nothing else: seeding writes a PUBLIC, hardcoded credential into whatever
         // durable store SUVEREN_DB_URL points at (fine for the throwaway
         // per-suite database provisionAsStorage creates below, never fine for
         // a persistent one), so the AS gates it separately (lib/config.ts
@@ -193,10 +199,7 @@ export class ProcessManager {
         ADMIN_USER_IDS: 'local-admin',
         SUVEREN_SEED_DEV_USERS: '1',
         PORT: String(port),
-        // The signing-key escape hatch (unrelated to storage) — no
-        // SP_PRIVATE_KEY/SP_PUBLIC_KEY is supplied, so the AS generates an
-        // ephemeral Ed25519 keypair. Still needed with Postgres.
-        SUVEREN_ALLOW_EPHEMERAL: '1',
+        ...keyEnv,
         ...storageEnv,
         ...(localProfiles?.env ?? {}),
         ...opts.env,

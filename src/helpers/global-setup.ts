@@ -89,16 +89,14 @@ async function build(): Promise<void> {
         'requires a reachable Postgres. Set SUVEREN_DB_URL before running this suite.',
     );
   }
+  // No signing key needed here: `next build` serves no request, and the AS
+  // allows a missing key during the build phase. Each server started later
+  // gets its own generated key (ProcessManager.startSP).
   execSync('npm run build', {
     cwd: AS_DIR,
     stdio: 'pipe',
     timeout: 300_000,
-    env: {
-      ...process.env,
-      // The build must not trip the production fail-closed guard for the
-      // signing key (unrelated to storage); it never signs anything for real.
-      SUVEREN_ALLOW_EPHEMERAL: '1',
-    },
+    env: process.env,
   });
 
   // Read by ProcessManager.buildGateway(), which the suites still call. Vitest
