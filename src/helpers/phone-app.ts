@@ -16,6 +16,7 @@ import {
   buildPairingMessage, verifyChain,
   type ChainEntry, type CheckKey, type DeviceRecord, type PairingKind, type PairingMessage, type WebauthnProof,
 } from '@humanagencyp/hap-core/device-keys';
+import { AS_IMAGE_MODE, imageRegister } from './as-image';
 import { checkOver, genesisEntry, headOf, newDevice, newRoot, signinBody, type Device, type Root } from './device-chain';
 
 // ─── The stack, as global setup left it ─────────────────────────────────────────────
@@ -77,6 +78,10 @@ export interface Person { userId: string; apiKey: string; name: string }
 
 export async function newPerson(s: PhoneStack, name = 'Test person'): Promise<Person> {
   const email = `${name.toLowerCase().replace(/\W+/g, '-')}-${randomBytesHex(4)}@test.local`;
+  if (AS_IMAGE_MODE) {
+    const made = await imageRegister(s.asUrl, name, email);
+    return { userId: made.user.id, apiKey: made.apiKey, name };
+  }
   const r = await http(s.asUrl, 'POST', '/api/auth/register', { body: { name, email } });
   if (r.status !== 200 && r.status !== 201) throw new Error(`register failed: ${show(r)}`);
   return { userId: r.json.user.id, apiKey: r.json.apiKey, name };

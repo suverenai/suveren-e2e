@@ -311,8 +311,8 @@ them can see cross-repo drift, which is what this one is for.
 
 The full job can be dispatched against any `suveren-authority-server` branch and any
 `suveren-gateway` branch, with the device-keys switch off, on, or both. `both`
-runs two parallel legs and uploads logs per leg (`e2e-logs-device-keys-off`,
-`e2e-logs-device-keys-on`):
+runs two parallel legs and uploads logs per leg (`e2e-logs-device-keys-off-as-source`,
+`e2e-logs-device-keys-on-as-source`):
 
 ```
 gh workflow run e2e.yml -f as_ref=<branch> -f gateway_ref=<branch> -f device_keys=both
@@ -326,6 +326,48 @@ Server applies its migrations when it starts, so a branch with new migrations
 needs nothing extra. `workflow_dispatch` runs the workflow file from the
 default branch, so a change to this file takes effect for dispatch only after
 it is merged to `main`.
+
+## Running the suite against the self-hosted image
+
+By default the suites start the Authority Server from the checkout (`next start`). With two variables they start
+the **shipped self-hosted container image** instead, and everything else stays the same (the gateway built from
+source, real connectors, Playwright):
+
+```bash
+docker build -t suveren-as:e2e ../suveren-authority-server      # its own Dockerfile
+E2E_AS_MODE=image E2E_AS_IMAGE=suveren-as:e2e SUVEREN_DB_URL=postgres://… npx vitest run
+E2E_AS_MODE=image E2E_AS_IMAGE=suveren-as:e2e SUVEREN_DB_URL=postgres://… npx playwright test
+```
+
+`src/helpers/as-image.ts` starts it the way the install kit does: `SUVEREN_EDITION=self-hosted`, its own public
+address and company name, the signing key from a key file, profiles from its bundled folder (the local
+`hap-profiles` checkout is mounted over it, as source mode serves it too), migrations and the first administrator
+made by the image's own `suveren-as migrate` / `suveren-as create-admin`, named in `ADMIN_USER_IDS`. The container
+listens on the suite's port (published on 127.0.0.1 and ::1) and reaches the harness's Postgres as
+`host.docker.internal`; it cannot reach stand-in services a suite runs on the host's loopback. `E2E_AS_CONTAINER_PREFIX` names the containers
+(default `suveren-e2e`); they are removed when their suite stops them, also on a failed run.
+
+What is different, on purpose, in the self-hosted edition, and what the harness does about it:
+
+| Self-hosted difference | Harness |
+|---|---|
+| No public registration (`POST /api/auth/register` is 404) | Accounts are made with `docker exec <container> suveren-as create-admin` (`registerAccount`, `SPClient.register`) |
+| Accounts made that way have no Personal workspace | The harness adds the one registration makes and says so in the log; `E2E_AS_IMAGE_PERSONAL_WORKSPACE=off` runs without it |
+| The seeded test operator (`SUVEREN_SEED_DEV_USERS`) is refused | The operator is the administrator `create-admin` made for that server (`seedOperator(asUrl)`) |
+| Every server has its own operator key | `as-key-pinning` and `as-url-repairing` need one key on two servers: skipped in image mode, with a message |
+| It signs as the company it is configured with, not `suveren.ai` | `public-receipt`'s case that expects `suveren.ai` is skipped in image mode |
+| A push key needs a contact address (`SUVEREN_VAPID_SUBJECT`) | Supplied when a suite gives only the key, as the kit does |
+| (harness, not product) The container cannot reach a stand-in service on the host's loopback | `phone-notifications` cases 1, 3, 4b (they need the stand-in push service) are skipped in image mode |
+
+Not yet run against the image: the phone app suite (`playwright.phone.config.ts`) and the macOS Touch ID job; the CI
+image leg leaves them out.
+
+`test/self-hosted-image.test.ts` runs only in image mode and uses none of the stand-ins: the administrator signs in to
+a real gateway, makes a team, grants a review-mode mandate, approves the AI's proposal, and the ticket the gateway
+archived verifies against the image's `/api/as/pubkey`.
+
+In CI: `gh workflow run e2e.yml -f as_mode=image` (or `both`). The image is built from the checked-out
+`as_ref`'s Dockerfile; `image_gateway_sha` chooses the gateway commit its phone app is built from.
 
 ## Credential-gated suites
 

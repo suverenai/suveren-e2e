@@ -84,6 +84,7 @@ import {
   spApiAttest, gatewayDataDir,
   selectQueueView,
 } from './fixtures';
+import { registerAccount } from '../src/helpers/as-image';
 import { openApprovalById } from '../src/helpers/gateway-ui';
 import type { APIRequestContext } from '@playwright/test';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
@@ -146,9 +147,9 @@ interface AsUser { id: string; did: string; apiKey: string; name: string }
 
 async function registerAsUser(request: APIRequestContext, name: string): Promise<AsUser> {
   const email = `${name.toLowerCase().replace(/\s+/g, '-')}-${randomUUID()}@test.local`;
-  const res = await request.post(`${SP_URL}/api/auth/register`, { data: { name, email } });
-  if (!res.ok()) throw new Error(`register ${name} failed: ${res.status()} ${await res.text()}`);
-  const body = await res.json() as { apiKey: string; user: { id: string; did: string } };
+  void request;
+  // POST /api/auth/register, or with E2E_AS_MODE=image `suveren-as create-admin` (src/helpers/as-image.ts).
+  const body = await registerAccount(SP_URL, name, email);
   return { id: body.user.id, did: body.user.did, apiKey: body.apiKey, name };
 }
 
