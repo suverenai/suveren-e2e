@@ -1,0 +1,20 @@
+# The specs that are valid on a self-hosted Authority Server whose accounts are team only
+# (every account is in the company team; no Personal workspace; creating, leaving or deleting a team is refused).
+# Read by ci/selected.sh: one "<runner> <spec path>" per line. Dispatch: -f as_mode=image -f image_specs=ci/team-only-image.specs
+#
+# Not listed: specs that never start an Authority Server (the offline job runs those), and specs that grant in a
+# Personal workspace or make their own team. On a team-only server those cannot run as written.
+
+vitest test/self-hosted-team-only.test.ts
+vitest test/self-hosted-image.test.ts
+vitest test/api-key-retire.test.ts
+vitest test/as-tls-pinning.test.ts
+vitest test/as-untrusted-server.test.ts
+vitest test/as-url-cli.test.ts
+vitest test/gateway-web-security.test.ts
+vitest test/read-policy.test.ts
+
+# CLASSIFICATION ONLY (to be narrowed): every browser and phone journey.
+playwright all
+simulation all
+phone all

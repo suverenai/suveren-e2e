@@ -59,11 +59,15 @@ on:
         description: 'image legs only: the suveren-gateway commit the image''s phone app is built from (Dockerfile GATEWAY_REF/GATEWAY_SHA). Empty: the Dockerfile''s own pin.'
         required: false
         default: 'e6548af2739115993b26aa72adab9fb412d9a766'
+      image_specs:
+        description: 'image legs only: a selection file in this repo (ci/selected.sh reads it), e.g. ci/team-only-image.specs. Empty: the whole suite.'
+        required: false
+        default: ''
 
 # The refs are part of the group so dispatches for different branches run side
 # by side; the same refs dispatched again replace the earlier run.
 concurrency:
-  group: e2e-${{ github.ref }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.profiles_ref || 'main' }}-${{ github.event.inputs.device_keys || 'both' }}-${{ github.event.inputs.as_mode || 'source' }}
+  group: e2e-${{ github.ref }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.profiles_ref || 'main' }}-${{ github.event.inputs.device_keys || 'both' }}-${{ github.event.inputs.as_mode || 'source' }}-${{ github.event.inputs.image_specs || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -204,6 +208,10 @@ jobs:
         run: |
           echo "E2E_AS_MODE=image" >> "$GITHUB_ENV"
           echo "E2E_AS_IMAGE=suveren-as:e2e" >> "$GITHUB_ENV"
+          # Which specs the image leg runs (ci/selected.sh); empty runs the whole suite.
+          echo "E2E_SELECTION=$IMAGE_SPECS" >> "$GITHUB_ENV"
+        env:
+          IMAGE_SPECS: ${{ github.event.inputs.image_specs }}
 
       # The harness resolves siblings from the repo's PARENT directory
       # (process-manager.ts: ROOT = hap-e2e/../), so every repo is checked out
@@ -338,7 +346,7 @@ jobs:
         # what they cover and when they must be run. Everything that gates
         # reads, writes, bounds and receipts runs credential-free, which is
         # what makes this viable as a required check.
-        run: npx vitest run
+        run: ci/selected.sh vitest npx vitest run
 
       # The browser journeys cover ground the vitest suite cannot reach:
       # authorization through the real wizard, revocation from the UI, the
@@ -349,13 +357,13 @@ jobs:
         # Spawns its own AS + gateway via global-setup, so it must not run
         # while the vitest suite holds those ports — hence a separate step
         # rather than a parallel job.
-        run: npx playwright test
+        run: ci/selected.sh playwright npx playwright test
 
       # A gateway is simulation OR production, never both (gateway#181): the
       # journeys on the practice systems run on their own simulation gateway.
       - name: Run browser journeys (simulation gateway)
         working-directory: hap-e2e
-        run: npx playwright test -c playwright.simulation.config.ts
+        run: ci/selected.sh simulation npx playwright test -c playwright.simulation.config.ts
 
       # The phone approval app (device-keys step 11) against the real Authority
       # Server, switch on only: with the switch off every phone route answers
@@ -365,9 +373,9 @@ jobs:
       # step instead of skipping the whole suite.
       # Runs even when an earlier step failed: it has its own stack and ports,
       # so a vitest failure does not hide the phone result.
-      # Source legs only: the phone suite has not been run against the self-hosted image yet.
+      # Image legs: only with a selection (image_specs) that names phone specs; without one it is skipped there.
       - name: Run phone app journeys
-        if: matrix.device_keys == 'on' && matrix.as_mode == 'source' && !cancelled()
+        if: matrix.device_keys == 'on' && (matrix.as_mode == 'source' || github.event.inputs.image_specs != '') && !cancelled()
         working-directory: hap-e2e
         env:
           HAP_E2E_PHONE_STRICT: '1'
@@ -375,7 +383,7 @@ jobs:
           PLAYWRIGHT_HTML_REPORT: playwright-report/phone
         run: |
           npx playwright install --with-deps webkit
-          npx playwright test -c playwright.phone.config.ts --output test-results/phone --reporter=list,html
+          ci/selected.sh phone npx playwright test -c playwright.phone.config.ts --output test-results/phone --reporter=list,html
 
       - name: Upload logs
         if: always()
