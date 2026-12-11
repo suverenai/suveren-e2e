@@ -39,6 +39,8 @@ playwright e2e/zz-email-change-credentials.spec.ts
 # ── phone app and device keys (device keys on) ─────────────────────────────────────────────────────────────────────
 phone e2e/phone/computer-touch-id.spec.ts
 phone e2e/phone/dashboard-passkey.spec.ts
+# an account with no Personal workspace in a team with others unlocks the gateway page.
+phone e2e/phone/gateway-unlock-team-member.spec.ts
 # phone-first setup is off; a computer admits the phone; remove a device; replace the recovery code; confirm a
 # connector-login change; the phone admits a computer; a give whose limits differ; WebKit start-up.
 phone e2e/phone/phone-app.spec.ts:205

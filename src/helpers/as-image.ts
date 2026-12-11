@@ -7,7 +7,7 @@
  * browsers. Only the Authority Server process is different, and it is started the way the install kit starts it:
  *
  *   - SUVEREN_EDITION=self-hosted, its own public address (SUVEREN_PUBLIC_URL), a company name
- *     (SUVEREN_ISSUER_NAME), SUVEREN_TRUSTED_PROXY=none, profiles from its bundled folder;
+ *     (SUVEREN_ISSUER_NAME), SUVEREN_TRUSTED_PROXY=1 (see below), profiles from its bundled folder;
  *   - the signing key from a key file (SUVEREN_SIGNING_KEY_FILE), unless a suite pins a key with SP_PRIVATE_KEY;
  *   - migrations applied by the image's own command (`suveren-as migrate`), the administrator made with
  *     `suveren-as create-admin` and named in ADMIN_USER_IDS before the server starts, as the kit's install.sh does.
@@ -154,7 +154,12 @@ export function startImageAs(opts: ImageAsOptions): ImageAs {
     SUVEREN_DB_URL: containerDbUrl(opts.dbUrl),
     SUVEREN_PUBLIC_URL: `http://localhost:${opts.port}`,
     SUVEREN_ISSUER_NAME: IMAGE_ISSUER_NAME,
-    SUVEREN_TRUSTED_PROXY: 'none',
+    // As the kit's compose.yaml sets it: Caddy is always in front and replaces X-Forwarded-For with the address it saw,
+    // so the server counts attempts per caller by the last entry. The harness plays that proxy: a suite that makes many
+    // calls names a caller address per call (src/helpers/phone-app.ts `http`), which is what Caddy would send for many
+    // callers. With `none` (a server with no proxy in front) every call of the run fell into one shared bucket and the
+    // per-caller limits refused the suite's own later calls (429 RATE_LIMITED); the limits themselves are unchanged.
+    SUVEREN_TRUSTED_PROXY: '1',
     SUVEREN_PROFILE_SOURCE: 'bundled',
   };
 
