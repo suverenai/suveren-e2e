@@ -21,6 +21,7 @@ import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeH
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor, newestProfileId } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { asHostNamed } from '../src/helpers/as-host.js';
 
 const AS_PORT = e2ePort(18560);
 const RELAY_PORT = e2ePort(18561);
@@ -414,9 +415,11 @@ describe.skipIf(!available)('a change to a mandate, proposed by the AI (real sta
         async () => textOf(await w.agent.callTool({ name: 'check-pending-commitments', arguments: { proposal_id: proposalId } })),
         (t) => /The change is in place/.test(t),
       );
-      expect(told).toContain('The change is in place. The old mandate is no longer used on this computer. It will be ended on suveren.ai as soon as possible.');
+      // The gateway names the Authority Server it uses: here the relay in front of the test AS.
+      expect(told).toContain(`The change is in place. The old mandate is no longer used on this computer. It will be ended on ${asHostNamed(RELAY_URL)} as soon as possible.`);
       expect(told).not.toMatch(/still live with its old limits|nothing was done/i);
-      noAddress(told);
+      // The Authority Server's own name is meant to be there; no other address (the gateway's page above all) may be.
+      noAddress(told.split(asHostNamed(RELAY_URL)).join(''));
 
       // A call only the OLD mandate allows is refused on this gateway, although the AS still serves it.
       const vendor = await w.agent.callTool({ name: 'crm__create_contact', arguments: { name: 'Vera Vendor', type: 'vendor' } });
