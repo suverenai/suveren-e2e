@@ -1,10 +1,21 @@
-# The specs that are valid on a self-hosted Authority Server whose accounts are team only
-# (every account is in the company team; no Personal workspace; creating, leaving or deleting a team is refused).
-# Read by ci/selected.sh: one "<runner> <spec path>" per line. Dispatch: -f as_mode=image -f image_specs=ci/team-only-image.specs
+# The specs that are valid on a self-hosted Authority Server whose accounts are team only: every account is in the
+# company team, there is no Personal workspace, and creating, leaving or deleting a team is refused (TEAM_ONLY).
 #
-# Not listed: specs that never start an Authority Server (the offline job runs those), and specs that grant in a
-# Personal workspace or make their own team. On a team-only server those cannot run as written.
+#   gh workflow run e2e.yml -f as_mode=image -f image_specs=ci/team-only-image.specs ...
+#
+# Read by ci/selected.sh: one "<runner> <spec path>" per line; Playwright runners also take "<path>:<line>" (one test,
+# or the whole describe block that starts on that line). A spec is listed when what it checks exists on a team-only
+# server, also when it currently fails there.
+#
+# Not listed:
+#   - specs that never start an Authority Server (the offline job runs those);
+#   - specs that grant in a Personal workspace, make their own team, join one by invite, or register through
+#     POST /api/auth/register: on a team-only server they cannot run as written;
+#   - in the browser suite, journeys that give a mandate through the wizard in the account's own workspace: on a
+#     team-only server the team admin has to enable the area first, which those journeys do not do;
+#   - the simulation-gateway journeys: they give their mandates the same way.
 
+# ── vitest ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 vitest test/self-hosted-team-only.test.ts
 vitest test/self-hosted-image.test.ts
 vitest test/api-key-retire.test.ts
@@ -14,7 +25,35 @@ vitest test/as-url-cli.test.ts
 vitest test/gateway-web-security.test.ts
 vitest test/read-policy.test.ts
 
-# CLASSIFICATION ONLY (to be narrowed): every browser and phone journey.
-playwright all
-simulation all
-phone all
+# ── browser journeys (production gateway) ──────────────────────────────────────────────────────────────────────────
+playwright e2e/activity.spec.ts
+playwright e2e/as-dashboard-signed-out.spec.ts
+playwright e2e/as-frozen-retry.spec.ts
+playwright e2e/profiles.spec.ts
+playwright e2e/settings-data-folder.spec.ts
+playwright e2e/zz-connector-mode-switch.spec.ts
+playwright e2e/zz-email-change-credentials.spec.ts
+
+# ── simulation-gateway journeys: none (see above) ──────────────────────────────────────────────────────────────────
+
+# ── phone app and device keys (device keys on) ─────────────────────────────────────────────────────────────────────
+phone e2e/phone/computer-touch-id.spec.ts
+phone e2e/phone/dashboard-passkey.spec.ts
+# phone-first setup is off; a computer admits the phone; remove a device; replace the recovery code; confirm a
+# connector-login change; the phone admits a computer; a give whose limits differ; WebKit start-up.
+phone e2e/phone/phone-app.spec.ts:205
+phone e2e/phone/phone-app.spec.ts:291
+phone e2e/phone/phone-app.spec.ts:496
+phone e2e/phone/phone-app.spec.ts:544
+phone e2e/phone/phone-app.spec.ts:606
+phone e2e/phone/phone-app.spec.ts:702
+phone e2e/phone/phone-app.spec.ts:991
+phone e2e/phone/phone-app.spec.ts:1246
+# the Connect waiting page; the typed-code fallback (the first case registers through POST /api/auth/register).
+phone e2e/phone/gateway-start-setup.spec.ts:328
+phone e2e/phone/gateway-start-setup.spec.ts:351
+# 1. set-up with the password check; 4. add a phone with the password (2, 3, 5, 6 grant in a Personal workspace).
+phone e2e/phone/password-check.spec.ts:201
+phone e2e/phone/password-check.spec.ts:380
+# DEC-100: the simulation banner after the sign-in (DEC-98 grants in a Personal workspace).
+phone e2e/phone/skeleton-loading-touch-id.spec.ts:325

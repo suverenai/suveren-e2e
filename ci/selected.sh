@@ -8,6 +8,7 @@
 #   - no line for <runner>: nothing runs, and the step says so;
 #   - "<runner> all": <command> runs as given;
 #   - otherwise: <command> runs with those paths appended. A path that does not exist fails the step.
+#     Playwright runners also take "<path>:<line>" (one test, or a whole describe block when the line is the describe's).
 set -euo pipefail
 
 runner="$1"; shift
@@ -20,7 +21,7 @@ all=0
 while read -r r path _; do
   [ "$r" = "$runner" ] || continue
   if [ "$path" = all ]; then all=1; continue; fi
-  if [ ! -f "$path" ]; then echo "$sel names $path for $runner, and it does not exist" >&2; exit 1; fi
+  if [ ! -f "${path%%:*}" ]; then echo "$sel names $path for $runner, and it does not exist" >&2; exit 1; fi
   specs+=("$path")
 done < <(sed -e 's/#.*//' "$sel")
 
