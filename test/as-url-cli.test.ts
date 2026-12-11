@@ -18,11 +18,11 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync, execSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpsServer, type Server } from 'node:https';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager';
 import {
   GW_DIR, ROOT, seedOperator, ControlPlaneClient, asKeyEnv, ed25519Keypair, readPairingFile, sleep,
@@ -226,6 +226,35 @@ describe('--ca-file: an Authority Server behind an internal CA', () => {
       expect(readPairingFile(dataDir)).toMatchObject({ asUrl: TLS_URL, publicKeyHex: asKey.publicKeyHex });
     } finally { await stopCli(run); }
   }, 90_000);
+
+  it('reset-data keeps the server choice: after a reset the gateway signs in to the same server over the internal CA', async () => {
+    const dataDir = freshDataDir();
+    const first = await startCli(dataDir, ['--as-url', TLS_URL, '--ca-file', join(certDir, 'ca.pem')]);
+    try {
+      const login = await cp.login(SEED_API_KEY);
+      expect(login.status, JSON.stringify(login.body)).toBe(200);
+    } finally { await stopCli(first); }
+
+    const reset = cliRun(dataDir, ['reset-data', '--yes']);
+    expect(reset.status, reset.stderr).toBe(0);
+    expect(reset.stdout).toContain(`uses this Authority Server: ${TLS_URL}`);
+    // The old data is moved beside the data folder, not deleted; clean it up with the rest.
+    const moved = readdirSync(dirname(dataDir)).filter((n) => n.startsWith(`${basename(dataDir)}.reset-`));
+    expect(moved).toHaveLength(1);
+    tmpDirs.push(join(dirname(dataDir), moved[0]));
+    expect(readPairingFile(join(dirname(dataDir), moved[0]))).toMatchObject({ asUrl: TLS_URL });
+    expect(readPairingFile(dataDir)).toBeNull();
+    expect(existsSync(join(dataDir, 'vault.enc.json'))).toBe(false);
+
+    // No flags: the kept settings alone decide the server and the CA.
+    const second = await startCli(dataDir, []);
+    try {
+      expect(await resolvedUrls()).toEqual({ cp: TLS_URL, mcp: TLS_URL });
+      const login = await cp.login(SEED_API_KEY);
+      expect(login.status, JSON.stringify(login.body)).toBe(200);
+      expect(readPairingFile(dataDir)).toMatchObject({ asUrl: TLS_URL, publicKeyHex: asKey.publicKeyHex });
+    } finally { await stopCli(second); }
+  }, 150_000);
 
   it('a SIGTERM to the CLI alone stops the whole re-executed tree', async () => {
     const dataDir = freshDataDir();
