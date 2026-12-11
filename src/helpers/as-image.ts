@@ -14,7 +14,9 @@
  *
  * The self-hosted edition deliberately has no public registration (POST /api/auth/register answers 404) and refuses
  * the seeded test operator (SUVEREN_SEED_DEV_USERS=1). So accounts are made the only way a self-hosted server makes
- * them: `docker exec <container> suveren-as create-admin` (see `registerAccount`). A self-hosted server is team only:
+ * them: `docker exec <container> suveren-as create-admin` (see `registerAccount`), after which the harness takes the
+ * administrator role away again where the image stores it in the database (`notServerAdmin`), so a test account is a
+ * plain member with an API key, as on images from before that role existed. A self-hosted server is team only:
  * `create-admin` puts every account into the company team (the first one creates it and is its team admin), and no
  * account has a Personal workspace. Images from before that made accounts with no workspace at all; for those the
  * harness adds the Personal workspace registration makes (the same two rows `createPersonalWorkspace` writes) and
@@ -290,8 +292,13 @@ async function personalStandIn(dbUrl: string, userId: string, name: string): Pro
 
 /**
  * Make an account on the self-hosted server at `asUrl` — the response shape of POST /api/auth/register, so callers
- * do not change. Self-hosted, the only way to make an account is `suveren-as create-admin` (an account is an
- * administrator only when ADMIN_USER_IDS names it; this one is not named).
+ * do not change: a plain member of the company team that holds an API key.
+ *
+ * Self-hosted, the only command that makes an account WITH an API key is `suveren-as create-admin`. `create-user`
+ * makes a member with no API key (a one-time sign-in code for Connect instead), and a member has no product way to an
+ * API key of their own: generate-key needs the member's own dashboard session, which only a passkey or a login link
+ * from the administrator in person opens, and it answers 410 while API keys are retired. So the harness keeps
+ * `create-admin` and makes the account a plain member afterwards (`notServerAdmin`).
  */
 export async function imageRegister(asUrl: string, name: string, email: string): Promise<{
   user: { id: string; name: string; email: string; did: string };
@@ -309,8 +316,40 @@ export async function imageRegister(asUrl: string, name: string, email: string):
   }
   const { id, apiKey } = parseCreateAdmin(out);
   await personalStandIn(s.dbUrl, id, name);
+  await notServerAdmin(s.dbUrl, id);
   const did = await didOf(asUrl, apiKey);
   return { user: { id, name, email: email.toLowerCase().trim(), did }, apiKey };
+}
+
+let warnedAdmin = false;
+
+/**
+ * Make an account `create-admin` just made a plain member again. Images from before administrator rights were stored
+ * in the database: an account was an administrator only when ADMIN_USER_IDS named it, and the harness never names a
+ * test account, so there is nothing to do (no `server_admins` table). Newer images: `create-admin` also writes the
+ * account's `server_admins` row, and an administrator without a passkey is sent to the admin pages when it signs in
+ * with its key, so the harness deletes that one row.
+ *
+ * Why not the product's own way: removing a server administrator (DELETE /api/admin/users/<id>/admin) is open only to
+ * an administrator signed in with a passkey on the dashboard, which needs device keys on and a dashboard address, and
+ * would give the harness's own administrator a passkey for every other suite of the run. The harness writes no
+ * `server_admin_events` line: no administrator made this change.
+ */
+async function notServerAdmin(dbUrl: string, userId: string): Promise<void> {
+  const c = new pg.Client({ connectionString: dbUrl });
+  await c.connect();
+  try {
+    const t = await c.query<{ t: string | null }>(`select to_regclass('public.server_admins')::text as t`);
+    if (!t.rows[0]?.t) return;
+    const r = await c.query('delete from server_admins where user_id = $1', [userId]);
+    if ((r.rowCount ?? 0) > 0 && !warnedAdmin) {
+      warnedAdmin = true;
+      console.error('[E2E] Self-hosted image: `suveren-as create-admin` made each test account a server administrator; ' +
+        'the harness removes that role (its server_admins row), so test accounts are plain members with an API key.');
+    }
+  } finally {
+    await c.end();
+  }
 }
 
 /**
