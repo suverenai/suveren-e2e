@@ -40,6 +40,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
+import { newSecret } from '../src/helpers/gateway-stack.js';
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
@@ -74,7 +75,9 @@ const RECORDS_BOUNDS = {
 
 const pm = new ProcessManager();
 const sp = new SPClient(SP_URL);
-const gw = new GatewayClient(GW_URL);
+// The MCP server does not start without the internal secret; it gets one on a pipe, as bundle/server.js hands it over.
+const GW_SECRET = newSecret();
+const gw = new GatewayClient(GW_URL, GW_SECRET);
 
 let apiKey: string;
 let did: string;
@@ -125,12 +128,15 @@ describe.skipIf(!available)('simulation mode hides a paused-connector mandate fr
         SUVEREN_INTEGRATIONS_DIR: join(dataDir, 'integrations'),
         SUVEREN_DATA_DIR: dataDir,
         SUVEREN_SIMULATION: '1',
-        // This suite starts the MCP server ALONE (no control plane, no internal secret). With device keys on, a gateway that cannot ask its
+        SUVEREN_INTERNAL_SECRET: undefined,
+        SUVEREN_INTERNAL_SECRET_FD: '3',
+        // This suite starts the MCP server ALONE (no control plane). With device keys on, a gateway that cannot ask its
         // control plane whether it has a chain refuses everything (fail closed, correct); this suite is not about device keys.
         SUVEREN_DEVICE_KEYS: 'off',
       },
       healthUrl: `${GW_URL}/health`,
       timeoutMs: 30_000,
+      fd3Secret: GW_SECRET,
     });
     await gw.configure({ sessionCookie: 'sim-visibility-e2e', apiKey });
 
