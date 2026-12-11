@@ -17,7 +17,8 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 
-const AS = process.env.SUVEREN_AS_URL ?? 'https://www.suveren.ai';
+// The Authority Server that issued the receipt: from a full receipt link, else SUVEREN_AS_URL. There is no default server.
+const AS_FROM_ENV = process.env.SUVEREN_AS_URL;
 const FOOTER_RE = /\n*(?:—|--) (?:Sent|Published) by (?:an AI agent|[^\n]+?'s AI agent)[\s\S]*$/;
 
 const canonText = (s) =>
@@ -52,7 +53,14 @@ if (!ref || !file) {
   console.error('usage: node verify-email-receipt.mjs <receipt-id-or-url> <delivered.json>');
   process.exit(2);
 }
-const id = ref.replace(/^.*\/r\//, '').replace(/^.*\/public-receipt\//, '');
+const id = ref.replace(/^.*\/[rt]\//, '').replace(/^.*\/public-receipt\//, '');
+let AS = AS_FROM_ENV;
+if (/^https?:\/\//.test(ref)) AS = new URL(ref).origin;
+if (!AS) {
+  console.error('Which Authority Server? Pass the full receipt link, or set SUVEREN_AS_URL.');
+  process.exit(2);
+}
+AS = AS.replace(/\/+$/, '');
 const res = await fetch(`${AS}/api/as/public-receipt/${id}`);
 if (!res.ok) { console.error(`receipt ${id}: HTTP ${res.status}`); process.exit(1); }
 const receipt = await res.json();
