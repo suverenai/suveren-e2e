@@ -39,6 +39,7 @@ import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeH
 import { ControlPlaneClient, newSecret, seedOperator, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor, newestProfileId } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { adminPasskeyEnv, adminVerify } from '../src/helpers/admin-passkey.js';
 
 // 18540–18549 belong to this file.
 const AS_PORT = e2ePort(18540);
@@ -48,6 +49,11 @@ const AS_URL = `http://localhost:${AS_PORT}`;
 const P = 'github.com/humanagencyprotocol/hap-profiles';
 const DELEGATION = `${P}/delegation@0.3`;
 const available = existsSync(join(PROFILES_DIR, 'delegation', '0.3.profile.json'));
+/**
+ * Verifying an account is an admin change: the administrator signs in with a passkey (helpers/admin-passkey.ts), which
+ * needs device keys on. The device-keys-off leg runs everything else here.
+ */
+const DEVICE_KEYS_ON = process.env.SUVEREN_DEVICE_KEYS === 'on';
 
 const pm = new ProcessManager();
 const sp = new SPClient(AS_URL);
@@ -158,7 +164,7 @@ async function stopGateway(gw: Gateway): Promise<void> {
 describe.skipIf(!available)('delegation: the AI proposes a mandate, a person approves, the gateway creates it (real stack)', () => {
   beforeAll(async () => {
     pm.buildGateway();
-    await pm.startSP(AS_PORT);
+    await pm.startSP(AS_PORT, DEVICE_KEYS_ON ? { env: adminPasskeyEnv(AS_URL) } : {});
   }, 300_000);
 
   afterAll(async () => {
@@ -219,11 +225,8 @@ describe.skipIf(!available)('delegation: the AI proposes a mandate, a person app
       expect(await approveAndWait(gw, p.id, 'reject')).toBeNull();
     }, 60_000);
 
-    it('standing "always show my name": an AI-created mandate and its tickets carry the verified name', async () => {
-      const verify = await fetch(`${AS_URL}/api/admin/users/${encodeURIComponent(anna.user.id)}/verify`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': seedOperator(AS_URL).apiKey },
-        body: JSON.stringify({ name: 'Anna Verified' }),
-      });
+    it.skipIf(!DEVICE_KEYS_ON)('standing "always show my name": an AI-created mandate and its tickets carry the verified name', async () => {
+      const verify = await adminVerify(AS_URL, seedOperator(AS_URL).apiKey, anna.user.id, 'Anna Verified');
       expect(verify.status).toBe(200);
       const on = await as('PUT', '/api/users/me/identity-disclosure', anna.apiKey, { always: true });
       expect(on.body).toMatchObject({ always: true, verified: true, name: 'Anna Verified' });
