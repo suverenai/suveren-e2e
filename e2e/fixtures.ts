@@ -5,6 +5,7 @@
  * and helpers for common operations.
  */
 
+import { HOSTED_LIKE_AS_ENV } from '../src/helpers/as-settings.js';
 import { test as base, expect, type Page, type Browser, type APIRequestContext, type Locator } from '@playwright/test';
 import { spawn, execSync, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -328,6 +329,8 @@ async function startServersInner(): Promise<void> {
       cwd: localProfiles.cwd,
       env: {
         ...process.env,
+        // suveren.ai's settings (src/helpers/as-settings.ts): the server this suite tests in source mode.
+        ...HOSTED_LIKE_AS_ENV,
         ALLOW_REGISTRATION: 'true',
         SUVEREN_TEST_DIRECT_REGISTER: 'true',
         SP_KV_REST_API_URL: '',
