@@ -142,6 +142,10 @@ export function startImageAs(opts: ImageAsOptions): ImageAs {
   for (const k of ['ALLOW_REGISTRATION', 'SUVEREN_TEST_DIRECT_REGISTER', 'SUVEREN_SEED_DEV_USERS', 'SUVEREN_ALLOW_EPHEMERAL', 'ADMIN_USER_IDS', 'PORT']) delete suiteEnv[k];
 
   const env: Record<string, string> = {
+    // The kit's Compose file runs its own Postgres service without TLS (`SUVEREN_DB_TLS: ${DB_TLS:-off}`). The
+    // self-hosted edition otherwise demands verified TLS for every host but loopback, and host.docker.internal is not
+    // loopback. The harness's environment may still set it (passed through below).
+    SUVEREN_DB_TLS: 'off',
     ...passedThrough(),
     ...suiteEnv,
     SUVEREN_EDITION: 'self-hosted',
