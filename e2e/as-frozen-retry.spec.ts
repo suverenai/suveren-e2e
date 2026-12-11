@@ -3,8 +3,7 @@
  * answer looks like). The page must say so, keep trying and recover by itself, without a reload: a reload means
  * signing in again. And the gateway itself must give up on the hung call instead of waiting forever.
  */
-import { execSync } from 'node:child_process';
-import { test, expect, registerOnSP, signInToGateway, handleOnboarding, waitForPageGate } from './fixtures';
+import { test, expect, registerOnSP, signInToGateway, handleOnboarding, waitForPageGate, freezeAs, thawAs } from './fixtures';
 
 test('a frozen Authority Server: told what is going on, recovers without a reload or a new sign-in', async ({ page }) => {
   test.setTimeout(180_000);
@@ -20,9 +19,7 @@ test('a frozen Authority Server: told what is going on, recovers without a reloa
   // Not reloaded = this marker survives to the end.
   await page.evaluate(() => { (window as unknown as { __noReload: boolean }).__noReload = true; });
 
-  const pid = process.env.HAP_E2E_PW_AS_PID;
-  expect(pid, 'the shared stack records the Authority Server process').toBeTruthy();
-  execSync(`kill -STOP ${pid}`);
+  freezeAs(); // throws when the shared stack recorded no Authority Server process (or container)
   try {
     await page.click('.sidebar-item:has-text("Mandates")');
     await expect(loading).toBeVisible();
@@ -39,7 +36,7 @@ test('a frozen Authority Server: told what is going on, recovers without a reloa
     expect(res.status()).toBe(504);
     expect(Date.now() - started).toBeLessThan(40_000);
   } finally {
-    execSync(`kill -CONT ${pid}`);
+    thawAs();
   }
 
   await expect(page.getByTestId('connection-notice')).toHaveCount(0, { timeout: 60_000 });

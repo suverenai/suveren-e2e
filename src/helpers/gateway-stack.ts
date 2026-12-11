@@ -24,6 +24,7 @@ import type { ProcessManager } from './process-manager';
 import type { SPClient } from './sp-client';
 import { computeBoundsHash, computeScopeHash, hashGateContent } from './crypto';
 import { PROFILE_V07, profileHashFor, executionContextHashFor } from './profiles';
+import { AS_IMAGE_MODE, imageAdmin } from './as-image';
 
 // src/helpers/ → src → hap-e2e → workspace root
 export const ROOT = join(import.meta.dirname, '..', '..', '..');
@@ -39,6 +40,17 @@ export const MANIFESTS_DIR = join(GW_DIR, 'content', 'integrations');
  *  independent servers — the precondition for telling them apart by key. */
 export const SEED_API_KEY = 'local-dev-key';
 export const SEED_DID = 'did:key:local-admin';
+
+/**
+ * The operator account of the Authority Server at `asUrl` (its own address, not a relay in front of it): the seeded
+ * one when the server runs from source; with E2E_AS_MODE=image the administrator `suveren-as create-admin` made for
+ * that server (named in its ADMIN_USER_IDS), because the self-hosted edition refuses the seeded one. Then every
+ * server has its own key, so suites that need ONE key on TWO servers cannot run (they say so).
+ */
+export function seedOperator(asUrl: string): { id: string; apiKey: string; did: string } {
+  if (AS_IMAGE_MODE) return imageAdmin(asUrl);
+  return { id: 'local-admin', apiKey: SEED_API_KEY, did: SEED_DID };
+}
 
 export const RECORDS_PROFILE_ID = PROFILE_V07.records;
 const RECORDS_BOUNDS_KEY_ORDER = ['profile', 'read_access', 'write_daily_max', 'delete_access', 'archive_access'];
@@ -256,10 +268,12 @@ export const RECORDS_INTEGRATION = {
  * in which it holds the owner domain and is the records approver — the
  * minimum the AS requires before it will sign a team mandate.
  */
-export async function seedOperatorGroup(sp: SPClient, userId = 'local-admin'): Promise<string> {
-  const { group } = await sp.createGroup(SEED_API_KEY, `e2e-${Date.now()}`);
-  await sp.setMemberDomains(SEED_API_KEY, group.id, userId, ['owner']);
-  await sp.setProfileConfig(SEED_API_KEY, group.id, RECORDS_PROFILE_ID, { approvers: [userId] });
+export async function seedOperatorGroup(sp: SPClient, userId?: string): Promise<string> {
+  const op = seedOperator(sp.url);
+  const uid = userId ?? op.id;
+  const { group } = await sp.createGroup(op.apiKey, `e2e-${Date.now()}`);
+  await sp.setMemberDomains(op.apiKey, group.id, uid, ['owner']);
+  await sp.setProfileConfig(op.apiKey, group.id, RECORDS_PROFILE_ID, { approvers: [uid] });
   return group.id;
 }
 
