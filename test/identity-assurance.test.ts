@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ProcessManager } from '../src/helpers/process-manager.js';
+import { seedOperator } from '../src/helpers/gateway-stack.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import {
@@ -18,7 +19,8 @@ import { e2ePort } from '../src/helpers/ports.js';
 
 const SP_PORT = e2ePort(17131);
 const SP_URL = `http://localhost:${SP_PORT}`;
-const ADMIN_KEY = 'local-dev-key'; // seed local-admin (ADMIN_USER_IDS=local-admin in the harness)
+/** The server's administrator (ADMIN_USER_IDS): the seeded local-admin from source, create-admin's in image mode. */
+let ADMIN_KEY = '';
 const PROFILES_DIR = `${process.cwd()}/../hap-profiles`;
 
 const PROFILE_ID = PROFILE_V07.publish;
@@ -36,6 +38,7 @@ let spPubkey: string;
 
 beforeAll(async () => {
   await pm.startSP(SP_PORT);
+  ADMIN_KEY = seedOperator(SP_URL).apiKey;
   const r = await sp.register('Identity Agent', `id-${Date.now()}@test.local`);
   agent = { id: r.user.id, did: r.user.did, apiKey: r.apiKey };
   groupId = await sp.getPersonalGroupId(agent.apiKey);

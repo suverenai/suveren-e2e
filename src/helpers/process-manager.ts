@@ -10,6 +10,7 @@ import { localProfilesForAs } from './local-profiles';
 import { ControlPlaneClient, asKeyEnv, ed25519Keypair, newSecret, startControlPlane, startMcpServer, type StackOptions } from './gateway-stack';
 import { registerGatewaySecret } from './gateway-client';
 import { assertPortFree, isRunning, stopTracked, trackProcess } from './process-registry';
+import { AS_IMAGE_MODE, imageAsReady, startImageAs } from './as-image';
 
 // src/helpers/ → src → hap-e2e → HAP repo root
 const ROOT = join(import.meta.dirname, '..', '..', '..');
@@ -146,6 +147,26 @@ export class ProcessManager {
 
     const storageEnv = await this.provisionAsStorage();
     const localProfiles = opts.cwd ? null : localProfilesForAs(PROFILES_DIR);
+
+    // E2E_AS_MODE=image: the shipped self-hosted image instead of `next start` (as-image.ts). Same profiles: the
+    // folder a source-mode server would read as `<cwd>/bundled-profiles` is mounted over the image's own.
+    if (AS_IMAGE_MODE) {
+      if (!storageEnv.SUVEREN_DB_URL) throw new Error('E2E_AS_MODE=image needs SUVEREN_DB_URL (the Postgres the harness provisions per server).');
+      const cwd = opts.cwd ?? localProfiles!.cwd;
+      const bundled = cwd === AS_DIR ? undefined : join(cwd, 'bundled-profiles');
+      const { proc } = startImageAs({
+        port,
+        dbUrl: storageEnv.SUVEREN_DB_URL,
+        env: { ...(opts.env ?? {}) },
+        ...(bundled ? { bundledProfilesDir: bundled } : {}),
+      });
+      const entry = this.register(opts.name ?? 'as', proc, `docker run (self-hosted image) -p ${port}`);
+      this.pipeOutput(proc, 'AS', entry);
+      await this.readyOrDied(entry, `http://localhost:${port}/api/as/pubkey`, 90_000, port);
+      await imageAsReady(port);
+      console.error(`[E2E] Authority Server (self-hosted image) ready on port ${port}.`);
+      return proc;
+    }
 
     // A production build signs only with a configured key, so each server gets
     // a throwaway one unless the suite pins its own (opts.env) or the caller's

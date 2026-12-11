@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager';
 import { GatewayClient } from '../src/helpers/gateway-client';
 import {
-  GW_DIR, SEED_API_KEY, ControlPlaneClient, asKeyEnv, ed25519Keypair, newSecret, readPairingFile, sleep,
+  GW_DIR, seedOperator, ControlPlaneClient, asKeyEnv, ed25519Keypair, newSecret, readPairingFile, sleep,
   startControlPlane, startMcpServer, type StackOptions,
 } from '../src/helpers/gateway-stack';
 import { e2ePort } from '../src/helpers/ports.js';
@@ -38,6 +38,8 @@ const URL_PORT = e2ePort(18171); // the gateway's configured AS URL — genuine 
 const CP_PORT = e2ePort(18172);
 const MCP_PORT = e2ePort(18173);
 const AS_URL = `https://localhost:${URL_PORT}`;
+/** The operator's API key on the genuine server (seedOperator; set once it runs). */
+let SEED_API_KEY = '';
 
 const pm = new ProcessManager();
 const certDir = mkdtempSync(join(tmpdir(), 'hap-e2e-pintls-certs-'));
@@ -125,6 +127,7 @@ beforeAll(async () => {
 
   pm.buildGateway();
   await pm.startSP(AS_PORT, { env: asKeyEnv(ed25519Keypair()) });
+  SEED_API_KEY = seedOperator(`http://localhost:${AS_PORT}`).apiKey;
 
   // Enabling pin-tls requires the fingerprint checked out of band — here the
   // genuine server's (cert A). Staged before the first sign-in.
