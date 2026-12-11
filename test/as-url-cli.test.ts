@@ -7,8 +7,9 @@
  * CLI exactly as a user (or the login service) would, rather than starting the
  * apps directly.
  *
- * Precedence, highest first: flag > env SUVEREN_AS_URL > saved config >
- * default. Both halves (control plane AND MCP server) must resolve the same
+ * Precedence, highest first: flag > env SUVEREN_AS_URL > saved config.
+ * There is no default: with nothing set the gateway starts UNCONFIGURED and
+ * refuses sign-in and Connect (`as_not_configured`). Both halves (control plane AND MCP server) must resolve the same
  * URL — they resolve independently at their own start.
  *
  * The CA test puts a real Authority Server behind a local HTTPS proxy whose
@@ -76,9 +77,9 @@ async function stopCli(name: string): Promise<void> {
   await pm.waitForDown(`http://localhost:${MCP_PORT}/health`, 20_000);
 }
 
-async function resolvedUrls(): Promise<{ cp: string; mcp: string }> {
+async function resolvedUrls(): Promise<{ cp: string | null; mcp: string | null }> {
   const cpHealth = await cp.health();
-  const mcpHealth = (await (await fetch(`http://localhost:${MCP_PORT}/health`)).json()) as { sp: string };
+  const mcpHealth = (await (await fetch(`http://localhost:${MCP_PORT}/health`)).json()) as { sp: string | null };
   return { cp: cpHealth.spUrl, mcp: mcpHealth.sp };
 }
 
@@ -104,16 +105,28 @@ afterAll(async () => {
   for (const d of tmpDirs) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }, 30_000);
 
-describe('AS URL precedence: flag > env > saved > default', () => {
+describe('AS URL precedence: flag > env > saved; nothing set = unconfigured', () => {
   const dataDir = freshDataDir();
   const SAVED = 'http://127.0.0.1:18131';
   const ENV = 'http://127.0.0.1:18132';
   const FLAG = 'http://127.0.0.1:18133';
 
-  it('with nothing set, both halves use the default', async () => {
+  it('with nothing set, the gateway starts unconfigured: no server in either half, sign-in and Connect refused', async () => {
     const run = await startCli(dataDir, []);
     try {
-      expect(await resolvedUrls()).toEqual({ cp: 'https://www.suveren.ai', mcp: 'https://www.suveren.ai' });
+      expect(await resolvedUrls()).toEqual({ cp: null, mcp: null });
+      const health = (await (await fetch(`http://localhost:${CP_PORT}/health`)).json()) as { asConfigured?: boolean };
+      expect(health.asConfigured).toBe(false);
+      const login = await cp.login('hap_not_a_key');
+      expect(login.status).toBe(503);
+      expect(login.body.error).toBe('as_not_configured');
+      // Connect (device keys): refused before anything reaches a server.
+      const connect = await fetch(`http://localhost:${CP_PORT}/auth/device/setup/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      expect(connect.status).toBe(503);
+      expect(((await connect.json()) as { error?: string }).error).toBe('as_not_configured');
+      // Nothing was saved on its behalf: a fresh install stays unconfigured.
+      const get = cliRun(dataDir, ['config', 'get', 'as-url']);
+      expect(get.stdout).toContain('(not set)');
     } finally { await stopCli(run); }
   }, 90_000);
 
