@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fetchResilient } from './http.js';
+import { AS_IMAGE_MODE, imageRegister } from './as-image.js';
 
 /** Monotonic counter so auto-defaulted idempotency keys are unique per call. */
 let ticketKeySeq = 0;
@@ -34,6 +35,11 @@ export class SPClient {
     private apiKey?: string,
   ) {}
 
+  /** The Authority Server this client talks to. */
+  get url(): string {
+    return this.baseUrl;
+  }
+
   private async request(
     method: string,
     path: string,
@@ -63,6 +69,8 @@ export class SPClient {
     user: { id: string; name: string; email: string; did: string };
     apiKey: string;
   }> {
+    // The self-hosted image has no registration endpoint: accounts come from `suveren-as create-admin` (as-image.ts).
+    if (AS_IMAGE_MODE) return imageRegister(this.baseUrl, name, email);
     const res = await this.request('POST', '/api/auth/register', { name, email });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));

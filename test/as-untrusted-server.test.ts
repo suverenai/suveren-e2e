@@ -34,7 +34,7 @@ import { ProcessManager } from '../src/helpers/process-manager';
 import { SPClient } from '../src/helpers/sp-client';
 import { GatewayClient } from '../src/helpers/gateway-client';
 import {
-  ROOT, RECORDS_DIST, RECORDS_INTEGRATION, RECORDS_PROFILE_ID, SEED_API_KEY, SEED_DID,
+  ROOT, RECORDS_DIST, RECORDS_INTEGRATION, RECORDS_PROFILE_ID, seedOperator,
   ControlPlaneClient, asKeyEnv, ed25519Keypair, grantRecordsMandate, newSecret,
   readPairingFile, recordTitles, seedOperatorGroup, sleep, startControlPlane, startMcpServer, textOf,
   type StackOptions,
@@ -46,6 +46,10 @@ const RELAY_PORT = e2ePort(18151);
 const CP_PORT = e2ePort(18152);
 const MCP_PORT = e2ePort(18153);
 const REAL_AS = `http://localhost:${AS_PORT}`;
+/** The operator on the genuine server (seedOperator; set once it runs). */
+let SEED_API_KEY = '';
+let SEED_DID = '';
+let SEED_USER_ID = '';
 const AS_URL = `http://localhost:${RELAY_PORT}`; // what the gateway is configured with
 
 const KEY = ed25519Keypair();
@@ -162,6 +166,7 @@ beforeAll(async () => {
   }
   pm.buildGateway();
   await pm.startSP(AS_PORT, { env: asKeyEnv(KEY) });
+  ({ apiKey: SEED_API_KEY, did: SEED_DID, id: SEED_USER_ID } = seedOperator(REAL_AS));
   relay = createServer((req, res) => { void handle(req, res); });
   await new Promise<void>((r) => relay.listen(RELAY_PORT, '127.0.0.1', () => r()));
   await startControlPlane(pm, stack);
@@ -267,7 +272,7 @@ describe('A server at the configured URL without the pinned signing key', () => 
       profileId: RECORDS_PROFILE_ID,
       path: RECORDS_PROFILE_ID,
       pendingDomains: [],
-      committedBy: { owner: { userId: 'local-admin', at: Math.floor(Date.now() / 1000) } },
+      committedBy: { owner: { userId: SEED_USER_ID, at: Math.floor(Date.now() / 1000) } },
       rejectedBy: null,
       tool: requestShape.action,
       toolArgs: { type: 'note', title: 'untrusted-unsubmitted-proposal', content: 'the AS never saw these arguments' },

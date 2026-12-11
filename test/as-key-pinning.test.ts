@@ -46,7 +46,17 @@ import {
   readPairingFile, recordTitles, seedOperatorGroup, sleep, startControlPlane, startMcpServer, textOf,
   type StackOptions,
 } from '../src/helpers/gateway-stack';
+import { AS_IMAGE_MODE } from '../src/helpers/as-image.js';
 import { e2ePort } from '../src/helpers/ports.js';
+
+
+/**
+ * Not with E2E_AS_MODE=image: this suite needs ONE operator API key accepted by TWO independent Authority Servers (the
+ * seeded test operator, the same on every server). A self-hosted server refuses that seed by design; each one makes
+ * its own administrator with its own key (suveren-as create-admin), so the premise cannot be built. Skipped, loudly.
+ */
+const SKIP_IMAGE = AS_IMAGE_MODE;
+if (SKIP_IMAGE) console.error('[E2E] SKIPPED with E2E_AS_MODE=image: needs one operator key on two Authority Servers (see the note in this file).');
 
 const AS_PORT = e2ePort(18100);
 const CP_PORT = e2ePort(18101);
@@ -90,6 +100,7 @@ async function pubkeyOf(url: string): Promise<string> {
 }
 
 beforeAll(async () => {
+  if (SKIP_IMAGE) return;
   if (!existsSync(RECORDS_DIST)) {
     execSync('npm run build', { cwd: join(ROOT, 'hap-records-mcp'), stdio: 'pipe', timeout: 120_000 });
   }
@@ -106,7 +117,7 @@ afterAll(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 }, 30_000);
 
-describe('Sign-in pins the Authority Server key', () => {
+describe.skipIf(SKIP_IMAGE)('Sign-in pins the Authority Server key', () => {
   it('pins the key the Authority Server presents, for that URL', async () => {
     const login = await cp.login(SEED_API_KEY);
     expect(login.status, JSON.stringify(login.body)).toBe(200);
@@ -140,7 +151,7 @@ describe('Sign-in pins the Authority Server key', () => {
   }, 120_000);
 });
 
-describe('A different signing key at the same URL', () => {
+describe.skipIf(SKIP_IMAGE)('A different signing key at the same URL', () => {
   beforeAll(async () => {
     // Stop the MCP server FIRST. Its 5-second proposal poll would otherwise
     // reach the restarted AS with the old session, get a genuine 401 and lock

@@ -17,6 +17,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { hashGateContent, hashExecutionContext, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
+import { AS_IMAGE_MODE } from '../src/helpers/as-image.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
 const SP_PORT = e2ePort(15410);
@@ -83,7 +84,9 @@ afterAll(async () => {
 }, 30_000);
 
 describe('GET /api/as/public-receipt/:id', () => {
-  it('returns a redacted, signature-verified projection for a real receipt', async () => {
+  // E2E_AS_MODE=image: skipped. It expects the hosted issuer name ('suveren.ai'); a self-hosted server signs as the
+  // company it is configured with (SUVEREN_ISSUER_NAME), by design. test/self-hosted-image.test.ts checks that name.
+  it.skipIf(AS_IMAGE_MODE)('returns a redacted, signature-verified projection for a real receipt', async () => {
     const { status, raw } = await getPublicReceipt(receiptId);
     expect(status).toBe(200);
     const view = JSON.parse(raw) as Record<string, unknown>;

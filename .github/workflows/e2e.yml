@@ -49,11 +49,21 @@ on:
         options: ['off', 'on', 'both']
         # both: production runs with device keys on (since 2026-11-26); older gateways still run with them off.
         default: 'both'
+      as_mode:
+        description: 'How the Authority Server runs: source (next start from the checkout, the default), image (the self-hosted container image, built here from the checkout''s Dockerfile), or both (parallel legs).'
+        required: false
+        type: choice
+        options: ['source', 'image', 'both']
+        default: 'source'
+      image_gateway_sha:
+        description: 'image legs only: the suveren-gateway commit the image''s phone app is built from (Dockerfile GATEWAY_REF/GATEWAY_SHA). Empty: the Dockerfile''s own pin.'
+        required: false
+        default: 'e6548af2739115993b26aa72adab9fb412d9a766'
 
 # The refs are part of the group so dispatches for different branches run side
 # by side; the same refs dispatched again replace the earlier run.
 concurrency:
-  group: e2e-${{ github.ref }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.profiles_ref || 'main' }}-${{ github.event.inputs.device_keys || 'both' }}
+  group: e2e-${{ github.ref }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.profiles_ref || 'main' }}-${{ github.event.inputs.device_keys || 'both' }}-${{ github.event.inputs.as_mode || 'source' }}
   cancel-in-progress: true
 
 jobs:
@@ -109,8 +119,8 @@ jobs:
         working-directory: hap-e2e
         run: npm run test:offline
 
-  # Turns the device_keys input into the list of legs. Every trigger other than
-  # a dispatch runs both legs (off and on) in parallel.
+  # Turns the device_keys and as_mode inputs into the list of legs. Every trigger
+  # other than a dispatch runs both device-keys legs (off and on), from source.
   legs:
     name: Plan legs
     runs-on: ubuntu-24.04
@@ -121,16 +131,24 @@ jobs:
       - id: plan
         env:
           DEVICE_KEYS: ${{ github.event.inputs.device_keys || 'both' }}
+          AS_MODE: ${{ github.event.inputs.as_mode || 'source' }}
         run: |
           case "$DEVICE_KEYS" in
-            off)  echo 'matrix={"device_keys":["off"]}' >> "$GITHUB_OUTPUT" ;;
-            on)   echo 'matrix={"device_keys":["on"]}' >> "$GITHUB_OUTPUT" ;;
-            both) echo 'matrix={"device_keys":["off","on"]}' >> "$GITHUB_OUTPUT" ;;
+            off)  dk='["off"]' ;;
+            on)   dk='["on"]' ;;
+            both) dk='["off","on"]' ;;
             *)    echo "unknown device_keys: $DEVICE_KEYS" >&2; exit 1 ;;
           esac
+          case "$AS_MODE" in
+            source) am='["source"]' ;;
+            image)  am='["image"]' ;;
+            both)   am='["source","image"]' ;;
+            *)      echo "unknown as_mode: $AS_MODE" >&2; exit 1 ;;
+          esac
+          echo "matrix={\"device_keys\":$dk,\"as_mode\":$am}" >> "$GITHUB_OUTPUT"
 
   e2e:
-    name: Full suite, device keys ${{ matrix.device_keys }} (needs the Suveren Authority Server)
+    name: Full suite, device keys ${{ matrix.device_keys }}, Authority Server from ${{ matrix.as_mode }} (needs the Suveren Authority Server)
     needs: legs
     strategy:
       fail-fast: false
@@ -176,6 +194,16 @@ jobs:
           echo "SUVEREN_DEVICE_KEYS=on" >> "$GITHUB_ENV"
           # Production runs with the API key retired since 2026-12 (switch-on with the 0.52.0 release).
           echo "SUVEREN_API_KEY_RETIRE=on" >> "$GITHUB_ENV"
+
+      # The self-hosted image leg: the harness starts the Authority Server from this image instead of `next start`
+      # (src/helpers/as-image.ts). It refuses the seeded test operator, so the harness makes accounts with the image's
+      # own `suveren-as create-admin`. SUVEREN_SEED_DEV_USERS stays in the job env for the source legs; the image
+      # harness never passes it on.
+      - name: Authority Server from the self-hosted image
+        if: matrix.as_mode == 'image'
+        run: |
+          echo "E2E_AS_MODE=image" >> "$GITHUB_ENV"
+          echo "E2E_AS_IMAGE=suveren-as:e2e" >> "$GITHUB_ENV"
 
       # The harness resolves siblings from the repo's PARENT directory
       # (process-manager.ts: ROOT = hap-e2e/../), so every repo is checked out
@@ -255,6 +283,22 @@ jobs:
         working-directory: suveren-authority-server
         run: npm ci
 
+      # Built from the checked-out ref's own Dockerfile, as the Authority Server's kit check builds it. The phone app
+      # inside is built from the gateway commit in image_gateway_sha (the Dockerfile's pin can predate what the image
+      # needs at start; see the AS repo's scripts/selfhost-kit-check.sh, KIT_GATEWAY_SHA).
+      - name: Build — Authority Server image (image leg)
+        if: matrix.as_mode == 'image'
+        working-directory: suveren-authority-server
+        env:
+          GW_SHA: ${{ github.event.inputs.image_gateway_sha }}
+        run: |
+          if [ -n "$GW_SHA" ]; then
+            docker build -t suveren-as:e2e --build-arg "GATEWAY_REF=$GW_SHA" --build-arg "GATEWAY_SHA=$GW_SHA" .
+          else
+            docker build -t suveren-as:e2e .
+          fi
+          docker image inspect --format '{{.Id}}' suveren-as:e2e
+
       - name: Install — records MCP
         working-directory: hap-records-mcp
         run: npm ci
@@ -321,8 +365,9 @@ jobs:
       # step instead of skipping the whole suite.
       # Runs even when an earlier step failed: it has its own stack and ports,
       # so a vitest failure does not hide the phone result.
+      # Source legs only: the phone suite has not been run against the self-hosted image yet.
       - name: Run phone app journeys
-        if: matrix.device_keys == 'on' && !cancelled()
+        if: matrix.device_keys == 'on' && matrix.as_mode == 'source' && !cancelled()
         working-directory: hap-e2e
         env:
           HAP_E2E_PHONE_STRICT: '1'
@@ -336,7 +381,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-logs-device-keys-${{ matrix.device_keys }}
+          name: e2e-logs-device-keys-${{ matrix.device_keys }}-as-${{ matrix.as_mode }}
           path: |
             hap-e2e/test-results/**
             hap-e2e/playwright-report/**

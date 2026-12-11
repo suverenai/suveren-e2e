@@ -99,9 +99,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
 
   // Builds (HAP_E2E_SKIP_BUILD=1 reuses the Authority Server's `.next`, as in the vitest run; the app is always built, it is quick
   // and it carries the Authority Server's address).
-  if (process.env.HAP_E2E_SKIP_BUILD !== '1') {
+  // E2E_AS_MODE=image: the Authority Server is the shipped image (src/helpers/as-image.ts); nothing to build from source.
+  if (process.env.HAP_E2E_SKIP_BUILD !== '1' && process.env.E2E_AS_MODE !== 'image') {
     console.error('[E2E] Building Authority Server (phone suite)...');
-    execSync('npm run build', { cwd: AS_DIR, stdio: 'pipe', timeout: 300_000, env: { ...process.env, SUVEREN_ALLOW_EPHEMERAL: '1' } });
+    execSync('npm run build', { cwd: AS_DIR, stdio: 'pipe', timeout: 300_000, env: process.env });
   }
   const outDir = mkdtempSync(join(tmpdir(), 'hap-e2e-approve-'));
   console.error('[E2E] Building the phone app...');

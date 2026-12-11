@@ -18,7 +18,8 @@ import { profileHashFor } from '../src/helpers/profiles';
 import { assertPortFree, stopGroup, stopTracked, trackProcess, untrack } from '../src/helpers/process-registry';
 import { typeTitle } from '../src/helpers/give-page';
 import { e2ePort, worldDbName, PORT_OFFSET } from '../src/helpers/ports.js';
-import { npmLimits } from '../src/helpers/gateway-stack.js';
+import { AS_IMAGE_MODE, imageAsReady, pauseImageAs, registerAccount, startImageAs, unpauseImageAs } from '../src/helpers/as-image.js';
+import { asKeyEnv, ed25519Keypair, npmLimits } from '../src/helpers/gateway-stack.js';
 import pg from 'pg';
 
 /**
@@ -107,13 +108,9 @@ export async function ensureUsersRegistered(force = false): Promise<void> {
   // accounts don't survive a server restart — global setup must always register
   // fresh (force=true) and never trust a stale .test-users.json from a prior run.
   for (const user of [ALICE, BOB]) {
-    const res = await fetch(`${SP_URL}/api/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: user.name, email: `${user.name.toLowerCase()}-${Date.now()}@test.com` }),
-    });
-    if (!res.ok) throw new Error(`Failed to register ${user.name}: ${res.status}`);
-    const data = await res.json() as { apiKey: string; user: { id: string; did: string; email: string } };
+    // registerAccount: POST /api/auth/register, or with E2E_AS_MODE=image `suveren-as create-admin` (as-image.ts).
+    const data = await registerAccount(SP_URL, user.name, `${user.name.toLowerCase()}-${Date.now()}@test.com`)
+      .catch((e: Error) => { throw new Error(`Failed to register ${user.name}: ${e.message}`); });
     user.apiKey = data.apiKey;
     user.id = data.user.id;
     user.did = data.user.did;
@@ -289,13 +286,15 @@ async function startServersInner(): Promise<void> {
 
   console.error('[E2E] Building gateway...');
   execSync('pnpm build', { cwd: GW_DIR, stdio: 'pipe', timeout: 180_000 });
-  console.error('[E2E] Building Authority Server...');
-  execSync('npm run build', {
-    cwd: SP_DIR,
-    stdio: 'pipe',
-    timeout: 300_000,
-    env: { ...process.env, SUVEREN_ALLOW_EPHEMERAL: '1' },
-  });
+  if (!AS_IMAGE_MODE) {
+    console.error('[E2E] Building Authority Server...');
+    execSync('npm run build', {
+      cwd: SP_DIR,
+      stdio: 'pipe',
+      timeout: 300_000,
+      env: process.env,
+    });
+  }
   console.error('[E2E] Build complete.');
 
   // Start the Authority Server (formerly "SP") in production mode, matching
@@ -303,11 +302,6 @@ async function startServersInner(): Promise<void> {
   // once: `next dev` and `next start` are not the same server, and the
   // difference is not academic — a route prerendered at build time served a
   // stale signing key, which only production mode revealed.
-  //
-  // Resolve the `next` CLI directly rather than through `npx` — see
-  // resolveNextBin's doc comment in src/helpers/as-dir.ts. It also finds a
-  // hoisted `next` if SP_DIR is the nested apps/as/ layout.
-  const nextBin = resolveNextBin(SP_DIR);
   // Serve the local hap-profiles checkout's v0.7 profile versions, same as
   // the vitest harness (process-manager.ts) -- the default (GitHub main)
   // has no v0.7 versions yet, so every mandate would fail PROFILE_INVALID /
@@ -315,26 +309,44 @@ async function startServersInner(): Promise<void> {
   // cwd (bundled-profiles/migrations source) changes.
   const localProfiles = localProfilesForAs(PROFILES_DIR);
   const dbUrl = await worldDbUrl(process.env.SUVEREN_DB_URL ?? 'postgres://postgres:suveren_test@localhost:55432/suveren_as');
-  const sp = launch('as', process.execPath, [nextBin, 'start', SP_DIR, '-p', String(SP_PORT)], {
-    cwd: localProfiles.cwd,
-    env: {
-      ...process.env,
-      ALLOW_REGISTRATION: 'true',
-      SUVEREN_TEST_DIRECT_REGISTER: 'true',
-      SP_KV_REST_API_URL: '',
-      SP_KV_REST_API_TOKEN: '',
-      SUVEREN_ALLOW_EPHEMERAL: '1',
-      // This AS build refuses to start with no durable store even with
-      // SUVEREN_ALLOW_EPHEMERAL set — point it at the local test Postgres
-      // (already running) rather than loosening that refusal.
-      SUVEREN_DB_URL: dbUrl,
-      ...localProfiles.env,
-    },
-  });
-  process.env.HAP_E2E_PW_AS_PID = String(sp.pid); // as-frozen-retry.spec freezes this process
-  pipe(sp, 'AS');
-  await waitFor(`${SP_URL}/api/as/pubkey`, 60_000);
-  console.error('[E2E] Authority Server ready.');
+  if (AS_IMAGE_MODE) {
+    // E2E_AS_MODE=image: the shipped self-hosted image (src/helpers/as-image.ts), same database, same profiles.
+    const { proc, container } = startImageAs({ port: SP_PORT, dbUrl, bundledProfilesDir: join(localProfiles.cwd, 'bundled-profiles') });
+    processes.push(proc);
+    trackProcess(proc, 'as', `docker run (self-hosted image) -p ${SP_PORT}`);
+    process.env.HAP_E2E_PW_AS_CONTAINER = container; // as-frozen-retry.spec pauses it (freezeAs)
+    pipe(proc, 'AS');
+    await waitFor(`${SP_URL}/api/as/pubkey`, 90_000);
+    await imageAsReady(SP_PORT);
+    console.error('[E2E] Authority Server (self-hosted image) ready.');
+  } else {
+    // Resolve the `next` CLI directly rather than through `npx` — see
+    // resolveNextBin's doc comment in src/helpers/as-dir.ts. It also finds a
+    // hoisted `next` if SP_DIR is the nested apps/as/ layout.
+    const nextBin = resolveNextBin(SP_DIR);
+    const sp = launch('as', process.execPath, [nextBin, 'start', SP_DIR, '-p', String(SP_PORT)], {
+      cwd: localProfiles.cwd,
+      env: {
+        ...process.env,
+        ALLOW_REGISTRATION: 'true',
+        SUVEREN_TEST_DIRECT_REGISTER: 'true',
+        SP_KV_REST_API_URL: '',
+        SP_KV_REST_API_TOKEN: '',
+        // A production build signs only with a configured key: a throwaway one
+        // for this run (unless the caller's environment names one).
+        ...(process.env.SP_PRIVATE_KEY || process.env.SUVEREN_SIGNING_KEY_FILE ? {} : asKeyEnv(ed25519Keypair())),
+        // This AS build refuses to start with no durable store — point it at
+        // the local test Postgres (already running) rather than loosening that
+        // refusal.
+        SUVEREN_DB_URL: dbUrl,
+        ...localProfiles.env,
+      },
+    });
+    process.env.HAP_E2E_PW_AS_PID = String(sp.pid); // as-frozen-retry.spec freezes this process
+    pipe(sp, 'AS');
+    await waitFor(`${SP_URL}/api/as/pubkey`, 60_000);
+    console.error('[E2E] Authority Server ready.');
+  }
 
   dataDir = mkdtempSync(join(tmpdir(), 'hap-e2e-'));
   // Playwright workers inherit the env set during globalSetup (gatewayDataDir).
@@ -370,6 +382,26 @@ export function gatewayDataDir(): string {
   return dir;
 }
 
+/**
+ * Freeze the shared Authority Server (it accepts connections and answers nothing — what a lost answer looks like),
+ * and thaw it. Source mode: SIGSTOP / SIGCONT to its process. E2E_AS_MODE=image: `docker pause` / `unpause`.
+ */
+export function freezeAs(): void {
+  if (AS_IMAGE_MODE) {
+    if (!process.env.HAP_E2E_PW_AS_CONTAINER) throw new Error('the shared stack did not record the Authority Server container');
+    pauseImageAs(SP_PORT);
+    return;
+  }
+  const pid = process.env.HAP_E2E_PW_AS_PID;
+  if (!pid) throw new Error('the shared stack did not record the Authority Server process');
+  execSync(`kill -STOP ${pid}`);
+}
+
+export function thawAs(): void {
+  if (AS_IMAGE_MODE) { unpauseImageAs(SP_PORT); return; }
+  execSync(`kill -CONT ${process.env.HAP_E2E_PW_AS_PID}`);
+}
+
 export async function stopServers(): Promise<void> {
   // The halves started since by a start over are not in `processes`.
   await stopGatewayHalves().catch(() => undefined);
@@ -401,13 +433,8 @@ export async function authenticatedPage(browser: Browser, apiKey: string, baseUR
     console.error(`[E2E] Session 401 for key ${apiKey.slice(0,8)}..., re-registering...`);
     // Find which user this key belongs to and re-register with fresh email
     const user = apiKey === ALICE.apiKey ? ALICE : BOB;
-    const regRes = await fetch(`${SP_URL}/api/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: user.name, email: `${user.name.toLowerCase()}-${Date.now()}@test.com` }),
-    });
-    if (regRes.ok) {
-      const data = await regRes.json() as { apiKey: string; user: { id: string; did: string; email: string } };
+    const data = await registerAccount(SP_URL, user.name, `${user.name.toLowerCase()}-${Date.now()}@test.com`).catch(() => null);
+    if (data) {
       user.apiKey = data.apiKey;
       user.id = data.user.id;
       user.did = data.user.did;
@@ -699,14 +726,10 @@ export async function activateIntegration(page: Page, integrationName: string): 
  */
 export async function registerOnSP(page: Page, name: string): Promise<string> {
   const email = `${name.toLowerCase().replace(/\s/g, '')}-${Date.now()}@test.com`;
-  const res = await page.request.post(`${SP_URL}/api/auth/register`, {
-    data: { name, email },
-    headers: { 'Content-Type': 'application/json' },
-  });
-  if (!res.ok()) throw new Error(`Registration failed: ${res.status()}`);
-  const data = await res.json();
+  void page;
+  const data = await registerAccount(SP_URL, name, email).catch((e: Error) => { throw new Error(`Registration failed: ${e.message}`); });
   if (!data.apiKey) throw new Error('No API key in registration response');
-  return data.apiKey as string;
+  return data.apiKey;
 }
 
 /**
