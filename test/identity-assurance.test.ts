@@ -5,6 +5,9 @@
  * disclose_identity carries a SIGNED `subjects` block → the verified name renders
  * in the footer line, and tampering with the name breaks the attestation signature.
  * (Footer rendering itself is unit-covered in the gateway; this proves the AS end.)
+ *
+ * Verifying is an admin change: the administrator signs in with a passkey first (helpers/admin-passkey.ts); the API key
+ * alone is refused. So this server runs with device keys on and its own address as the dashboard address.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ProcessManager } from '../src/helpers/process-manager.js';
@@ -16,6 +19,7 @@ import {
 } from '@humanagencyp/hap-core';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { adminPasskeyEnv, adminVerify as adminVerifyAt } from '../src/helpers/admin-passkey.js';
 
 const SP_PORT = e2ePort(17131);
 const SP_URL = `http://localhost:${SP_PORT}`;
@@ -37,7 +41,7 @@ let groupId: string;
 let spPubkey: string;
 
 beforeAll(async () => {
-  await pm.startSP(SP_PORT);
+  await pm.startSP(SP_PORT, { env: adminPasskeyEnv(SP_URL) });
   ADMIN_KEY = seedOperator(SP_URL).apiKey;
   const r = await sp.register('Identity Agent', `id-${Date.now()}@test.local`);
   agent = { id: r.user.id, did: r.user.did, apiKey: r.apiKey };
@@ -48,11 +52,7 @@ beforeAll(async () => {
 afterAll(async () => { await pm.killAll(); }, 30_000);
 
 function adminVerify(userId: string, name: string) {
-  return fetch(`${SP_URL}/api/admin/users/${encodeURIComponent(userId)}/verify`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-API-Key': ADMIN_KEY },
-    body: JSON.stringify({ name }),
-  });
+  return adminVerifyAt(SP_URL, ADMIN_KEY, userId, name);
 }
 
 function attest(extra: Record<string, unknown> = {}) {
@@ -90,7 +90,19 @@ describe('Identity Assurance — operator verification → signed subject', () =
     expect(res.status).toBe(403);
   });
 
-  it('operator verifies the account (admin only)', async () => {
+  it('refuses the administrator\'s API key alone: verifying needs the passkey sign-in', async () => {
+    const res = await fetch(`${SP_URL}/api/admin/users/${agent.id}/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': ADMIN_KEY },
+      body: JSON.stringify({ name: 'x' }),
+    });
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('ADMIN_SIGNIN_REQUIRED');
+    const r = await attest({ disclose_identity: true });
+    expect(decodeMandateBlob(r.blob).payload.subjects).toBeUndefined();
+  });
+
+  it('operator verifies the account (admin only, signed in with a passkey)', async () => {
     const res = await adminVerify(agent.id, 'Andreas Schadauer');
     expect(res.status).toBe(200);
     expect((await res.json()).identity).toMatchObject({
