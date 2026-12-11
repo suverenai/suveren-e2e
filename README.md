@@ -352,7 +352,8 @@ What is different, on purpose, in the self-hosted edition, and what the harness 
 | Self-hosted difference | Harness |
 |---|---|
 | No public registration (`POST /api/auth/register` is 404) | Accounts are made with `docker exec <container> suveren-as create-admin` (`registerAccount`, `SPClient.register`) |
-| Accounts made that way have no Personal workspace | The harness adds the one registration makes and says so in the log; `E2E_AS_IMAGE_PERSONAL_WORKSPACE=off` runs without it |
+| Accounts are team only: `create-admin` puts every account into the company team (the first one creates it and is its team admin); there is no Personal workspace, and creating, leaving or deleting a team is refused | Nothing added. `seedOperatorGroup` uses the company team the operator leads. Suites that make their own team or use Personal mandates cannot pass on such an image as written |
+| Images from before team-only accounts made accounts in no workspace at all | `E2E_AS_IMAGE_PERSONAL_WORKSPACE=auto` (default) adds the Personal workspace registration makes only for such an account and says so in the log; `on` always adds it, `off` never |
 | The seeded test operator (`SUVEREN_SEED_DEV_USERS`) is refused | The operator is the administrator `create-admin` made for that server (`seedOperator(asUrl)`) |
 | Every server has its own operator key | `as-key-pinning` and `as-url-repairing` need one key on two servers: skipped in image mode, with a message |
 | It signs as the company it is configured with, not `suveren.ai` | `public-receipt`'s case that expects `suveren.ai` is skipped in image mode |
@@ -363,8 +364,13 @@ Not yet run against the image: the phone app suite (`playwright.phone.config.ts`
 image leg leaves them out.
 
 `test/self-hosted-image.test.ts` runs only in image mode and uses none of the stand-ins: the administrator signs in to
-a real gateway, makes a team, grants a review-mode mandate, approves the AI's proposal, and the ticket the gateway
-archived verifies against the image's `/api/as/pubkey`.
+a real gateway, grants a review-mode mandate in the company team, approves the AI's proposal, and the ticket the
+gateway archived verifies against the image's `/api/as/pubkey`.
+
+`test/self-hosted-team-only.test.ts` (image mode, team-only image): the administrator leads the company team, a second
+`create-admin` account is a member with no Personal workspace, its real gateway gives a mandate without naming a team
+and it lands in the company team, its AI acts under it and gets a ticket; creating, leaving and deleting a team are
+refused; once the team admin removes it, its lists answer `NO_TEAM` and its gateway refuses a new mandate.
 
 In CI: `gh workflow run e2e.yml -f as_mode=image` (or `both`). The image is built from the checked-out
 `as_ref`'s Dockerfile; `image_gateway_sha` chooses the gateway commit its phone app is built from.

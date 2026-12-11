@@ -271,10 +271,21 @@ export const RECORDS_INTEGRATION = {
 export async function seedOperatorGroup(sp: SPClient, userId?: string): Promise<string> {
   const op = seedOperator(sp.url);
   const uid = userId ?? op.id;
-  const { group } = await sp.createGroup(op.apiKey, `e2e-${Date.now()}`);
-  await sp.setMemberDomains(op.apiKey, group.id, uid, ['owner']);
-  await sp.setProfileConfig(op.apiKey, group.id, RECORDS_PROFILE_ID, { approvers: [uid] });
-  return group.id;
+  // A team-only self-hosted image: the operator already leads the company team `create-admin` made, and no other
+  // team can be created there; use that one. Source mode and older images: a team of its own, as before.
+  const own = AS_IMAGE_MODE ? await operatorTeamId(sp.url, op.apiKey) : null;
+  const groupId = own ?? (await sp.createGroup(op.apiKey, `e2e-${Date.now()}`)).group.id;
+  await sp.setMemberDomains(op.apiKey, groupId, uid, ['owner']);
+  await sp.setProfileConfig(op.apiKey, groupId, RECORDS_PROFILE_ID, { approvers: [uid] });
+  return groupId;
+}
+
+/** The team the account at `apiKey` is the team admin of, or null. */
+export async function operatorTeamId(asUrl: string, apiKey: string): Promise<string | null> {
+  const res = await fetch(`${asUrl}/api/groups`, { headers: { 'X-API-Key': apiKey } });
+  if (!res.ok) throw new Error(`GET /api/groups answered ${res.status}`);
+  const { groups } = await res.json() as { groups: Array<{ id: string; isPersonal?: boolean; isAdmin?: boolean }> };
+  return groups.find((g) => !g.isPersonal && g.isAdmin)?.id ?? null;
 }
 
 /** Grant a records mandate on `sp`. */
