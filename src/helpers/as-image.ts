@@ -7,17 +7,21 @@
  * browsers. Only the Authority Server process is different, and it is started the way the install kit starts it:
  *
  *   - SUVEREN_EDITION=self-hosted, its own public address (SUVEREN_PUBLIC_URL), a company name
- *     (SUVEREN_ISSUER_NAME), SUVEREN_TRUSTED_PROXY=none, profiles from its bundled folder;
+ *     (SUVEREN_ISSUER_NAME), SUVEREN_TRUSTED_PROXY=1 (see below), profiles from its bundled folder;
  *   - the signing key from a key file (SUVEREN_SIGNING_KEY_FILE), unless a suite pins a key with SP_PRIVATE_KEY;
  *   - migrations applied by the image's own command (`suveren-as migrate`), the administrator made with
  *     `suveren-as create-admin` and named in ADMIN_USER_IDS before the server starts, as the kit's install.sh does.
  *
  * The self-hosted edition deliberately has no public registration (POST /api/auth/register answers 404) and refuses
  * the seeded test operator (SUVEREN_SEED_DEV_USERS=1). So accounts are made the only way a self-hosted server makes
- * them: `docker exec <container> suveren-as create-admin` (see `registerAccount`). An account made that way has no
- * Personal workspace, which every account made by registration has. Until the Authority Server makes one there, the
- * harness adds it (the same two rows `createPersonalWorkspace` writes) and says so in the log; set
- * E2E_AS_IMAGE_PERSONAL_WORKSPACE=off to run without it.
+ * them: `docker exec <container> suveren-as create-admin` (see `registerAccount`), after which the harness takes the
+ * administrator role away again where the image stores it in the database (`notServerAdmin`), so a test account is a
+ * plain member with an API key, as on images from before that role existed. A self-hosted server is team only:
+ * `create-admin` puts every account into the company team (the first one creates it and is its team admin), and no
+ * account has a Personal workspace. Images from before that made accounts with no workspace at all; for those the
+ * harness adds the Personal workspace registration makes (the same two rows `createPersonalWorkspace` writes) and
+ * says so in the log. E2E_AS_IMAGE_PERSONAL_WORKSPACE: `auto` (default) adds it only when the image left the new
+ * account in no workspace (an older image), `on` always adds it (the old behaviour), `off` never.
  *
  * Network: Docker's default bridge. The suite's port is published on both loopback addresses (127.0.0.1 and ::1,
  * as `next start` listens on both). The container reaches the harness's Postgres through `host.docker.internal`
@@ -142,13 +146,22 @@ export function startImageAs(opts: ImageAsOptions): ImageAs {
   for (const k of ['ALLOW_REGISTRATION', 'SUVEREN_TEST_DIRECT_REGISTER', 'SUVEREN_SEED_DEV_USERS', 'SUVEREN_ALLOW_EPHEMERAL', 'ADMIN_USER_IDS', 'PORT']) delete suiteEnv[k];
 
   const env: Record<string, string> = {
+    // The kit's Compose file runs its own Postgres service without TLS (`SUVEREN_DB_TLS: ${DB_TLS:-off}`). The
+    // self-hosted edition otherwise demands verified TLS for every host but loopback, and host.docker.internal is not
+    // loopback. The harness's environment may still set it (passed through below).
+    SUVEREN_DB_TLS: 'off',
     ...passedThrough(),
     ...suiteEnv,
     SUVEREN_EDITION: 'self-hosted',
     SUVEREN_DB_URL: containerDbUrl(opts.dbUrl),
     SUVEREN_PUBLIC_URL: `http://localhost:${opts.port}`,
     SUVEREN_ISSUER_NAME: IMAGE_ISSUER_NAME,
-    SUVEREN_TRUSTED_PROXY: 'none',
+    // As the kit's compose.yaml sets it: Caddy is always in front and replaces X-Forwarded-For with the address it saw,
+    // so the server counts attempts per caller by the last entry. The harness plays that proxy: a suite that makes many
+    // calls names a caller address per call (src/helpers/phone-app.ts `http`), which is what Caddy would send for many
+    // callers. With `none` (a server with no proxy in front) every call of the run fell into one shared bucket and the
+    // per-caller limits refused the suite's own later calls (429 RATE_LIMITED); the limits themselves are unchanged.
+    SUVEREN_TRUSTED_PROXY: '1',
     SUVEREN_PROFILE_SOURCE: 'bundled',
   };
 
@@ -247,10 +260,45 @@ async function didOf(asUrl: string, apiKey: string): Promise<string> {
 
 let warnedPersonal = false;
 
+type PersonalSwitch = 'auto' | 'on' | 'off';
+function personalSwitch(): PersonalSwitch {
+  const v = process.env.E2E_AS_IMAGE_PERSONAL_WORKSPACE ?? 'auto';
+  if (v !== 'auto' && v !== 'on' && v !== 'off') throw new Error(`E2E_AS_IMAGE_PERSONAL_WORKSPACE must be auto, on or off (got "${v}")`);
+  return v;
+}
+
+/** How many workspaces (team or Personal) the account is in, read from the server's database. */
+async function workspaceCount(dbUrl: string, userId: string): Promise<number> {
+  const c = new pg.Client({ connectionString: dbUrl });
+  await c.connect();
+  try {
+    const r = await c.query<{ n: number }>('select count(*)::int as n from group_members where user_id = $1', [userId]);
+    return r.rows[0]?.n ?? 0;
+  } finally {
+    await c.end();
+  }
+}
+
+/**
+ * The Personal stand-in for an account `create-admin` just made, per E2E_AS_IMAGE_PERSONAL_WORKSPACE. `auto`: only
+ * when the image put the account in no workspace (an image from before accounts were team only).
+ */
+async function personalStandIn(dbUrl: string, userId: string, name: string): Promise<void> {
+  const mode = personalSwitch();
+  if (mode === 'off') return;
+  if (mode === 'auto' && (await workspaceCount(dbUrl, userId)) > 0) return;
+  await addPersonalWorkspace(dbUrl, userId, name);
+}
+
 /**
  * Make an account on the self-hosted server at `asUrl` — the response shape of POST /api/auth/register, so callers
- * do not change. Self-hosted, the only way to make an account is `suveren-as create-admin` (an account is an
- * administrator only when ADMIN_USER_IDS names it; this one is not named).
+ * do not change: a plain member of the company team that holds an API key.
+ *
+ * Self-hosted, the only command that makes an account WITH an API key is `suveren-as create-admin`. `create-user`
+ * makes a member with no API key (a one-time sign-in code for Connect instead), and a member has no product way to an
+ * API key of their own: generate-key needs the member's own dashboard session, which only a passkey or a login link
+ * from the administrator in person opens, and it answers 410 while API keys are retired. So the harness keeps
+ * `create-admin` and makes the account a plain member afterwards (`notServerAdmin`).
  */
 export async function imageRegister(asUrl: string, name: string, email: string): Promise<{
   user: { id: string; name: string; email: string; did: string };
@@ -267,9 +315,41 @@ export async function imageRegister(asUrl: string, name: string, email: string):
     throw new Error(`register failed (suveren-as create-admin): ${(err.stderr || err.stdout || err.message).trim()}`);
   }
   const { id, apiKey } = parseCreateAdmin(out);
-  if (process.env.E2E_AS_IMAGE_PERSONAL_WORKSPACE !== 'off') await addPersonalWorkspace(s.dbUrl, id, name);
+  await personalStandIn(s.dbUrl, id, name);
+  await notServerAdmin(s.dbUrl, id);
   const did = await didOf(asUrl, apiKey);
   return { user: { id, name, email: email.toLowerCase().trim(), did }, apiKey };
+}
+
+let warnedAdmin = false;
+
+/**
+ * Make an account `create-admin` just made a plain member again. Images from before administrator rights were stored
+ * in the database: an account was an administrator only when ADMIN_USER_IDS named it, and the harness never names a
+ * test account, so there is nothing to do (no `server_admins` table). Newer images: `create-admin` also writes the
+ * account's `server_admins` row, and an administrator without a passkey is sent to the admin pages when it signs in
+ * with its key, so the harness deletes that one row.
+ *
+ * Why not the product's own way: removing a server administrator (DELETE /api/admin/users/<id>/admin) is open only to
+ * an administrator signed in with a passkey on the dashboard, which needs device keys on and a dashboard address, and
+ * would give the harness's own administrator a passkey for every other suite of the run. The harness writes no
+ * `server_admin_events` line: no administrator made this change.
+ */
+async function notServerAdmin(dbUrl: string, userId: string): Promise<void> {
+  const c = new pg.Client({ connectionString: dbUrl });
+  await c.connect();
+  try {
+    const t = await c.query<{ t: string | null }>(`select to_regclass('public.server_admins')::text as t`);
+    if (!t.rows[0]?.t) return;
+    const r = await c.query('delete from server_admins where user_id = $1', [userId]);
+    if ((r.rowCount ?? 0) > 0 && !warnedAdmin) {
+      warnedAdmin = true;
+      console.error('[E2E] Self-hosted image: `suveren-as create-admin` made each test account a server administrator; ' +
+        'the harness removes that role (its server_admins row), so test accounts are plain members with an API key.');
+    }
+  } finally {
+    await c.end();
+  }
 }
 
 /**
@@ -279,8 +359,9 @@ export async function imageRegister(asUrl: string, name: string, email: string):
 async function addPersonalWorkspace(dbUrl: string, userId: string, userName: string): Promise<void> {
   if (!warnedPersonal) {
     warnedPersonal = true;
-    console.error('[E2E] Self-hosted image: accounts made by `suveren-as create-admin` have no Personal workspace; ' +
-      'the harness adds the one registration makes (E2E_AS_IMAGE_PERSONAL_WORKSPACE=off runs without it).');
+    console.error('[E2E] Self-hosted image: this image made an account with no workspace (an image from before accounts ' +
+      'were team only); the harness adds the Personal workspace registration makes (E2E_AS_IMAGE_PERSONAL_WORKSPACE=off ' +
+      'runs without it).');
   }
   const id = `grp_${randomBytes(16).toString('hex')}`;
   const invite = randomBytes(6).toString('hex').toUpperCase();
