@@ -1,3 +1,4 @@
+import { HOSTED_LIKE_AS_ENV } from './as-settings';
 import { spawn, execSync, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
@@ -186,6 +187,8 @@ export class ProcessManager {
       detached: true,
       env: {
         ...process.env,
+        // suveren.ai's settings (as-settings.ts): the server this suite tests in source mode.
+        ...HOSTED_LIKE_AS_ENV,
         ALLOW_REGISTRATION: 'true',
         SUVEREN_TEST_DIRECT_REGISTER: 'true',
         // Seed local-admin (key 'local-dev-key') is an operator → can verify

@@ -67,6 +67,7 @@ import { localProfilesForAs } from '../src/helpers/local-profiles.js';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { asHostNamed } from '../src/helpers/as-host.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
 
 const AS_PORT = e2ePort(19600);
@@ -491,7 +492,8 @@ const SEALS: Record<string, string> = {
   'sv-ticket': '✓ verified · signed', 'sv-mandate': '✓ verified · signed', 'sv-approval': '✓ verified · archive',
   'sv-record': '✓ verified · database', 'sv-case': '✓ verified · computed', 'sv-metric': '✓ verified · computed',
 };
-const CHECK_LINK_TEXT = 'Check on suveren.ai ↗';
+/** The ticket link names the Authority Server the tickets come from: this stack's own AS (as-host.ts). */
+const CHECK_LINK_TEXT = `Check on ${asHostNamed(AS_URL)} ↗`;
 /** Field name + formula per metric (documented in the brief / render-report.ts). */
 const METRICS: Record<string, { name: string; formula: string }> = {
   completed: { name: 'cases_completed', formula: '= count(case.goal verified)' },
@@ -1651,7 +1653,7 @@ loose text
     await eventually(() => page.url().includes('element=sv-approval-0'), 'approval detail URL');
     await stillSameDocument();
 
-    // (c) "Check on suveren.ai" opens a new tab with the ticket's public check — intercepted.
+    // (c) "Check on <AS host>" opens a new tab with the ticket's public check — intercepted.
     const frame = page.frameLocator('iframe.reports-iframe');
     const [popup] = await Promise.all([
       ctx.waitForEvent('page'),

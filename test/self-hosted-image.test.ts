@@ -10,8 +10,8 @@
  *   - no public registration (POST /api/auth/register is 404 self-hosted);
  *   - the administrator `suveren-as create-admin` made signs in to a gateway built from source, which pins the
  *     server's signing key;
- *   - the administrator makes a team, is its owner and its approver (no Personal workspace is involved, so the
- *     harness's Personal-workspace stand-in is not used here);
+ *   - the administrator leads the company team `create-admin` made (a self-hosted server is team only; an older image
+ *     made no team, and then the administrator makes one) and is its owner and its approver;
  *   - a review-mode mandate, an AI's write becomes a proposal, the approver approves it, the gateway executes;
  *   - the ticket the gateway archived verifies with hap-core against the key the server publishes at /api/as/pubkey,
  *     and names the company as its issuer.
@@ -26,7 +26,7 @@ import { encodeDidKey, verifyTicketSignature, type TicketPayload } from '@humana
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { ControlPlaneClient, PROFILES_DIR, readPairingFile, seedOperator } from '../src/helpers/gateway-stack.js';
+import { ControlPlaneClient, PROFILES_DIR, operatorTeamId, readPairingFile, seedOperator } from '../src/helpers/gateway-stack.js';
 import { AS_IMAGE_MODE, IMAGE_ISSUER_NAME } from '../src/helpers/as-image.js';
 import { computeBoundsHash, computeScopeHash, hashExecutionContext, hashGateContent } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
@@ -81,9 +81,8 @@ describe.skipIf(!AS_IMAGE_MODE)('the self-hosted image issues a ticket a real ga
     expect(readPairingFile(pm.getDataDir())?.publicKeyHex).toBe(publicKeyHex);
   }, 120_000);
 
-  it('the administrator makes a team and grants a review-mode mandate in it', async () => {
-    const { group } = await sp.createGroup(admin.apiKey, `self-hosted e2e ${Date.now()}`);
-    groupId = group.id;
+  it('the administrator grants a review-mode mandate in the company team', async () => {
+    groupId = (await operatorTeamId(AS_URL, admin.apiKey)) ?? (await sp.createGroup(admin.apiKey, `self-hosted e2e ${Date.now()}`)).group.id;
     await sp.setMemberDomains(admin.apiKey, groupId, admin.id, ['owner']);
     await sp.setProfileConfig(admin.apiKey, groupId, PROFILE, { approvers: [admin.id] });
 
