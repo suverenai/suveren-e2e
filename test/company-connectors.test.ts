@@ -48,6 +48,7 @@ const MCP_URL = `http://localhost:${PORTS.mcp}`;
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'company-connectors');
 const SYSTEM_POLICY = '/etc/suveren/gateway-policy.json';
 const IT_DIR = '/etc/suveren/connectors';
+const IT_PROFILES = '/etc/suveren/profiles';
 const sudo = (...args: string[]) => spawnSync('sudo', ['-n', ...args], { encoding: 'utf8' });
 const CAN_SUDO = process.platform === 'linux' && typeof process.getuid === 'function' && process.getuid() !== 0
   && sudo('true').status === 0 && spawnSync('test', ['-e', SYSTEM_POLICY]).status !== 0;
@@ -76,6 +77,9 @@ function installItFolder(): void {
   for (const args of [
     ['rm', '-rf', IT_DIR], ['mkdir', '-p', '/etc/suveren'], ['cp', '-R', FIXTURES, IT_DIR],
     ['chown', '-R', 'root:root', IT_DIR], ['chmod', '-R', 'go-w', IT_DIR], ['chmod', '-R', 'a+rX', IT_DIR],
+    // The profile catalog the MCP server loads: under IT policy a source folder from the environment counts only when it is root-owned too.
+    ['rm', '-rf', IT_PROFILES], ['cp', '-R', PROFILES_DIR, IT_PROFILES], ['rm', '-rf', `${IT_PROFILES}/.git`],
+    ['chown', '-R', 'root:root', IT_PROFILES], ['chmod', '-R', 'go-w', IT_PROFILES], ['chmod', '-R', 'a+rX', IT_PROFILES],
   ]) {
     const r = sudo(...args);
     if (r.status !== 0) throw new Error(`sudo ${args.join(' ')} failed: ${r.stderr}`);
@@ -91,7 +95,7 @@ const removeSystemPolicy = () => sudo('rm', '-f', SYSTEM_POLICY);
 async function startGateway(extraEnv: Record<string, string> = {}): Promise<void> {
   stack = {
     dataDir, ports: PORTS, secret, asUrl: AS_URL, strictConnectors: true,
-    extraEnv: { HAP_UI_DIST: join(GW_DIR, 'apps/ui/dist'), SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_AS_API_KEY: user.apiKey, ...extraEnv },
+    extraEnv: { SUVEREN_PROFILES_DIR: IT_PROFILES, HAP_UI_DIST: join(GW_DIR, 'apps/ui/dist'), SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_AS_API_KEY: user.apiKey, ...extraEnv },
   };
   registerGatewaySecret(PORTS.mcp, secret);
   await startControlPlane(pm, stack, 'gateway-cp');
@@ -155,7 +159,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (mcpClient) { try { await mcpClient.close(); } catch { /* ignore */ } }
   await pm.killAll();
-  if (CAN_SUDO) { sudo('rm', '-rf', IT_DIR); removeSystemPolicy(); sudo('rmdir', '/etc/suveren'); }
+  if (CAN_SUDO) { sudo('rm', '-rf', IT_DIR); sudo('rm', '-rf', IT_PROFILES); removeSystemPolicy(); sudo('rmdir', '/etc/suveren'); }
   rmSync(dataDir, { recursive: true, force: true });
 }, 60_000);
 
