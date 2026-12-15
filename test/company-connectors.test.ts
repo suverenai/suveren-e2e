@@ -16,15 +16,20 @@
  *  - a folder the gateway's user can write, and a computer without a policy, load nothing.
  *
  * Not covered here: a real change of gateway version, the Windows installer, and Windows access lists (see README).
- * Linux and macOS only: the "only IT can change the folder" check is made with file permissions.
+ *
+ * Runs on Linux with passwordless sudo (a CI runner) and nowhere else. The folder must be owned by root, with root-owned
+ * parents, and ConnectorsDir is read only from the system's own policy file (/etc/suveren/gateway-policy.json): the test
+ * switch SUVEREN_POLICY_FILE does not set it, by design. So the test writes the real system policy and a root-owned
+ * folder with sudo, and removes them again. It refuses to run if a system policy is already there. On a developer's
+ * Mac it skips, loudly: that file would also be read by the real gateway on the machine.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { chromium } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 
 import { ProcessManager, waitForReaderKey } from '../src/helpers/process-manager.js';
@@ -41,7 +46,13 @@ const PORTS = { cp: e2ePort(18751), mcp: e2ePort(18752) };
 const AS_URL = `http://localhost:${AS_PORT}`;
 const MCP_URL = `http://localhost:${PORTS.mcp}`;
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'company-connectors');
-const POSIX_USER = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0;
+const SYSTEM_POLICY = '/etc/suveren/gateway-policy.json';
+const IT_DIR = '/etc/suveren/connectors';
+const sudo = (...args: string[]) => spawnSync('sudo', ['-n', ...args], { encoding: 'utf8' });
+const CAN_SUDO = process.platform === 'linux' && typeof process.getuid === 'function' && process.getuid() !== 0
+  && sudo('true').status === 0 && spawnSync('test', ['-e', SYSTEM_POLICY]).status !== 0;
+if (!CAN_SUDO) console.error('[company-connectors] SKIPPED: needs Linux, a non-root user with passwordless sudo, and no system policy file already in /etc/suveren (a CI runner).');
+const POSIX_USER = CAN_SUDO;
 
 const PROFILE_ID = PROFILE_V07.customers;
 const BOUNDS_KEY_ORDER = ['profile', 'read_access', 'export_access', 'write_daily_max', 'delete_daily_max', 'setup_daily_max'];
@@ -56,24 +67,31 @@ const secret = newSecret();
 let user: { id: string; did: string; apiKey: string };
 let groupId: string;
 let dataDir: string;
-let policyFile: string;
-let connectorsDir: string;
+const connectorsDir = IT_DIR;
 let mcpClient: Client | undefined;
 let stack: StackOptions;
 
-/** Directories read-and-enter only, files read-only: the gateway's own user cannot change any of it (what IT sets up). */
-function lockDown(path: string): void {
-  if (statSync(path).isDirectory()) { for (const e of readdirSync(path)) lockDown(join(path, e)); chmodSync(path, 0o555); } else chmodSync(path, 0o444);
+/** What IT does: root owns the folder, nobody else can change it. */
+function installItFolder(): void {
+  for (const args of [
+    ['rm', '-rf', IT_DIR], ['mkdir', '-p', '/etc/suveren'], ['cp', '-R', FIXTURES, IT_DIR],
+    ['chown', '-R', 'root:root', IT_DIR], ['chmod', '-R', 'go-w', IT_DIR], ['chmod', '-R', 'a+rX', IT_DIR],
+  ]) {
+    const r = sudo(...args);
+    if (r.status !== 0) throw new Error(`sudo ${args.join(' ')} failed: ${r.stderr}`);
+  }
 }
-function unlock(path: string): void {
-  try { chmodSync(path, 0o755); } catch { return; }
-  try { if (statSync(path).isDirectory()) for (const e of readdirSync(path)) unlock(join(path, e)); } catch { /* gone */ }
+function writeSystemPolicy(contents: unknown): void {
+  const r = spawnSync('sudo', ['-n', 'tee', SYSTEM_POLICY], { input: JSON.stringify(contents), encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`could not write ${SYSTEM_POLICY}: ${r.stderr}`);
+  sudo('chmod', '644', SYSTEM_POLICY);
 }
+const removeSystemPolicy = () => sudo('rm', '-f', SYSTEM_POLICY);
 
 async function startGateway(extraEnv: Record<string, string> = {}): Promise<void> {
   stack = {
     dataDir, ports: PORTS, secret, asUrl: AS_URL, strictConnectors: true,
-    extraEnv: { HAP_UI_DIST: join(GW_DIR, 'apps/ui/dist'), SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_AS_API_KEY: user.apiKey, SUVEREN_POLICY_FILE: policyFile, ...extraEnv },
+    extraEnv: { HAP_UI_DIST: join(GW_DIR, 'apps/ui/dist'), SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_AS_API_KEY: user.apiKey, ...extraEnv },
   };
   registerGatewaySecret(PORTS.mcp, secret);
   await startControlPlane(pm, stack, 'gateway-cp');
@@ -125,23 +143,19 @@ beforeAll(async () => {
   user = { ...registered.user, apiKey: registered.apiKey };
   groupId = await sp.getPersonalGroupId(user.apiKey);
 
-  // IT's folder: outside the gateway's install folder and outside its data folder, changeable by IT only.
-  connectorsDir = realpathSync(mkdtempSync(join(tmpdir(), 'it-connectors-')));
-  cpSync(FIXTURES, connectorsDir, { recursive: true });
-  lockDown(connectorsDir);
-
+  // IT's folder: outside the gateway's install folder and outside its data folder, owned by root, under root-owned parents.
+  if (CAN_SUDO) {
+    installItFolder();
+    writeSystemPolicy({ ConnectorsDir: connectorsDir });
+  }
   dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'hap-e2e-company-')));
-  policyFile = join(dataDir, '..', `it-policy-${process.pid}.json`);
-  writeFileSync(policyFile, JSON.stringify({ ConnectorsDir: connectorsDir }));
   await startGateway();
 }, 300_000);
 
 afterAll(async () => {
   if (mcpClient) { try { await mcpClient.close(); } catch { /* ignore */ } }
   await pm.killAll();
-  unlock(connectorsDir);
-  rmSync(connectorsDir, { recursive: true, force: true });
-  rmSync(policyFile, { force: true });
+  if (CAN_SUDO) { sudo('rm', '-rf', IT_DIR); removeSystemPolicy(); sudo('rmdir', '/etc/suveren'); }
   rmSync(dataDir, { recursive: true, force: true });
 }, 60_000);
 
@@ -162,11 +176,11 @@ describe.skipIf(!POSIX_USER)('what the gateway loaded from the IT folder', () =>
     expect(answer.companyConnectors?.dir).toBe(connectorsDir);
     expect(answer.companyConnectors?.folderReason).toBeNull();
     const refused = answer.companyConnectors!.refused.find((r) => r.id === 'acme-mislabelled')!;
-    expect(refused.reason).toMatch(/the tool "delete_contact" is marked as read, but its name says "delete"/);
+    expect(refused.reason).toMatch(/the tool "delete_contact" is marked as read, but its name does not start with a reading word/);
     // The same answer reaches the page through the control plane, as the browser asks for it.
     const viaPage = await fetch(`http://localhost:${PORTS.cp}/mcp/integrations/manifests`);
     if (viaPage.status === 200) {
-      expect(JSON.stringify(await viaPage.json())).toContain('marked as read, but its name says');
+      expect(JSON.stringify(await viaPage.json())).toContain('marked as read, but its name does not start with');
     } else {
       expect([401, 403]).toContain(viaPage.status); // the page asks signed in; the endpoint above is what it forwards
     }
@@ -194,7 +208,7 @@ describe.skipIf(!POSIX_USER)('what the gateway loaded from the IT folder', () =>
       const refusals = page.getByTestId('company-refusals');
       await refusals.waitFor({ state: 'visible', timeout: 30_000 });
       await expect_(refusals).toContain('Acme (mislabelled)');
-      await expect_(refusals).toContain('the tool "delete_contact" is marked as read, but its name says "delete"');
+      await expect_(refusals).toContain('the tool "delete_contact" is marked as read, but its name does not start with a reading word');
       const card = page.locator('.card', { has: page.getByTestId('added-by-company') });
       await card.first().waitFor({ state: 'visible', timeout: 15_000 });
       await expect_(card.first()).toContain('Acme customers');
@@ -214,7 +228,7 @@ describe.skipIf(!POSIX_USER)('what the gateway loaded from the IT folder', () =>
     const bad = run(join(connectorsDir, 'acme-mislabelled'));
     expect(bad.status).toBe(1);
     expect(bad.stdout).toMatch(/REFUSED {2}acme-mislabelled/);
-    expect(bad.stdout).toContain('the tool "delete_contact" is marked as read, but its name says "delete"');
+    expect(bad.stdout).toContain('the tool "delete_contact" is marked as read, but its name does not start with a reading word');
     const good = run(join(connectorsDir, 'acme-customers'));
     expect(good.status).toBe(0);
     expect(good.stdout).toContain('ok       acme-customers');
@@ -312,30 +326,57 @@ describe.skipIf(!POSIX_USER)('the folder outlives the gateway', () => {
   }, 180_000);
 });
 
-describe.skipIf(!POSIX_USER)('what loads nothing', () => {
+describe.skipIf(!POSIX_USER)('what loads nothing, and what stops a start', () => {
+  const me = userInfo().username;
+
   it('a folder the gateway\'s user can add files to loads nothing, and says why', async () => {
     await stopGateway();
-    chmodSync(connectorsDir, 0o755);
+    sudo('chmod', '777', IT_DIR);
     await startGateway();
     const answer = await manifests();
     expect(answer.manifests.filter((m) => m.addedByCompany)).toEqual([]);
-    expect(answer.companyConnectors?.folderReason).toMatch(/can add files to the folder/);
+    expect(answer.companyConnectors?.folderReason).toMatch(/can change the folder/);
     expect((await internal('POST', '/internal/add-integration', { id: 'acme-customers', enabled: true })).status).toBe(400);
     // The entry stays in integrations.json but is not started: nothing vouches for it any more.
     const status = await gw.integrations();
     expect(status.find((i) => i.id === 'acme-customers')?.running ?? false).toBe(false);
-    chmodSync(connectorsDir, 0o555);
+    sudo('chmod', '755', IT_DIR);
   }, 180_000);
 
-  it('a computer with no IT policy has no company connectors, whatever else is set', async () => {
+  it('a folder or file the system does not own is refused, even when nobody else can write to it', async () => {
     await stopGateway();
-    const noPolicy = join(dataDir, '..', `no-policy-${process.pid}.json`);
-    writeFileSync(noPolicy, '{}');
-    // No policy, but every other way anyone could think of to name the folder.
-    await startGateway({ SUVEREN_POLICY_FILE: noPolicy, SUVEREN_CONNECTORS_DIR: connectorsDir, SUVEREN_COMPANY_CONNECTORS_DIR: connectorsDir });
+    sudo('chown', '-R', me, `${IT_DIR}/acme-customers`);
+    sudo('chmod', '-R', 'go-w,u-w', `${IT_DIR}/acme-customers`); // read-only, but the gateway's own user owns it
+    await startGateway();
+    const answer = await manifests();
+    expect(answer.manifests.map((m) => m.id)).not.toContain('acme-customers');
+    expect(answer.companyConnectors?.refused.find((r) => r.id === 'acme-customers')?.reason).toMatch(/is not owned by the system/);
+    sudo('chown', '-R', 'root:root', `${IT_DIR}/acme-customers`);
+  }, 180_000);
+
+  it('a folder that becomes changeable after the gateway started stops the next start of its connector', async () => {
+    await stopGateway();
+    await startGateway();
+    expect((await manifests()).manifests.map((m) => m.id)).toContain('acme-customers');
+    const on = await internal('POST', '/internal/add-integration', { id: 'acme-customers', enabled: true });
+    expect(on.status).toBe(200);
+    expect(JSON.stringify(await on.json())).not.toContain('failed to start');
+    sudo('chmod', '777', `${IT_DIR}/acme-customers`);
+    const again = await internal('POST', '/internal/add-integration', { id: 'acme-customers', enabled: true });
+    expect(JSON.stringify(await again.json())).toMatch(/acme-customers was not started: .*can change the folder/);
+    sudo('chmod', '755', `${IT_DIR}/acme-customers`);
+  }, 180_000);
+
+  it('a computer with no system policy has no company connectors, whatever else is set, the test switch for the policy file included', async () => {
+    await stopGateway();
+    removeSystemPolicy();
+    const switched = join(dataDir, '..', `switched-policy-${process.pid}.json`);
+    writeFileSync(switched, JSON.stringify({ ConnectorsDir: connectorsDir }));
+    // No policy at IT's place, but every other way anyone could think of to name the folder.
+    await startGateway({ SUVEREN_POLICY_FILE: switched, SUVEREN_CONNECTORS_DIR: connectorsDir, SUVEREN_COMPANY_CONNECTORS_DIR: connectorsDir });
     const answer = await manifests();
     expect(answer.manifests.filter((m) => m.addedByCompany)).toEqual([]);
     expect(answer.companyConnectors).toBeNull();
-    rmSync(noPolicy, { force: true });
+    rmSync(switched, { force: true });
   }, 180_000);
 });
