@@ -324,6 +324,9 @@ test.describe.serial('Core objects — dashboard, tickets, approvals (real stack
     await expect(fold).not.toHaveAttribute('open', '');
     await keyField.focus();
     await expect(page.getByTestId('approval-bar')).toBeVisible({ timeout: 15_000 });
+    // The fold is far down the page: bring it on screen first (scrolling does not move focus), then measure.
+    await fold.locator('summary').scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('approval-bar')).toBeVisible();
     const box = (await fold.locator('summary').boundingBox())!;
     await page.mouse.move(box.x + 20, box.y + box.height / 2);
     await page.mouse.down();
