@@ -9,9 +9,8 @@
  *
  * No published hap-profiles profile declares `requiredFor` yet (that is
  * Andreas's decision, next version of sales/charge/purchase) — so this test
- * authors its own, throwaway, via the Authority Server's community-profile
- * endpoint (`POST /api/profiles`, capped at a 24h TTL), exactly the mechanism
- * that endpoint exists for. It is governed by the real @humanagencyp/crm-mcp
+ * authors its own, throwaway, and has the Authority Server serve it from a
+ * configured profile source (a local copy of the hap-profiles checkout). It is governed by the real @humanagencyp/crm-mcp
  * connector (credential-free, local SQLite) through a custom integration added
  * live via `gw.addIntegration` — same pattern as
  * authorization-selection-generic.test.ts, which proves genericity the same
@@ -53,6 +52,8 @@ import {
   computeProfileHash,
 } from '../src/helpers/crypto.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
+import { localProfilesForAs, profilesDirWithFixtures } from '../src/helpers/local-profiles.js';
 
 const SP_PORT = e2ePort(18200);
 const GW_PORT = e2ePort(18201);
@@ -72,7 +73,7 @@ function testProfile(id: string) {
     id,
     name: 'E2E requiredFor fixture',
     version: '1.0',
-    description: 'Throwaway community profile for per_transaction bound requiredFor coverage. Not a published hap-profiles profile.',
+    description: 'Throwaway fixture profile for per_transaction bound requiredFor coverage. Not a published hap-profiles profile.',
     boundsSchema: {
       actionTypes: ['write', 'delete', 'setup'],
       keyOrder: BOUNDS_KEY_ORDER,
@@ -175,7 +176,7 @@ const work = mkdtempSync(join(tmpdir(), 'hap-e2e-required-for-'));
 
 let mcpClient: Client;
 let apiKey: string;
-let profileId: string; // full community/<userId>/<...>@1.0 id, known only after creation
+let profileId: string; // fixture id, served by the AS from a configured source
 let authorizationId: string;
 let boundsHash: string;
 let contactId: string;
@@ -192,24 +193,20 @@ async function call(tool: string, args: Record<string, unknown>) {
 
 beforeAll(async () => {
   pm.buildGateway();
-  await pm.startSP(SP_PORT);
+  profileId = 'e2e.test/fixtures/required-for-fixture@1.0';
+  // The fixture profile is served by the AS like any configured source (a copy of the local
+  // hap-profiles checkout plus this one profile).
+  const asProfiles = localProfilesForAs(profilesDirWithFixtures(PROFILES_DIR, [testProfile(profileId)]));
+  await pm.startSP(SP_PORT, { cwd: asProfiles.cwd, env: asProfiles.env });
 
   const user = await sp.register('RequiredFor E2E', `required-for-${Date.now()}@test.local`);
   apiKey = user.apiKey;
   const did = user.user.did;
   const groupId = await sp.getPersonalGroupId(apiKey);
 
-  // 1. Author the throwaway profile ON THE AS (community endpoint). The AS
-  // prefixes the given id to community/<userId>/<given id> unless it already
-  // starts with community/.
-  const created = await sp.createProfile(apiKey, testProfile('required-for-fixture@1.0'));
-  profileId = created.profile_id;
-  expect(profileId).toMatch(/\/required-for-fixture@1\.0$/);
-
-  // 2. Mirror the SAME profile, under the SAME full id, into a throwaway
-  // profilesDir the GATEWAY loads locally — the gateway's Gatekeeper resolves
-  // profiles from its own registry (SUVEREN_PROFILES_DIR), not from the AS's
-  // community store (which has no reach into the gateway process at all).
+  // Mirror the SAME profile, under the SAME id, into a throwaway profilesDir the GATEWAY
+  // loads locally — the gateway's Gatekeeper resolves profiles from its own registry
+  // (SUVEREN_PROFILES_DIR), not from the AS.
   const profilesDir = join(work, 'profiles');
   mkdirSync(profilesDir, { recursive: true });
   writeFileSync(join(profilesDir, 'profile.json'), JSON.stringify(testProfile(profileId)));
