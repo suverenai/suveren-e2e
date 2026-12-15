@@ -291,6 +291,25 @@ test.describe.serial('Core objects — dashboard, tickets, approvals (real stack
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'e-tickets-search.png'), fullPage: true });
     expect(errors).toEqual([]);
 
+    // Click loss (2026-12-15): a field has focus and an approval waits, so the "approvals waiting" bar
+    // shows. Pressing a button moves focus on mousedown; the bar must not vanish before mouseup, or the
+    // page shifts and the click lands on the empty page. Press and release by hand, at the position the
+    // button had when the mouse went down.
+    await search.focus();
+    await expect(page.getByTestId('approval-bar')).toBeVisible({ timeout: 15_000 });
+    let target = '';
+    for (const k of ['automatic', 'approved', 'all']) {
+      if ((await page.getByTestId(`tickets-filter-${k}`).getAttribute('aria-selected')) === 'false') { target = k; break; }
+    }
+    expect(target, 'a kind tab that is not selected').not.toBe('');
+    const tab = page.getByTestId(`tickets-filter-${target}`);
+    const box = (await tab.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
+    await expect(page.getByTestId('approval-bar')).toBeHidden({ timeout: 5_000 });
+
     // Mandates: grouped by area, heading with the area name and the tool.
     await page.click('.sidebar-item:has-text("Mandates")');
     await page.waitForURL('**/mandates');
