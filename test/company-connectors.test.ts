@@ -10,6 +10,8 @@
  *    Authority Server; a write over the limit is refused by the server;
  *  - a manifest that marks `delete_contact` as a read is refused visibly: not loaded, the reason on the connectors
  *    endpoint the page reads, the AI told only that it is unavailable, `check-manifest` prints the same reason and exits 1;
+ *  - a manifest without `manifestVersion`, and one with a version the gateway does not read, are refused: not loaded, the
+ *    reason on the connectors endpoint and in `check-manifest`, in the same sentence;
  *  - the folder lives outside the install and the data folder: the gateway restarts on the same data and the same
  *    folder and the connector runs again, the same mandate still holds;
  *  - an edited integrations.json entry is put back to the manifest;
@@ -188,6 +190,29 @@ describe.skipIf(!POSIX_USER)('what the gateway loaded from the IT folder', () =>
     } else {
       expect([401, 403]).toContain(viaPage.status); // the page asks signed in; the endpoint above is what it forwards
     }
+  });
+
+  it('a manifest without manifestVersion, and one with a version the gateway does not read, are refused with the same sentence on the page and in check-manifest', () => {
+    const missing = '"manifestVersion" is missing. Add "manifestVersion": 1 to manifest.json. This gateway reads manifest version 1';
+    const unknown = '"manifestVersion" is 2, which this gateway does not read. It reads manifest version 1';
+    return (async () => {
+      const answer = await manifests();
+      expect(answer.manifests.map((m) => m.id)).not.toContain('acme-no-version');
+      expect(answer.manifests.map((m) => m.id)).not.toContain('acme-future-version');
+      expect(answer.companyConnectors!.refused.find((r) => r.id === 'acme-no-version')!.reason).toBe(missing);
+      expect(answer.companyConnectors!.refused.find((r) => r.id === 'acme-future-version')!.reason).toBe(unknown);
+      const run = (target: string) => spawnSync(process.execPath, ['-e', `
+        import('${join(GW_DIR, 'apps', 'mcp-server', 'dist', 'check-manifest-cli.mjs')}').then(async (m) => {
+          process.exitCode = await m.runCheckManifestCli([process.argv[1]], { profilesDir: ${JSON.stringify(PROFILES_DIR)}, manifestsDir: ${JSON.stringify(join(GW_DIR, 'content', 'integrations'))} });
+        });`, target], { encoding: 'utf8' });
+      const a = run(join(connectorsDir, 'acme-no-version'));
+      expect(a.status).toBe(1);
+      expect(a.stdout).toContain(missing);
+      const b = run(join(connectorsDir, 'acme-future-version'));
+      expect(b.status).toBe(1);
+      expect(b.stdout).toContain(unknown);
+      expect(run(join(connectorsDir, 'acme-customers')).stdout).toContain('ok       acme-customers (manifestVersion 1)');
+    })();
   });
 
   it('the mislabelled connector cannot be switched on', async () => {
