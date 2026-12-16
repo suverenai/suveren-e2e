@@ -1,0 +1,69 @@
+{
+  "manifestVersion": "2",
+  "id": "acme-future-version",
+  "name": "Acme (future version)",
+  "version": "1.0.0",
+  "description": "Acme's own customer register",
+  "icon": "users",
+  "profile": "github.com/humanagencyprotocol/hap-profiles/customers@0.9",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "server.mjs"
+    ]
+  },
+  "credentials": {
+    "fields": [],
+    "envMapping": {}
+  },
+  "oauth": null,
+  "localOnly": true,
+  "toolGating": {
+    "default": {
+      "executionMapping": {},
+      "staticExecution": {}
+    },
+    "overrides": {
+      "find_contacts": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "get_contact": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "create_contact": {
+        "summary": "New contact {name}",
+        "executionMapping": {
+          "type": "contact_type"
+        },
+        "staticExecution": {
+          "action_type": "write"
+        },
+        "actionLabel": "Contact created"
+      },
+      "update_contact": {
+        "summary": "Change contact {name,id}",
+        "executionMapping": {
+          "contact_type": "contact_type"
+        },
+        "staticExecution": {
+          "action_type": "write"
+        },
+        "actionLabel": "Contact updated"
+      },
+      "delete_contact": {
+        "summary": "Delete a {contact_type} contact",
+        "executionMapping": {
+          "contact_type": "contact_type"
+        },
+        "staticExecution": {
+          "action_type": "delete"
+        },
+        "actionLabel": "Contact deleted"
+      }
+    }
+  }
+}
