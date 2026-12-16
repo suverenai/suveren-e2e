@@ -77,9 +77,14 @@ jobs:
     runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04
     timeout-minutes: 60
     steps:
+      # Named explicitly: in a called workflow a bare checkout is the CALLER's repository (the Authority Server's), which
+      # is what the first call from there fetched. Here, on this repository's own runs, the commit under test; called
+      # from the Authority Server repository, this repository's main.
       - name: Check out suveren-e2e
         uses: actions/checkout@v6
         with:
+          repository: suverenai/suveren-e2e
+          ref: ${{ github.repository == 'suverenai/suveren-e2e' && github.sha || 'main' }}
           path: suveren-e2e
 
       - name: Check out suveren-authority-server (the kit and the Dockerfile under test)
