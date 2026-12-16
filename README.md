@@ -57,6 +57,19 @@ In the meantime, an independent implementation can check itself against
 `conformance/core-musts.ts` as the checklist of what a live suite would have to
 prove.
 
+## Kit with a gateway
+
+One more job, `kit-gateway.yml` (nightly, on its own pull requests, and called by the Authority Server repository's pull
+requests that touch `deploy/compose` or the Dockerfile): a real gateway against a real self-hosted Authority Server kit,
+both installed the way a customer installs them. The kit with `install.sh --yes` behind Caddy, a company CA made in the
+job and two `.test` names (an `/etc/hosts` line); the gateway as an `npm pack` tarball installed with `npm install -g`,
+with IT's system policy file (`AsUrl`, `CaFile`, `InstallMethod`, `Team`, `AppOrigin`); the administrator enables one
+profile for the team and adds one person with `suveren-as create-user`; the person connects in a real browser, gives a
+records mandate with the unlock password; the AI reads (no ticket), writes (a ticket the server signed, verified against
+its published key), writes over the limit (refused), and with the Authority Server stopped a write is refused.
+The steps are `ci/kit-gateway/*.sh` and `e2e/kit/*.spec.ts` (`playwright.kit.config.ts`). It needs a Linux machine with
+Docker, sudo and port 443; it is not part of `npm test`. Not covered: a phone, Touch ID, email, push, a second computer.
+
 ## Repository layout
 
 The suite spans six repositories, which is why it lives in its own. It resolves
