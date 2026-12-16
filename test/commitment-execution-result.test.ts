@@ -103,10 +103,12 @@ async function commitProposal(proposalId: string): Promise<void> {
 }
 
 /** The "Daily write limit" consumption figure from list-authorizations(domain:
- *  "customers") — fed by the gateway's own LOCAL execution log, which is the
- *  thing under test here (distinct from the Authority Server's own
- *  cumulative reservation at ticket issuance, which by PR #115's own design
- *  decision is NOT rolled back on a failed execution). */
+ *  "customers"). It is the Authority Server's own count of the bound, which
+ *  includes the reservation made at ticket issuance (by PR #115's own design
+ *  decision NOT rolled back on a failed execution). Since the usage display
+ *  reads the server's count, this figure no longer shows the gateway's LOCAL
+ *  execution log; that a failed execution is not recorded there is pinned in
+ *  suveren-gateway's execution-result-retention.test.ts. */
 async function writeUsage(): Promise<number> {
   const { text } = await call('list-authorizations', { domain: 'customers' });
   const m = text.match(/Daily write limit:\s*(\d+)\s*\/\s*\d+/);
@@ -212,7 +214,7 @@ describe.skipIf(!available)('Commitment execution result retention (review mode,
   // isError AFTER approval — exactly the real-connector-refusal case #115
   // must retain and not count.
 
-  it('a review-mode write the connector refuses (isError, stale revision) after approval is recorded as FAILED, not executed, not counted locally', async () => {
+  it('a review-mode write the connector refuses (isError, stale revision) after approval is recorded as FAILED, not executed; the server keeps its reservation', async () => {
     const baselineUsage = await writeUsage();
 
     const read = await call('crm__get_contact', { id: contactId });
@@ -244,12 +246,11 @@ describe.skipIf(!available)('Commitment execution result retention (review mode,
     expect(JSON.parse(stillOld.own).name).toBe(contactName);
     expect(JSON.parse(stillOld.own).revision).toBe(currentRevision);
 
-    // The local execution log must NOT have counted this failed attempt —
-    // proven via list-authorizations' own consumption display, fed by the
-    // LOCAL execution log (not the Authority Server's cumulative
-    // reservation, which the PR deliberately leaves in place).
+    // The ticket was issued before the connector refused, and the Authority
+    // Server keeps that reservation: its count of the bound, which
+    // list-authorizations shows, is one higher. Looking again changes nothing.
     const afterFirst = await writeUsage();
-    expect(afterFirst).toBe(baselineUsage);
+    expect(afterFirst).toBe(baselineUsage + 1);
 
     // ── The actual regression for the failure path: a SECOND call must
     // still say it failed, with the connector's own error text, not
@@ -260,7 +261,8 @@ describe.skipIf(!available)('Commitment execution result retention (review mode,
     expect(second.text).toContain(`is at revision ${currentRevision}`);
     expect(second.text).toContain(`revision ${wrongRevision}`);
 
+    // A second look replays the stored failure: no new ticket, no new count.
     const afterSecond = await writeUsage();
-    expect(afterSecond).toBe(baselineUsage);
+    expect(afterSecond).toBe(afterFirst);
   }, 30_000);
 });

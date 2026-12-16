@@ -242,3 +242,39 @@ describe('one cumulative bound over [write, delete], through the real gateway', 
     expect(r.denied).toBe(false);
   });
 });
+
+describe('what the gateway shows as used', () => {
+  const shortName = () => profileId.split('/').pop()!.replace(/@.*$/, '');
+  const usageOf = async (field: string) => {
+    const body = (await sp.getAuthorizationSummary(apiKey, authorizationId)).body;
+    const rows = (body.cumulative_usage as Array<{ field: string; used: number }>).filter((u) => u.field === field);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(new Set(rows.map((r) => r.used)).size).toBe(1); // every action type of one bound reads the same count
+    return rows[0].used;
+  };
+
+  it("list-authorizations shows the Authority Server's count of the shared bound", async () => {
+    expect(await usageOf('shared_daily_max')).toBe(3);
+    const text = (await call('list-authorizations', { domain: shortName() })).text;
+    expect(text).toMatch(/Changes and removals per day:\s+3 \/ 3/);
+  });
+
+  it("and counts tickets this gateway never saw, which its own log cannot", async () => {
+    // Four setup calls ran through this gateway above; one more goes straight to the Authority Server.
+    expect(await usageOf('setup_daily_max')).toBe(4);
+    const direct = await sp.postTicket(apiKey, {
+      authorizationId,
+      boundsHash,
+      profileId,
+      action: 'crm__create_contact',
+      actionType: 'setup',
+      executionContext: { action_type: 'setup' },
+      idempotencyKey: `shared-direct-${Date.now()}`,
+    });
+    expect(direct.status).toBe(201);
+    expect(await usageOf('setup_daily_max')).toBe(5);
+    const text = (await call('list-authorizations', { domain: shortName() })).text;
+    expect(text).toMatch(/Setup calls per day:\s+5 \/ 100/);
+    expect(text).not.toMatch(/Setup calls per day:\s+4 \/ 100/);
+  });
+});
