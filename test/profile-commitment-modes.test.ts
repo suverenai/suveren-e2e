@@ -5,7 +5,7 @@
  * refused by the AS itself — a direct API call, not a screen that hides a
  * button. Profiles without the field keep both modes.
  *
- * Uses throwaway community profiles authored on the AS (as
+ * Uses throwaway fixture profiles served from a configured profile source (as
  * per-transaction-required-for.test.ts does), so no published profile has to
  * change for the test. No gateway needed: the subject is the AS's refusal.
  */
@@ -16,6 +16,8 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash, computeProfileHash } from '../src/helpers/crypto.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
+import { localProfilesForAs, profilesDirWithFixtures } from '../src/helpers/local-profiles.js';
 
 const SP_PORT = e2ePort(18300);
 const SP_URL = `http://localhost:${SP_PORT}`;
@@ -27,7 +29,7 @@ function testProfile(id: string, commitment_modes?: string[]) {
     id,
     name: 'E2E commitment_modes fixture',
     version: '1.0',
-    description: 'Throwaway community profile for commitment_modes coverage. Not a published hap-profiles profile.',
+    description: 'Throwaway fixture profile for commitment_modes coverage. Not a published hap-profiles profile.',
     ...(commitment_modes ? { commitment_modes } : {}),
     boundsSchema: {
       actionTypes: ['write'],
@@ -79,15 +81,16 @@ describe('profile commitment_modes (real AS)', () => {
   let unrestrictedDoc: Record<string, unknown>;
 
   beforeAll(async () => {
-    await pm.startSP(SP_PORT);
+    reviewOnly = 'e2e.test/fixtures/review-only-fixture@1.0';
+    unrestricted = 'e2e.test/fixtures/unrestricted-fixture@1.0';
+    reviewOnlyDoc = testProfile(reviewOnly, ['review']);
+    unrestrictedDoc = testProfile(unrestricted);
+    const asProfiles = localProfilesForAs(profilesDirWithFixtures(PROFILES_DIR, [reviewOnlyDoc, unrestrictedDoc]));
+    await pm.startSP(SP_PORT, { cwd: asProfiles.cwd, env: asProfiles.env });
     const user = await sp.register('Commitment modes E2E', `commitment-modes-${Date.now()}@test.local`);
     apiKey = user.apiKey;
     did = user.user.did;
     groupId = await sp.getPersonalGroupId(apiKey);
-    reviewOnlyDoc = testProfile('review-only-fixture@1.0', ['review']);
-    unrestrictedDoc = testProfile('unrestricted-fixture@1.0');
-    reviewOnly = (await sp.createProfile(apiKey, reviewOnlyDoc)).profile_id;
-    unrestricted = (await sp.createProfile(apiKey, unrestrictedDoc)).profile_id;
   }, 300_000);
 
   afterAll(async () => {

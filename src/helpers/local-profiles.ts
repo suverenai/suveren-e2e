@@ -15,7 +15,7 @@
  * to the AS's `migrations/` (also read from the cwd), while `next start` is
  * pointed at the AS app directory itself.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { AS_DIR } from './as-dir';
@@ -40,4 +40,27 @@ export function localProfilesForAs(profilesDir: string): LocalProfilesAs {
   }
   symlinkSync(join(AS_DIR, 'migrations'), join(cwd, 'migrations'), 'dir');
   return { cwd, env: { SUVEREN_PROFILE_SOURCE: 'bundled' } };
+}
+
+/**
+ * A throwaway copy of `baseDir` (a hap-profiles checkout) with extra fixture
+ * profiles added to its index.json, keyed by their own `id`. Hand the result to
+ * `localProfilesForAs` to start an Authority Server that serves them, the same
+ * way it serves any configured source. This replaces authoring fixture profiles
+ * through the AS (the community-profile upload, which no longer exists).
+ */
+export function profilesDirWithFixtures(baseDir: string, fixtures: Array<Record<string, unknown>>): string {
+  const dir = mkdtempSync(join(tmpdir(), 'hap-e2e-profiles-'));
+  const index = JSON.parse(readFileSync(join(baseDir, 'index.json'), 'utf8')) as { profiles: Record<string, string> };
+  cpSync(baseDir, dir, { recursive: true, filter: (src) => !src.includes('/.git') && !src.includes('node_modules') });
+  fixtures.forEach((doc, i) => {
+    const id = doc.id as string;
+    if (!id) throw new Error('a fixture profile needs an id');
+    const rel = `fixtures/${i}.profile.json`;
+    mkdirSync(join(dir, 'fixtures'), { recursive: true });
+    writeFileSync(join(dir, rel), JSON.stringify(doc));
+    index.profiles[id] = rel;
+  });
+  writeFileSync(join(dir, 'index.json'), JSON.stringify(index));
+  return dir;
 }

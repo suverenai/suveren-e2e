@@ -63,7 +63,7 @@ import {
   newSecret, startControlPlane, startMcpServer, textOf, type StackOptions,
 } from '../src/helpers/gateway-stack.js';
 import { shiftedClock, type ShiftedClock } from '../src/helpers/clock.js';
-import { localProfilesForAs } from '../src/helpers/local-profiles.js';
+import { localProfilesForAs, profilesDirWithFixtures } from '../src/helpers/local-profiles.js';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { e2ePort } from '../src/helpers/ports.js';
@@ -91,7 +91,7 @@ const REPORTING = PROFILE_V07.reporting;
 // at the AS before a mandate could ever exist to test the "every report
 // tool refuses it" behaviour. That behaviour itself is NOT version-specific
 // (window.ts's resolveAgeBoundField reads the bounds SCHEMA, never a profile
-// id) so it is reproduced here with a throwaway, v0.7-valid community
+// id) so it is reproduced here with a throwaway, v0.7-valid fixture
 // profile that simply declares no reporting-window bound — see
 // REPORTING_OLD_DOC below, registered in beforeAll.
 let REPORTING_OLD = '';
@@ -101,7 +101,7 @@ function reportingOldFixtureDoc(id: string): Record<string, unknown> {
     id,
     name: 'E2E reporting-without-window fixture',
     version: '0.0',
-    description: 'Throwaway community profile: a reporting profile with no reporting-window bound (mirrors reporting@0.1, which cannot be issued post-v0.7-switch).',
+    description: 'Throwaway fixture profile: a reporting profile with no reporting-window bound (mirrors reporting@0.1, which cannot be issued post-v0.7-switch).',
     boundsSchema: {
       actionTypes: ['report'],
       keyOrder: ['profile', 'read_access', 'report_daily_max'],
@@ -538,27 +538,23 @@ describe.skipIf(!available)('RR7: regular reporting (real AS + gateway + records
 
     // The AS serves the local hap-profiles and starts on a clock three days back.
     clock = shiftedClock(-OLD_AGE_SECONDS);
-    const profiles = localProfilesForAs(PROFILES_DIR);
+    // The "reporting mandate with no window bound" fixture (see the const's own comment) is served
+    // by the AS like any configured source: a copy of the local hap-profiles plus this profile.
+    // The id must end "/reporting@<version>" -- the gateway's report builtin recognizes the
+    // reporting authority by profileMatches(id, 'reporting') (tool-proxy.ts), which checks the
+    // id's last path segment, not a registry lookup. The version must sort BELOW the real
+    // reporting profile's newest (0.3) -- the gateway's own "which version is current" picker
+    // compares the number after '@', and a fixture that outranked the real one would shadow it
+    // for setup__create_mandate too.
+    REPORTING_OLD = 'e2e.test/fixtures/reporting@0.0';
+    REPORTING_OLD_DOC = reportingOldFixtureDoc(REPORTING_OLD);
+    SPECS['reporting:0.1'].id = REPORTING_OLD;
+    const profiles = localProfilesForAs(profilesDirWithFixtures(PROFILES_DIR, [REPORTING_OLD_DOC]));
     await pm.startSP(AS_PORT, { cwd: profiles.cwd, env: { ...profiles.env, ...clock.env } });
     user = await sp.register('Report E2E', `report-e2e-${Date.now()}@test.local`);
     groupId = await sp.getPersonalGroupId(user.apiKey);
     asPublicKey = ((await (await fetch(`${AS_URL}/api/as/pubkey`)).json()) as { publicKey: string }).publicKey;
     expect(asPublicKey).toMatch(/^[0-9a-f]{64}$/);
-
-    // The "reporting mandate with no window bound" fixture (see the const's
-    // own comment) -- author it on the AS and point SPECS['reporting:0.1']
-    // at the id the community-profile store actually assigned.
-    // Must end "/reporting@<version>" -- the gateway's report builtin
-    // recognizes the reporting authority by profileMatches(id, 'reporting')
-    // (tool-proxy.ts), which checks the id's last path segment, not a
-    // registry lookup. The version must sort BELOW the real reporting
-    // profile's newest (0.3) -- the gateway's own "which version is
-    // current" picker compares the number after '@', and a fixture that
-    // outranked the real one would shadow it for setup__create_mandate too.
-    const createdOld = await sp.createProfile(user.apiKey, reportingOldFixtureDoc('reporting@0.0'));
-    REPORTING_OLD = createdOld.profile_id;
-    REPORTING_OLD_DOC = reportingOldFixtureDoc(REPORTING_OLD);
-    SPECS['reporting:0.1'].id = REPORTING_OLD;
 
     // ── 0. real, non-simulation work in this gateway's archive ──
     // Three days ago: the gateway on the same shifted clock, NOT in simulation mode.
