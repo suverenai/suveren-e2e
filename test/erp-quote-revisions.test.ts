@@ -16,16 +16,15 @@
  * the quote is refused, naming both revisions, and stays in `draft`. Nothing
  * is sent.
  *
- * Uses a LOCAL build of hap-erp-mcp (unreleased quote-revisions feature,
- * same `npmVersion` as the shipped manifest pin — see
- * HAP_E2E_PREINSTALLED_INTEGRATIONS below) rather than the published
- * package, which does not have this feature yet.
+ * Runs the erp connector the gateway's manifest pins (quote revisions are
+ * published from erp-mcp 0.6.0), so it runs in CI. With
+ * HAP_E2E_PREINSTALLED_INTEGRATIONS set it runs a local build instead.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -46,12 +45,22 @@ const ROOT = join(import.meta.dirname, '..', '..');
 const PROFILES_DIR = join(ROOT, 'hap-profiles');
 const MANIFEST = join(ROOT, 'suveren-gateway', 'content', 'integrations', 'erp.json');
 
-// This suite needs a LOCAL erp-mcp build with the quote-revisions feature,
-// preinstalled via HAP_E2E_PREINSTALLED_INTEGRATIONS + SUVEREN_OFFLINE=1 (see
-// hap-e2e/README.md "Unpublished connector builds"). Without it, skip loudly
-// rather than silently testing the published (older) connector.
+// Quote revisions are published from erp-mcp 0.6.0: with that pinned, the
+// gateway installs the connector from npm and no local build is needed. A
+// local build (HAP_E2E_PREINSTALLED_INTEGRATIONS + SUVEREN_OFFLINE=1, see
+// README.md "Unpublished connector builds") still takes precedence. With
+// neither, skip loudly rather than test a connector without revisions.
 const PREINSTALLED_DIR = process.env.HAP_E2E_PREINSTALLED_INTEGRATIONS;
-const available = existsSync(MANIFEST) && !!PREINSTALLED_DIR && existsSync(PREINSTALLED_DIR);
+const preinstalled = !!PREINSTALLED_DIR && existsSync(PREINSTALLED_DIR);
+const pinnedVersion = existsSync(MANIFEST) ? String(JSON.parse(readFileSync(MANIFEST, 'utf8')).npmVersion ?? '') : '';
+const pinnedHasRevisions = pinnedVersion.localeCompare('0.6.0', undefined, { numeric: true }) >= 0;
+const available = existsSync(MANIFEST) && (preinstalled || pinnedHasRevisions);
+if (!available) {
+  console.warn(
+    '[ERP REV E2E] SKIPPED — needs suveren-gateway checked out beside this repo, with erp-mcp >= 0.6.0 pinned in ' +
+    'content/integrations/erp.json, or HAP_E2E_PREINSTALLED_INTEGRATIONS (a local erp-mcp build with quote revisions).',
+  );
+}
 
 const PROFILE_ID = PROFILE_V07.sales;
 const BOUNDS_KEY_ORDER = ['profile', 'read_access', 'value_max', 'discount_max', 'order_value_daily_max',
@@ -121,8 +130,10 @@ describe.skipIf(!available)('ERP quote revisions: an approval binds one exact ve
     // getDataDir() reads this at first call; set BEFORE anything touches it.
     previousPreinstalled = process.env.HAP_E2E_PREINSTALLED_INTEGRATIONS;
     previousOffline = process.env.SUVEREN_OFFLINE;
-    process.env.HAP_E2E_PREINSTALLED_INTEGRATIONS = PREINSTALLED_DIR;
-    process.env.SUVEREN_OFFLINE = '1';
+    if (preinstalled) {
+      process.env.HAP_E2E_PREINSTALLED_INTEGRATIONS = PREINSTALLED_DIR;
+      process.env.SUVEREN_OFFLINE = '1';
+    }
 
     pm.buildGateway();
     await pm.startSP(SP_PORT);
