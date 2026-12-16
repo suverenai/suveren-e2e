@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run",
-    "test:offline": "vitest run --config vitest.offline.config.ts",
+    "test:offline": "node scripts/offline-siblings.mjs && vitest run --config vitest.offline.config.ts",
     "test:watch": "vitest",
     "test:browser": "npx playwright test && npx playwright test -c playwright.simulation.config.ts",
     "test:phone": "npx playwright test -c playwright.phone.config.ts",

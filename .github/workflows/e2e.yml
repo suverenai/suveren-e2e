@@ -58,7 +58,7 @@ on:
       image_gateway_sha:
         description: 'image legs only: the suveren-gateway commit the image''s phone app is built from (Dockerfile GATEWAY_REF/GATEWAY_SHA). Empty: the Dockerfile''s own pin.'
         required: false
-        default: 'e6548af2739115993b26aa72adab9fb412d9a766'
+        default: ''
       image_specs:
         description: 'image legs only: a selection file in this repo (ci/selected.sh reads it), e.g. ci/team-only-image.specs. Empty: the whole suite.'
         required: false
@@ -67,7 +67,7 @@ on:
 # The refs are part of the group so dispatches for different branches run side
 # by side; the same refs dispatched again replace the earlier run.
 concurrency:
-  group: e2e-${{ github.ref }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.profiles_ref || 'main' }}-${{ github.event.inputs.device_keys || 'both' }}-${{ github.event.inputs.as_mode || 'source' }}-${{ github.event.inputs.image_specs || 'all' }}
+  group: e2e-${{ github.event_name == 'schedule' && 'nightly-' || '' }}${{ github.ref }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.profiles_ref || 'main' }}-${{ github.event.inputs.device_keys || 'both' }}-${{ github.event.inputs.as_mode || 'source' }}-${{ github.event.inputs.image_specs || 'all' }}
   cancel-in-progress: true
 
 jobs:
@@ -88,29 +88,10 @@ jobs:
         with:
           path: hap-e2e
 
-      - name: Check out hap-profiles
-        uses: actions/checkout@v6
-        with:
-          repository: humanagencyprotocol/hap-profiles
-          path: hap-profiles
-          ref: ${{ github.event.inputs.profiles_ref || 'main' }}
-
-      # profile-conformance and conformance-map both read the spec; the vector
-      # suite reads content/<version>/vectors/*.json from here.
-      - name: Check out hap-protocol (spec + vectors)
-        uses: actions/checkout@v6
-        with:
-          repository: humanagencyprotocol/hap-protocol
-          path: hap-protocol
-
-      # conformance-map resolves the gateway test files it cites, so a mapping
-      # that points at a deleted file fails here rather than in the full job.
-      - name: Check out suveren-gateway
-        uses: actions/checkout@v6
-        with:
-          repository: suverenai/suveren-gateway
-          path: suveren-gateway
-
+      # No sibling checkouts here on purpose: `npm run test:offline` fetches
+      # hap-protocol, hap-profiles and suveren-gateway at the commits pinned in
+      # scripts/offline-siblings.mjs, exactly as on a fresh clone. The full
+      # legs below run the same suites against every repo's main.
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -131,12 +112,20 @@ jobs:
     timeout-minutes: 2
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      image_specs: ${{ steps.plan.outputs.image_specs }}
     steps:
       - id: plan
         env:
+          EVENT: ${{ github.event_name }}
           DEVICE_KEYS: ${{ github.event.inputs.device_keys || 'both' }}
           AS_MODE: ${{ github.event.inputs.as_mode || 'source' }}
+          IMAGE_SPECS: ${{ github.event.inputs.image_specs }}
         run: |
+          # The nightly also runs the self-hosted image legs, on the specs valid on a team-only server.
+          if [ "$EVENT" = schedule ]; then
+            AS_MODE=both
+            IMAGE_SPECS=ci/team-only-image.specs
+          fi
           case "$DEVICE_KEYS" in
             off)  dk='["off"]' ;;
             on)   dk='["on"]' ;;
@@ -150,6 +139,7 @@ jobs:
             *)      echo "unknown as_mode: $AS_MODE" >&2; exit 1 ;;
           esac
           echo "matrix={\"device_keys\":$dk,\"as_mode\":$am}" >> "$GITHUB_OUTPUT"
+          echo "image_specs=$IMAGE_SPECS" >> "$GITHUB_OUTPUT"
 
   e2e:
     name: Full suite, device keys ${{ matrix.device_keys }}, Authority Server from ${{ matrix.as_mode }} (needs the Suveren Authority Server)
@@ -159,12 +149,6 @@ jobs:
       matrix: ${{ fromJSON(needs.legs.outputs.matrix) }}
     runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04 (ubuntu-latest since 2026-11-17)
     timeout-minutes: 75
-    # The Authority Server is proprietary and private (the workflow's own
-    # GITHUB_TOKEN cannot read another repository), so this job
-    # needs a token that a fork's pull request will never receive. Gating on the
-    # token means a fork PR skips this job with a clear name instead of failing
-    # at the checkout step; `offline` above is the check that still runs for it.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     # The Authority Server stores everything in Postgres (no in-memory store).
     # The vitest harness carves a throwaway database per suite out of this
@@ -211,7 +195,7 @@ jobs:
           # Which specs the image leg runs (ci/selected.sh); empty runs the whole suite.
           echo "E2E_SELECTION=$IMAGE_SPECS" >> "$GITHUB_ENV"
         env:
-          IMAGE_SPECS: ${{ github.event.inputs.image_specs }}
+          IMAGE_SPECS: ${{ needs.legs.outputs.image_specs }}
 
       # The harness resolves siblings from the repo's PARENT directory
       # (process-manager.ts: ROOT = hap-e2e/../), so every repo is checked out
@@ -230,16 +214,11 @@ jobs:
           # on a schedule it takes main, which is the point of the nightly.
           ref: ${{ github.event.inputs.gateway_ref || 'main' }}
 
-      # PRIVATE — needs a token with read access to this repository (the
-      # workflow's own GITHUB_TOKEN reaches only suveren-e2e).
-      # Without HAP_CI_TOKEN this step fails and the job stops here rather than
-      # silently running a partial suite.
       - name: Check out suveren-authority-server
         uses: actions/checkout@v6
         with:
           repository: suverenai/suveren-authority-server
           path: suveren-authority-server
-          token: ${{ secrets.HAP_CI_TOKEN }}
           ref: ${{ github.event.inputs.as_ref || 'main' }}
 
       - name: Check out hap-profiles
@@ -375,7 +354,7 @@ jobs:
       # so a vitest failure does not hide the phone result.
       # Image legs: only with a selection (image_specs) that names phone specs; without one it is skipped there.
       - name: Run phone app journeys
-        if: matrix.device_keys == 'on' && (matrix.as_mode == 'source' || github.event.inputs.image_specs != '') && !cancelled()
+        if: matrix.device_keys == 'on' && (matrix.as_mode == 'source' || needs.legs.outputs.image_specs != '') && !cancelled()
         working-directory: hap-e2e
         env:
           HAP_E2E_PHONE_STRICT: '1'
@@ -403,7 +382,7 @@ jobs:
   # No Docker on macOS runners, so Postgres comes from Homebrew.
   touchid:
     name: Touch ID journeys (macOS, debug helper)
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.event.inputs.device_keys != 'off'
+    if: github.event.inputs.device_keys != 'off'
     runs-on: macos-15  # macos-14 refused 2026-11-20: "configuration macos-14-arm64-us-default is not supported"
     timeout-minutes: 60
     env:
@@ -434,7 +413,6 @@ jobs:
         with:
           repository: suverenai/suveren-authority-server
           path: suveren-authority-server
-          token: ${{ secrets.HAP_CI_TOKEN }}
           ref: ${{ github.event.inputs.as_ref || 'main' }}
       - name: Check out hap-profiles
         uses: actions/checkout@v6
