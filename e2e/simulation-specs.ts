@@ -13,6 +13,7 @@
  */
 export const SIMULATION_SPECS = [
   'approval-outcome.spec.ts',
+  'automation-refusal.spec.ts',
   'approval-panel.spec.ts',
   'au10-request-context.spec.ts',
   'au8-preview-reads.spec.ts',
