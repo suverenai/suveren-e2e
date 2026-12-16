@@ -2,27 +2,26 @@
  * IT policy `CaFile`: the company's CA is trusted for the gateway's own connection to the Authority Server AND is added to
  * (never replaces) what npm trusts when the gateway installs a connector (gateway #301).
  *
- * Real Authority Server, real npm installing a real connector (records-mcp, from the lockfile the gateway ships) through a registry
- * stand-in: a TLS front that forwards to registry.npmjs.org (so this suite needs the internet, as the other suites that install
- * connectors do). Three certificate authorities made here with openssl:
+ * Real Authority Server, the real npm bundle (`suveren-gateway start`, bundle/server.js re-executing itself with the policy's CA)
+ * and a real policy file (the test switch SUVEREN_POLICY_FILE, the same format as the registry / /etc policy). Real npm installs a
+ * real connector (records-mcp, from the lockfile the gateway ships). Certificate authorities made here with openssl:
  *   company  signs the Authority Server's address (a TLS front on the real server, as a company's own TLS would), and one registry
- *            stand-in (the shape of a TLS-inspecting proxy that re-signs the public registry)
- *   public   stands in for the machine's normal roots: it signs the other registry stand-in
- *   other    trusted by nobody: it signs a third registry, the control that certificate checks are on
+ *            stand-in (the shape of a TLS-inspecting proxy that re-signs the public registry: a TLS front that forwards to
+ *            registry.npmjs.org)
+ *   other    trusted by nobody: it signs a second registry stand-in, the control that certificate checks are on
+ * The registry itself, registry.npmjs.org, is signed by a public authority the company CA has nothing to do with: it is the
+ * "different CA" of the last case. (A stand-in for the machine's normal roots cannot be made here: under an IT policy the bundle
+ * removes NODE_OPTIONS and SSL_CERT_FILE from what it starts, by design, and npm on Node 22 does not take them from its own
+ * configuration either. The real public registry needs the internet, as the other suites that install connectors do.)
  *
- * Two ways to start the gateway, because they differ in exactly one thing:
- *  - through the npm bundle (`suveren-gateway start`, bundle/server.js re-executing itself with the policy's CA; a real policy file
- *    through the test switch SUVEREN_POLICY_FILE). Under an IT policy the bundle removes NODE_OPTIONS and SSL_CERT_FILE from what it
- *    starts, by design, so the machine's normal roots cannot be stood in for here. The bundle shows: sign-in over the company's
- *    certificate pins the Authority Server's key (without the policy it cannot connect), and npm trusts a registry signed by the
- *    company CA; a registry signed by nobody is refused.
- *  - the control plane and MCP server started directly with the same policy file (the way the other suites start them), where the
- *    environment is the test's own: SSL_CERT_FILE with `--use-openssl-ca` (given to npm through its own `npm_config_node_options`)
- *    stands in for the normal roots. It shows what the bundle cannot: with the company CA locked by IT, npm still trusts a registry
- *    signed by a different CA that the normal roots vouch for (the company CA was ADDED, not put in their place).
+ *  - policy CaFile: sign-in over the company's certificate pins the Authority Server's key (without the policy it cannot connect);
+ *  - npm trusts a registry signed by the company CA, and refuses one signed by nobody (nothing is installed);
+ *  - with the company CA locked by IT, the same gateway still installs the connector from the real registry (the company CA was
+ *    ADDED to npm's trust, not put in the normal roots' place: as npm's `cafile` it left only the company CA and failed with
+ *    UNABLE_TO_GET_ISSUER_CERT_LOCALLY).
  *
  * `AppOrigin` and the certificate message on Connect are in e2e/phone/gateway-company-policy.spec.ts (they are shown in the page).
- * Not covered: Windows (npm.cmd needs a shell and a full system environment, which this stand-in of the roots does not model).
+ * Not covered: Windows (npm.cmd needs a shell and a full system environment).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync, execSync } from 'node:child_process';
@@ -35,7 +34,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
-  GW_DIR, ROOT, ControlPlaneClient, asKeyEnv, ed25519Keypair, newSecret, readPairingFile, seedOperator, startMcpServer, type StackOptions,
+  GW_DIR, ROOT, ControlPlaneClient, asKeyEnv, ed25519Keypair, newSecret, readPairingFile, seedOperator,
 } from '../src/helpers/gateway-stack.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -43,11 +42,8 @@ const AS_PORT = e2ePort(19655);
 const CP_PORT = e2ePort(19656);
 const MCP_PORT = e2ePort(19657);
 const AS_TLS_PORT = e2ePort(19658);
-const REG_PUBLIC_PORT = e2ePort(19659);
 const REG_OTHER_PORT = e2ePort(19660);
 const REG_COMPANY_PORT = e2ePort(19661);
-const DIRECT_CP_PORT = e2ePort(19662);
-const DIRECT_MCP_PORT = e2ePort(19663);
 const AS_TLS_URL = `https://localhost:${AS_TLS_PORT}`;
 const CLI = join(GW_DIR, 'bundle', 'dist', 'bin', 'suveren-gateway.js');
 const PACKAGE = '@humanagencyp/records-mcp';
@@ -63,7 +59,6 @@ const work = mkdtempSync(join(tmpdir(), 'hap-e2e-company-ca-'));
 const asKey = ed25519Keypair();
 let apiKey = '';
 let asTls: Server;
-let publicRegistry: Server;
 let otherRegistry: Server;
 let companyRegistry: Server;
 let seq = 0;
@@ -141,7 +136,7 @@ describe.skipIf(!available || process.platform === 'win32')('IT policy CaFile (r
   beforeAll(async () => {
     pm.buildGateway();
     execSync('node bundle/build.mjs', { cwd: GW_DIR, stdio: 'pipe', timeout: 300_000, env: { ...process.env, HAP_PROFILES_SRC: join(ROOT, 'hap-profiles') } });
-    const company = makeCa('company'), publicCa = makeCa('public'), other = makeCa('other');
+    const company = makeCa('company'), other = makeCa('other');
     await pm.startSP(AS_PORT, { env: asKeyEnv(asKey) });
     apiKey = seedOperator(`http://localhost:${AS_PORT}`).apiKey;
     // The company's TLS in front of the real Authority Server: a plain forwarding front, nothing rewritten.
@@ -154,14 +149,13 @@ describe.skipIf(!available || process.platform === 'win32')('IT policy CaFile (r
       req.pipe(up);
     });
     await new Promise<void>((r) => asTls.listen(AS_TLS_PORT, '127.0.0.1', () => r()));
-    publicRegistry = await registry(REG_PUBLIC_PORT, makeLeaf('public-registry', publicCa));
     otherRegistry = await registry(REG_OTHER_PORT, makeLeaf('other-registry', other));
     companyRegistry = await registry(REG_COMPANY_PORT, makeLeaf('company-registry', company));
   }, 420_000);
 
   afterAll(async () => {
     await pm.killAll();
-    for (const s of [asTls, publicRegistry, otherRegistry, companyRegistry]) s?.close();
+    for (const s of [asTls, otherRegistry, companyRegistry]) s?.close();
     rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }, 60_000);
 
@@ -175,12 +169,12 @@ describe.skipIf(!available || process.platform === 'win32')('IT policy CaFile (r
     } finally { await stop(run); }
   }, 120_000);
 
-  /** The bundle with the company's CA in a real policy file, the registry named by `registryPort`, and its own npm cache. */
-  const startBundle = async (name: string, registryPort: number) => {
+  /** The bundle with the company's CA in a real policy file, the registry named by `registryPort` (none: the real one), and its own npm cache. */
+  const startBundle = async (name: string, registryPort?: number) => {
     const dataDir = mkdtempSync(join(work, `data-${name}-`));
     const policyFile = join(work, `policy-${name}.json`);
     writeFileSync(policyFile, JSON.stringify({ CaFile: join(work, 'company-ca.pem') }));
-    const run = await start(gatewayEnv(dataDir, { SUVEREN_AS_URL: AS_TLS_URL, SUVEREN_POLICY_FILE: policyFile, npm_config_registry: `https://localhost:${registryPort}/` }));
+    const run = await start(gatewayEnv(dataDir, { SUVEREN_AS_URL: AS_TLS_URL, SUVEREN_POLICY_FILE: policyFile, ...(registryPort ? { npm_config_registry: `https://localhost:${registryPort}/` } : {}) }));
     return { dataDir, run };
   };
 
@@ -212,27 +206,13 @@ describe.skipIf(!available || process.platform === 'win32')('IT policy CaFile (r
     } finally { await stop(run); }
   }, 240_000);
 
-  it('with the company CA locked by IT, npm still trusts a registry a different CA signed (the normal roots stay; the company CA is added)', async () => {
-    const dataDir = mkdtempSync(join(work, 'data-direct-'));
-    const policyFile = join(work, 'policy-direct.json');
-    writeFileSync(policyFile, JSON.stringify({ CaFile: join(work, 'company-ca.pem') }));
-    const direct: StackOptions = {
-      dataDir, ports: { cp: DIRECT_CP_PORT, mcp: DIRECT_MCP_PORT }, secret: newSecret(), asUrl: `http://localhost:${AS_PORT}`, strictConnectors: true,
-      extraEnv: {
-        SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_OFFLINE: '', SUVEREN_POLICY_FILE: policyFile,
-        // The machine's normal roots, stood in for by a file; npm is told to read them through its own configuration.
-        SSL_CERT_FILE: join(work, 'public-ca.pem'), npm_config_node_options: '--use-openssl-ca',
-        npm_config_registry: `https://localhost:${REG_PUBLIC_PORT}/`, npm_config_cache: join(dataDir, 'npm-cache'),
-        npm_config_fetch_retries: '0', npm_config_fetch_timeout: '30000', npm_config_update_notifier: 'false',
-      },
-    };
-    await startMcpServer(pm, direct, 'direct-mcp');
+  it('with the company CA locked by IT, the same gateway still installs the connector from the real registry, which a different CA signed', async () => {
+    const { dataDir, run } = await startBundle('public');
     try {
-      const done = await new GatewayClient(`http://localhost:${DIRECT_MCP_PORT}`, direct.secret)
-        .addIntegration({ id: 'records', name: 'Records', command: 'node', args: [], envKeys: {}, profile: null, enabled: true } as Parameters<GatewayClient['addIntegration']>[0]);
+      const done = await installRecords();
       expect(done.warning, JSON.stringify(done)).toBeUndefined();
       expect(done.tools.length, 'the connector started and offers its tools').toBeGreaterThan(0);
       expect(installedConnector(dataDir), 'the connector is in the active tree').not.toBeNull();
-    } finally { await pm.stopProcess('direct-mcp', { confirmDownUrl: `http://localhost:${DIRECT_MCP_PORT}/health` }); }
+    } finally { await stop(run); }
   }, 240_000);
 });
