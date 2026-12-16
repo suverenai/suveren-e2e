@@ -1,6 +1,6 @@
 name: Protocol conformance E2E
 
-# Runs the real-stack suite: a real Authority Server (in-memory storage), a real
+# Runs the real-stack suite: a real Authority Server (on Postgres), a real
 # gateway built from source, and real MCP servers over stdio. No mocks.
 #
 # Why this exists: the suite is the only place enforcement is proven end to end,
@@ -8,16 +8,17 @@ name: Protocol conformance E2E
 # enforcement until someone ran it by hand — including a user-facing migration
 # cliff (CRM reads fail closed under customers@0.4) that no unit test could see.
 #
-# The scheduled run is not redundant with the PR run: this suite spans five
+# The scheduled run is not redundant with the PR run: this suite spans six
 # repositories, and its two most recent breakages were pure cross-repo drift —
 # a footer string changed in the gateway, and a profile moved 0.4 → 0.5. Nothing
 # in THIS repo changed either time, so only a periodic run against everyone's
 # main catches that class.
 #
-# Two jobs, because the Authority Server is proprietary:
-#   offline — vectors, profiles, the MUST map. No secrets, runs for forks too.
-#   e2e     — the real stack. Needs the private suveren-authority-server checkout, so it is
-#             skipped for pull requests from forks rather than failing.
+# The jobs:
+#   offline — vectors, profiles, the MUST map. No server, no secrets.
+#   e2e     — the real stack, one leg per device-keys setting and Authority Server mode.
+#   touchid — the Touch ID journeys on macOS.
+# Every repository is public, so all jobs also run for pull requests from forks.
 
 on:
   push:
@@ -71,12 +72,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Everything a contributor can run without the proprietary Authority Server:
-  # the published conformance vectors, the profile contract, and the MUST map.
-  # No secrets, no private checkout — so this job runs on a fork's pull request,
-  # which the full suite below cannot. Without it an outside contributor's first
-  # PR failed at a checkout step they had no way to satisfy, and the failure
-  # looked like their fault.
+  # The fast check: the published conformance vectors, the profile contract,
+  # and the MUST map. No server, no secrets. It runs in about a minute.
   offline:
     name: Offline conformance (no Authority Server)
     runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04 (ubuntu-latest since 2026-11-17)
@@ -271,8 +268,8 @@ jobs:
         run: npm ci
 
       # Built from the checked-out ref's own Dockerfile, as the Authority Server's kit check builds it. The phone app
-      # inside is built from the gateway commit in image_gateway_sha (the Dockerfile's pin can predate what the image
-      # needs at start; see the AS repo's scripts/selfhost-kit-check.sh, KIT_GATEWAY_SHA).
+      # inside comes from the gateway commit pinned in that Dockerfile. A dispatch can name another commit in
+      # image_gateway_sha.
       - name: Build — Authority Server image (image leg)
         if: matrix.as_mode == 'image'
         working-directory: suveren-authority-server
@@ -320,7 +317,8 @@ jobs:
       - name: Run E2E
         working-directory: hap-e2e
         # No Gmail/Google/Stripe credentials in CI — a deliberate decision, not
-        # an oversight (2026-08-26). Four suites self-skip here and are run by
+        # an oversight (2026-08-26). Two suites and the Stripe half of e2e.test.ts
+        # skip themselves here and are run by
         # hand against real providers; see README "Credential-gated suites" for
         # what they cover and when they must be run. Everything that gates
         # reads, writes, bounds and receipts runs credential-free, which is
