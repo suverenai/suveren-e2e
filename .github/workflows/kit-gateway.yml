@@ -1,0 +1,167 @@
+name: Kit with a gateway
+
+# One job where a REAL gateway works against a REAL self-hosted Authority Server kit install, installed the way a customer
+# installs them. Until now the Authority Server's own kit jobs started the kit with no gateway, and this repository's image
+# leg started the image from its own harness, not from the kit. Nothing tested the two together.
+#
+# What the job does (each step has its own log; the spec steps name what they prove with "ok:" lines):
+#   1. two DNS names (an /etc/hosts line), a company CA made in the job, the kit installed from deploy/compose with
+#      install.sh --yes: Caddy, own certificate files (TLS mode 2), bundled Postgres, port 443;
+#   2. the company administrator: a passkey, the team install.sh made, ONE profile enabled for it (Team > Profiles >
+#      Configure > "May create mandates", by the route that form saves to), ONE person added with `suveren-as create-user`;
+#   3. the gateway as npm ships it: built from the gateway checkout, packed with `npm pack`, installed with
+#      `npm install -g`, with IT's system policy file /etc/suveren/gateway-policy.json (AsUrl, CaFile, InstallMethod managed,
+#      Team, AppOrigin), started with `suveren-gateway start`, opened with `suveren-gateway open`;
+#   4. the person: Connect in a real browser against the company server (one-time sign-in code), unlock password, recovery
+#      code, a records mandate given with the password; then the AI (an MCP client): one read (no ticket), one write (a
+#      ticket the server signed, verified), one write over the limit (refused), and with the Authority Server stopped a
+#      write is refused (fail closed).
+#
+# Where it lives: here, not in the Authority Server repository, because the gateway side needs this repository's harness
+# (browser, MCP client, the administrator's passkey helper, the helpers for the gateway's own sign-in screens). The
+# Authority Server repository's workflow `kit-gateway.yml` calls this one on every pull request that touches deploy/compose
+# or the Dockerfile (workflow_call, with the pull request's own commit as as_ref). It also runs nightly here, so a change in
+# the gateway's main or in hap-profiles that breaks the pair is seen the next morning.
+
+on:
+  schedule:
+    # 05:30 UTC daily, before the full suite at 06:00.
+    - cron: '30 5 * * *'
+  pull_request:
+    paths:
+      - '.github/workflows/kit-gateway.yml'
+      - 'ci/kit-gateway/**'
+      - 'e2e/kit/**'
+      - 'playwright.kit.config.ts'
+      - 'src/helpers/kit-state.ts'
+      - 'src/helpers/admin-passkey.ts'
+  workflow_dispatch:
+    inputs:
+      as_ref:
+        description: 'suveren-authority-server ref (branch, tag or SHA). Its deploy/compose and Dockerfile are what is installed.'
+        required: false
+        default: 'main'
+      gateway_ref:
+        description: 'suveren-gateway ref to build the npm package from.'
+        required: false
+        default: 'main'
+      profiles_ref:
+        description: 'hap-profiles ref (the gateway package ships it; the Authority Server image bundles its own).'
+        required: false
+        default: 'main'
+  workflow_call:
+    inputs:
+      as_ref:
+        type: string
+        required: false
+        default: 'main'
+      gateway_ref:
+        type: string
+        required: false
+        default: 'main'
+      profiles_ref:
+        type: string
+        required: false
+        default: 'main'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kit-gateway-${{ github.ref }}-${{ inputs.as_ref || 'main' }}-${{ inputs.gateway_ref || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  kit-gateway:
+    name: Kit install + gateway (real Authority Server kit, real gateway package)
+    runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out suveren-e2e
+        uses: actions/checkout@v6
+        with:
+          path: suveren-e2e
+
+      - name: Check out suveren-authority-server (the kit and the Dockerfile under test)
+        uses: actions/checkout@v6
+        with:
+          repository: suverenai/suveren-authority-server
+          path: suveren-authority-server
+          ref: ${{ inputs.as_ref || 'main' }}
+
+      - name: Check out suveren-gateway
+        uses: actions/checkout@v6
+        with:
+          repository: suverenai/suveren-gateway
+          path: suveren-gateway
+          ref: ${{ inputs.gateway_ref || 'main' }}
+
+      - name: Check out hap-profiles
+        uses: actions/checkout@v6
+        with:
+          repository: humanagencyprotocol/hap-profiles
+          path: hap-profiles
+          ref: ${{ inputs.profiles_ref || 'main' }}
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Install this suite, the browser, and certutil (the browser's trust store)
+        working-directory: suveren-e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y -q libnss3-tools
+          # The folder the install steps keep their state in (runner.temp is not available in a job-level env block).
+          echo "KITGW_DIR=$RUNNER_TEMP/kitgw" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/kitgw"
+
+      - name: 1. Install the Authority Server kit (names, company CA, install.sh --yes)
+        run: |
+          suveren-e2e/ci/kit-gateway/01-install-kit.sh suveren-authority-server
+          # From here on Node (the specs) trusts the company CA, as the person's computer does.
+          echo "NODE_EXTRA_CA_CERTS=$KITGW_DIR/ca/ca.pem" >> "$GITHUB_ENV"
+
+      - name: 2. The administrator enables a profile for the team and adds one person
+        working-directory: suveren-e2e
+        run: npx playwright test -c playwright.kit.config.ts e2e/kit/01-team.spec.ts
+
+      - name: 3. Build the gateway package (npm pack)
+        run: suveren-e2e/ci/kit-gateway/02-build-gateway.sh suveren-gateway hap-profiles
+
+      - name: 4. Install the gateway with IT's policy file and start it
+        run: suveren-e2e/ci/kit-gateway/03-install-gateway.sh
+
+      - name: 5. The person connects, gives a mandate; the AI reads, writes, is refused, fails closed
+        working-directory: suveren-e2e
+        run: npx playwright test -c playwright.kit.config.ts e2e/kit/02-person.spec.ts
+
+      - name: Logs of a failed run
+        if: failure()
+        run: |
+          echo "::group::kit state"; (cd "$KITGW_DIR/kit" && docker compose ps -a) || true; echo "::endgroup::"
+          echo "::group::Authority Server log"; (cd "$KITGW_DIR/kit" && docker compose logs --tail 200 as) || true; echo "::endgroup::"
+          echo "::group::proxy log"; (cd "$KITGW_DIR/kit" && docker compose logs --tail 60 proxy) || true; echo "::endgroup::"
+          echo "::group::gateway log"; tail -n 200 "$HOME/.suveren/gateway.log" || true; echo "::endgroup::"
+
+      - name: Upload screenshots and traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kit-gateway
+          path: |
+            suveren-e2e/test-results/**
+            suveren-e2e/playwright-report/**
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Tear down
+        if: always()
+        run: |
+          suveren-gateway stop || true
+          (cd "$KITGW_DIR/kit" && docker compose down -v --remove-orphans) || true
