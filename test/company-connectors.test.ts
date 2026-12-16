@@ -10,8 +10,8 @@
  *    Authority Server; a write over the limit is refused by the server;
  *  - a manifest that marks `delete_contact` as a read is refused visibly: not loaded, the reason on the connectors
  *    endpoint the page reads, the AI told only that it is unavailable, `check-manifest` prints the same reason and exits 1;
- *  - a manifest without `manifestVersion`, and one with a version the gateway does not read, are refused: not loaded, the
- *    reason on the connectors endpoint and in `check-manifest`, in the same sentence;
+ *  - a manifest without `manifestVersion` is read as "1" and loads; one with a version the gateway does not read ("2") is
+ *    refused: not loaded, the reason on the connectors endpoint and in `check-manifest`, in the same sentence;
  *  - the folder lives outside the install and the data folder: the gateway restarts on the same data and the same
  *    folder and the connector runs again, the same mandate still holds;
  *  - an edited integrations.json entry is put back to the manifest;
@@ -173,7 +173,8 @@ describe.skipIf(!POSIX_USER)('what the gateway loaded from the IT folder', () =>
     expect(mine.mcp.command).toBe(process.execPath);
     expect(mine.mcp.args[0]).toBe(join(connectorsDir, 'acme-customers', 'server.mjs'));
     // The shipped connectors are not marked.
-    expect(answer.manifests.filter((m) => m.addedByCompany).map((m) => m.id)).toEqual(['acme-customers']);
+    // acme-no-version has no manifestVersion and is read as "1": it loads too.
+    expect(answer.manifests.filter((m) => m.addedByCompany).map((m) => m.id).sort()).toEqual(['acme-customers', 'acme-no-version']);
   });
 
   it('the connectors page is told why the mislabelled one was not loaded, and does not get it as a connector', async () => {
@@ -192,27 +193,24 @@ describe.skipIf(!POSIX_USER)('what the gateway loaded from the IT folder', () =>
     }
   });
 
-  it('a manifest without manifestVersion, and one with a version the gateway does not read, are refused with the same sentence on the page and in check-manifest', () => {
-    const missing = '"manifestVersion" is missing. Add "manifestVersion": 1 to manifest.json. This gateway reads manifest version 1';
-    const unknown = '"manifestVersion" is 2, which this gateway does not read. It reads manifest version 1';
-    return (async () => {
-      const answer = await manifests();
-      expect(answer.manifests.map((m) => m.id)).not.toContain('acme-no-version');
-      expect(answer.manifests.map((m) => m.id)).not.toContain('acme-future-version');
-      expect(answer.companyConnectors!.refused.find((r) => r.id === 'acme-no-version')!.reason).toBe(missing);
-      expect(answer.companyConnectors!.refused.find((r) => r.id === 'acme-future-version')!.reason).toBe(unknown);
-      const run = (target: string) => spawnSync(process.execPath, ['-e', `
-        import('${join(GW_DIR, 'apps', 'mcp-server', 'dist', 'check-manifest-cli.mjs')}').then(async (m) => {
-          process.exitCode = await m.runCheckManifestCli([process.argv[1]], { profilesDir: ${JSON.stringify(PROFILES_DIR)}, manifestsDir: ${JSON.stringify(join(GW_DIR, 'content', 'integrations'))} });
-        });`, target], { encoding: 'utf8' });
-      const a = run(join(connectorsDir, 'acme-no-version'));
-      expect(a.status).toBe(1);
-      expect(a.stdout).toContain(missing);
-      const b = run(join(connectorsDir, 'acme-future-version'));
-      expect(b.status).toBe(1);
-      expect(b.stdout).toContain(unknown);
-      expect(run(join(connectorsDir, 'acme-customers')).stdout).toContain('ok       acme-customers (manifestVersion 1)');
-    })();
+  it('a manifest without manifestVersion is read as "1" and loads; one with a version the gateway does not read is refused, with the same sentence on the page and in check-manifest', async () => {
+    const unknown = '"manifestVersion" is "2", which this gateway does not read. It reads manifest version "1"';
+    const answer = await manifests();
+    expect(answer.manifests.map((m) => m.id)).toContain('acme-no-version');
+    expect(answer.companyConnectors!.refused.map((r) => r.id)).not.toContain('acme-no-version');
+    expect(answer.manifests.map((m) => m.id)).not.toContain('acme-future-version');
+    expect(answer.companyConnectors!.refused.find((r) => r.id === 'acme-future-version')!.reason).toBe(unknown);
+    const run = (target: string) => spawnSync(process.execPath, ['-e', `
+      import('${join(GW_DIR, 'apps', 'mcp-server', 'dist', 'check-manifest-cli.mjs')}').then(async (m) => {
+        process.exitCode = await m.runCheckManifestCli([process.argv[1]], { profilesDir: ${JSON.stringify(PROFILES_DIR)}, manifestsDir: ${JSON.stringify(join(GW_DIR, 'content', 'integrations'))} });
+      });`, target], { encoding: 'utf8' });
+    const none = run(join(connectorsDir, 'acme-no-version'));
+    expect(none.status).toBe(0);
+    expect(none.stdout).toContain('ok       acme-no-version (manifestVersion 1)');
+    const future = run(join(connectorsDir, 'acme-future-version'));
+    expect(future.status).toBe(1);
+    expect(future.stdout).toContain(unknown);
+    expect(run(join(connectorsDir, 'acme-customers')).stdout).toContain('ok       acme-customers (manifestVersion 1)');
   });
 
   it('the mislabelled connector cannot be switched on', async () => {
@@ -316,11 +314,14 @@ describe.skipIf(!POSIX_USER)('a company connector under an existing profile', ()
     expect((await call('acme-customers__get_contact', { id: 'c1' })).text).toContain('Ada Example');
   });
 
-  it('the AI is told the mislabelled connector is not available, and not why', async () => {
+  it('the AI is told which connectors are not available, in one sentence, and not why', async () => {
     const answer = (await (mcpClient ?? await connect()).callTool({ name: 'list-authorizations', arguments: {} })).content as Array<{ text?: string }>;
     const text = answer.map((c) => c.text ?? '').join('\n');
-    expect(text).toContain("acme-mislabelled is not available. The company's IT has to fix it");
+    // Two connectors are refused (mislabelled, future version): one sentence names both ids, in folder order.
+    expect(text).toContain("acme-future-version, acme-mislabelled are not available. The company's IT has to fix them");
+    expect(text).not.toContain('acme-no-version');
     expect(text).not.toContain('marked as read');
+    expect(text).not.toContain('manifestVersion');
   });
 });
 

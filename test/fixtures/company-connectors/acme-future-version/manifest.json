@@ -1,5 +1,5 @@
 {
-  "manifestVersion": 2,
+  "manifestVersion": "2",
   "id": "acme-future-version",
   "name": "Acme (future version)",
   "version": "1.0.0",
