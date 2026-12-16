@@ -27,13 +27,13 @@ import { join } from 'node:path';
 import { verifyTicketSignature, type TicketPayload } from '@humanagencyp/hap-core';
 
 import { ProcessManager } from '../src/helpers/process-manager.js';
-import { SPClient } from '../src/helpers/sp-client.js';
+import { SPClient, mintAuthorizationId } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
-  ROOT, RECORDS_DIST, RECORDS_INTEGRATION, grantRecordsMandate,
+  ROOT, PROFILES_DIR as LOCAL_PROFILES_DIR, RECORDS_DIST, RECORDS_INTEGRATION, grantRecordsMandate,
 } from '../src/helpers/gateway-stack.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
-import { computeBoundsHash, computeScopeHash, hashGateContent, hashExecutionContext } from '../src/helpers/crypto.js';
+import { computeBoundsHash, computeScopeHash, computeProfileHash, hashGateContent, hashExecutionContext } from '../src/helpers/crypto.js';
 // Gateway-internal: the same ReceiptArchive class and hex->did:key helper the
 // real gateway process uses — reading the SAME on-disk file a real tool call
 // just wrote, from this test process, is exactly how an operator's own
@@ -41,6 +41,7 @@ import { computeBoundsHash, computeScopeHash, hashGateContent, hashExecutionCont
 import { ReceiptArchive } from '../../suveren-gateway/apps/mcp-server/src/lib/receipt-archive.ts';
 import { issuerFromPublicKeyHex } from '../../suveren-gateway/apps/mcp-server/src/lib/issuer-from-hex.ts';
 import { e2ePort } from '../src/helpers/ports.js';
+import { localProfilesForAs, profilesDirWithFixtures } from '../src/helpers/local-profiles.js';
 
 const PROFILES_DIR = join(ROOT, 'hap-profiles');
 
@@ -155,9 +156,59 @@ describe('A profile whose appliesTo names an unregistered action type is refused
   const pm = new ProcessManager();
   let sp: SPClient;
   const PORT = e2ePort(18913);
+  const BAD_ID = 'e2e.test/fixtures/bad-appliesto@1.0';
+
+  const badProfile = {
+    id: BAD_ID,
+    name: 'E2E bad appliesTo fixture',
+    version: '1.0',
+    description: 'Throwaway fixture profile: appliesTo names an action type the registry does not declare.',
+    boundsSchema: {
+      // "write" is the only registered action type; the bound below
+      // claims to apply to "delete" too, which is NOT in this list.
+      actionTypes: ['write'],
+      keyOrder: ['profile', 'write_daily_max'],
+      fields: {
+        profile: { type: 'string', required: true },
+        write_daily_max: {
+          type: 'number',
+          required: true,
+          displayName: 'Daily write limit',
+          description: 'E2E fixture bound.',
+          boundType: { kind: 'cumulative_count', window: 'daily' },
+          appliesTo: ['write', 'delete'],
+        },
+      },
+    },
+    scopeSchema: { keyOrder: [], fields: {} },
+    executionContextSchema: { fields: {} },
+    requiredGates: ['intent'],
+    ttl: { default: 3600, max: 86400 },
+  };
+
+  function mandateUnder(user: { did: string }, groupId: string, profileId: string) {
+    const bounds = { profile: profileId, write_daily_max: 5 };
+    return {
+      authorization_id: mintAuthorizationId(),
+      profile_id: profileId,
+      profile_hash: computeProfileHash(badProfile),
+      group_id: groupId,
+      bounds,
+      bounds_hash: computeBoundsHash(bounds, ['profile', 'write_daily_max']),
+      scope_hash: computeScopeHash({}, []),
+      domain: 'owner',
+      did: user.did,
+      commitment_mode: 'automatic',
+      gate_content_hashes: hashGateContent({ intent: 'E2E: a profile with a bad appliesTo.' }),
+      execution_context_hash: hashExecutionContext({ profile: profileId }),
+    };
+  }
 
   beforeAll(async () => {
-    await pm.startSP(PORT);
+    // The bad profile is served by the AS like any configured source, so what is tested is the
+    // refusal when a mandate is requested under it.
+    const asProfiles = localProfilesForAs(profilesDirWithFixtures(LOCAL_PROFILES_DIR, [badProfile]));
+    await pm.startSP(PORT, { cwd: asProfiles.cwd, env: asProfiles.env });
     sp = new SPClient(`http://localhost:${PORT}`);
   }, 60_000);
 
@@ -165,48 +216,24 @@ describe('A profile whose appliesTo names an unregistered action type is refused
 
   it('PROFILE_INVALID — appliesTo names an action type outside boundsSchema.actionTypes', async () => {
     const user = await sp.register('Bad AppliesTo', `bad-appliesto-${Date.now()}@test.local`);
+    const groupId = await sp.getPersonalGroupId(user.apiKey);
 
-    const badProfile = {
-      id: 'e2e-bad-appliesto',
-      name: 'E2E bad appliesTo fixture',
-      version: '1.0',
-      description: 'Throwaway community profile: appliesTo names an action type the registry does not declare.',
-      boundsSchema: {
-        // "write" is the only registered action type; the bound below
-        // claims to apply to "delete" too, which is NOT in this list.
-        actionTypes: ['write'],
-        keyOrder: ['profile', 'write_daily_max'],
-        fields: {
-          profile: { type: 'string', required: true },
-          write_daily_max: {
-            type: 'number',
-            required: true,
-            displayName: 'Daily write limit',
-            description: 'E2E fixture bound.',
-            boundType: { kind: 'cumulative_count', window: 'daily' },
-            appliesTo: ['write', 'delete'],
-          },
-        },
-      },
-      executionContextSchema: { fields: {} },
-      requiredGates: ['intent'],
-      ttl: { default: 3600, max: 86400 },
-    };
+    const r = await sp.submitMandateRaw(user.apiKey, mandateUnder(user.user, groupId, BAD_ID));
+    expect(r.status, 'a mandate under a profile whose appliesTo names an unregistered action type must be refused').toBe(422);
+    const text = JSON.stringify(r.body);
+    expect(text).toMatch(/PROFILE_INVALID/);
+    expect(text).toContain('appliesTo');
+    expect(text).toContain('delete');
+    expect(text).toContain('actionTypes');
+  });
 
-    // The AS validates a community profile's shape at AUTHORING time (POST
-    // /api/profiles), before it could ever be resolved for a mandate —
-    // createProfile() throws on a non-2xx; assert on the refusal itself.
-    let error: Error | undefined;
-    try {
-      await sp.createProfile(user.apiKey, badProfile);
-    } catch (e) {
-      error = e as Error;
-    }
-    expect(error, 'a profile whose appliesTo names an unregistered action type must be refused').toBeDefined();
-    expect(error!.message).toMatch(/PROFILE_INVALID/);
-    expect(error!.message).toContain('appliesTo');
-    expect(error!.message).toContain('delete');
-    expect(error!.message).toContain('actionTypes');
+  it('PROFILE_NOT_FOUND — a mandate naming a profile that is in no configured source is refused (profiles are not uploaded)', async () => {
+    const user = await sp.register('Unknown Profile', `unknown-profile-${Date.now()}@test.local`);
+    const groupId = await sp.getPersonalGroupId(user.apiKey);
+
+    const r = await sp.submitMandateRaw(user.apiKey, mandateUnder(user.user, groupId, `community/${user.user.id}/not-a-source@1.0`));
+    expect(r.status).toBe(400);
+    expect(JSON.stringify(r.body)).toMatch(/PROFILE_NOT_FOUND/);
   });
 });
 

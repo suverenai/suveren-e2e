@@ -40,6 +40,8 @@ import {
   computeProfileHash,
 } from '../src/helpers/crypto.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
+import { localProfilesForAs, profilesDirWithFixtures } from '../src/helpers/local-profiles.js';
 
 const SP_PORT = e2ePort(18950);
 const GW_PORT = e2ePort(18951);
@@ -54,7 +56,7 @@ function testProfile(id: string) {
     id,
     name: 'E2E AU2 blocked-recording fixture',
     version: '1.0',
-    description: 'Throwaway community profile for AU2 real-path recording coverage. Not a published hap-profiles profile.',
+    description: 'Throwaway fixture profile for AU2 real-path recording coverage. Not a published hap-profiles profile.',
     boundsSchema: {
       actionTypes: ['write', 'setup'],
       keyOrder: BOUNDS_KEY_ORDER,
@@ -169,15 +171,14 @@ function readDenials(): DenialRecord[] {
 
 beforeAll(async () => {
   pm.buildGateway();
-  await pm.startSP(SP_PORT);
+  profileId = 'e2e.test/fixtures/au2-blocked-fixture@1.0';
+  const asProfiles = localProfilesForAs(profilesDirWithFixtures(PROFILES_DIR, [testProfile(profileId)]));
+  await pm.startSP(SP_PORT, { cwd: asProfiles.cwd, env: asProfiles.env });
 
   const user = await sp.register('AU2 E2E', `au2-blocked-${Date.now()}@test.local`);
   apiKey = user.apiKey;
   const did = user.user.did;
   const groupId = await sp.getPersonalGroupId(apiKey);
-
-  const created = await sp.createProfile(apiKey, testProfile('au2-blocked-fixture@1.0'));
-  profileId = created.profile_id;
 
   const profilesDir = join(work, 'profiles');
   mkdirSync(profilesDir, { recursive: true });

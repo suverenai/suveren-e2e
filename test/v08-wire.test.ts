@@ -28,6 +28,7 @@ import { SPClient, mintAuthorizationId } from '../src/helpers/sp-client.js';
 import { hashGateContent, computeBoundsHash, computeScopeHash, computeProfileHash, sha256Hash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor, loadProfile } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { localProfilesForAs, profilesDirWithFixtures } from '../src/helpers/local-profiles.js';
 
 const SP_PORT = e2ePort(19510); // unused elsewhere in the suite as of 2026-11-04
 const SP_URL = `http://localhost:${SP_PORT}`;
@@ -68,7 +69,7 @@ function executionContextHashOf(profileDoc: Record<string, unknown>): string {
   return sha256Hash(canonicalize(profileDoc.executionContextSchema ?? {}));
 }
 
-/** A throwaway community profile with every v0.8 bounds field kind the
+/** A throwaway fixture profile with every v0.8 bounds field kind the
  * contract exercises: a per-transaction bound with `requiredFor` and
  * `maximum`, a cumulative sum with `appliesTo`, an enum marked
  * `enforcedBy: "gatekeeper"`. */
@@ -77,7 +78,7 @@ function fixtureProfile(id: string): Record<string, unknown> {
     id,
     name: 'v0.8 wire fixture',
     version: '1.0',
-    description: 'Throwaway community profile for the v0.8 wire contract. Not a published hap-profiles profile.',
+    description: 'Throwaway fixture profile for the v0.8 wire contract. Not a published hap-profiles profile.',
     boundsSchema: {
       actionTypes: ['charge', 'refund', 'delete'],
       keyOrder: ['profile', 'amount_max', 'amount_daily_max', 'delete_daily_max', 'read_access'],
@@ -150,14 +151,15 @@ async function issueFixtureMandate(overrides: Record<string, unknown> = {}) {
 }
 
 beforeAll(async () => {
-  await pm.startSP(SP_PORT);
+  fixtureId = 'e2e.test/fixtures/v08-wire-fixture@1.0';
+  fixtureDoc = fixtureProfile(fixtureId);
+  // The AS serves the fixture like any configured source: a copy of the local hap-profiles checkout plus this profile.
+  const asProfiles = localProfilesForAs(profilesDirWithFixtures(PROFILES_DIR, [fixtureDoc]));
+  await pm.startSP(SP_PORT, { cwd: asProfiles.cwd, env: asProfiles.env });
   const u = await sp.register('v0.8 Owner', `v08-owner-${Date.now()}@test.local`);
   owner = { id: u.user.id, did: u.user.did, apiKey: u.apiKey };
   ownerGroupId = await sp.getPersonalGroupId(owner.apiKey);
   chargeDoc = loadProfile(CHARGE_ID, PROFILES_DIR);
-  fixtureDoc = fixtureProfile(`v08-fixture-${Date.now()}@1.0`);
-  fixtureId = (await sp.createProfile(owner.apiKey, fixtureDoc)).profile_id;
-  fixtureDoc = { ...fixtureDoc, id: fixtureId };
 }, 300_000);
 
 afterAll(async () => {
