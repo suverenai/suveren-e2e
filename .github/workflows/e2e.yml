@@ -154,7 +154,10 @@ jobs:
     # sign in with — test-only, refused by the AS in the self-hosted edition.
     services:
       postgres:
-        image: postgres:16
+        # The official Postgres image from AWS's public mirror of Docker Official Images (same digest as Docker Hub's
+        # postgres:16, checked 2026-12-16). Docker Hub refused anonymous pulls from the runners ("toomanyrequests") and
+        # failed whole legs at "Initialize containers".
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_PASSWORD: e2e
           POSTGRES_DB: suveren_as
