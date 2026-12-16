@@ -10,13 +10,13 @@ covered.
 
 ## Three layers, and what each one needs
 
-The suite has a public half and a Suveren half. Read this table before cloning:
-most of it needs a checkout you may not have.
+The suite has three layers. Read this table before cloning: each layer needs
+more than the one before.
 
 | Layer | What it proves | What you need |
 |---|---|---|
-| **1. Offline conformance** | Canonicalisation bytes and hashes match the published vectors; every profile declares `actionTypes` and `appliesTo`; every mapped MUST resolves to a real test or a recorded gap | This repo and the public spec. `npm ci && npm run test:offline` — 70 tests, no server, no build, no credentials (it runs under its own `vitest.offline.config.ts`, which omits the build step the live suites need) |
-| **2. Live suite against Suveren** | The invariant itself: pre-flight tickets, fail-closed on an unreachable Authority Server, bounds, revocation, review flows, read governance, content binding | Everything in layer 1, plus a checkout of [`suveren-authority-server`](https://github.com/suverenai/suveren-authority-server) (open source), next to this repo. Without it, `npm test` fails in the build step |
+| **1. Offline conformance** | Canonicalisation bytes and hashes match the published vectors; every profile declares `actionTypes` and `appliesTo`; every mapped MUST resolves to a real test or a recorded gap | This repo, Node 22 and git. `npm ci && npm run test:offline` fetches the three public repositories it reads (spec, profiles, gateway) and runs 122 tests. No server, no build, no credentials. It runs under its own `vitest.offline.config.ts`, which skips the build step the live suites need |
+| **2. Live suite against Suveren** | The invariant itself: pre-flight tickets, fail-closed on an unreachable Authority Server, bounds, revocation, review flows, read governance, content binding | All six repositories next to this one, including [`suveren-authority-server`](https://github.com/suverenai/suveren-authority-server) (open source), plus Postgres 16 and pnpm. See *Running it*. Without the Authority Server checkout, `npm test` fails in the build step |
 | **3. Live suite against your own Authority Server** | That *your* implementation satisfies the same MUSTs | Not possible yet — see *Bring your own Authority Server* |
 
 **Everything is open source:** Suveren's Gateway and Authority Server, the
@@ -91,22 +91,45 @@ npm-workspaces monorepo; a standalone app at the checkout root also works). To
 use a checkout somewhere else, set `HAP_E2E_AS_REPO_DIR` to its root folder.
 There is no fallback to the old `suveren-as` checkout.
 
-Layers 1 and the parts of the browser suite that do not reach the Authority
-Server need the public five. Everything else needs `suveren-authority-server`.
+All six repositories are public. Layer 1 needs only the spec, the profiles and
+the gateway, and fetches them itself when they are missing. Layer 2 needs all six.
 
 ## Running it
 
-Layer 1, from a fresh clone of this repo alone:
+Layer 1, from a fresh clone of this repo:
 
 ```bash
 npm ci
-npm run test:offline      # 70 tests: vectors, profiles, the MUST map, the AS_DIR layout resolver
+npm run test:offline      # 122 tests: vectors, profiles, the MUST map, the AS_DIR layout resolver
 ```
 
-Layer 2, with all six repositories checked out as siblings:
+The first run fetches `hap-protocol`, `hap-profiles` and `suveren-gateway` into
+the folder that holds this repo. It fetches them at the commits pinned in
+`scripts/offline-siblings.mjs`. A checkout that is already there is used as it
+is. If a fetch fails, the run stops and names what to clone. Set
+`HAP_E2E_OFFLINE_FETCH=0` to stop with that message instead of fetching.
+
+Layer 2 needs more than the six repositories checked out as siblings:
+
+- Node 22 or newer, and pnpm 9 for the gateway.
+- Postgres 16. Set `SUVEREN_DB_URL` to it, for example
+  `postgres://postgres:e2e@localhost:5432/suveren_as`. Each suite makes its own
+  throwaway database there.
+- Chromium for Playwright. The phone app suite also needs WebKit.
+
+Install the siblings once, from this repo's folder:
 
 ```bash
+(cd ../suveren-gateway && pnpm install --frozen-lockfile)
+(cd ../suveren-authority-server && npm ci)
+(cd ../hap-records-mcp && npm ci && npm run build)
 npm ci
+npx playwright install chromium webkit
+```
+
+Then run layer 2:
+
+```bash
 npx vitest run            # protocol conformance
 npx playwright test       # browser journeys, production gateway
 npx playwright test -c playwright.simulation.config.ts   # the specs that use the practice CRM/ERP/mailbox (simulation gateway)
@@ -177,29 +200,30 @@ or a field that really is still called that.
 
 ## Where the tests are
 
-Counts measured 2026-11-25 (gateway at v0.46.0, others at main). Counts are what the runners report (parameterised cases expand at runtime, so
+Counts measured 2026-12-16, from the latest CI run on each repository's `main`. Counts are what the runners report (parameterised cases expand at runtime, so
 grepping the files under-counts).
 
 | Repo | Location | Cases | Runs in CI |
 |---|---|---|---|
-| **suveren-e2e** | `test/` (vitest, real stack) | 955 + 30 skipped | ✅ `e2e.yml` |
-| | `e2e/` (Playwright, browser journeys) | 96 + 15 skipped (two projects) | ✅ same workflow |
+| **suveren-e2e** | `test/` (vitest, real stack) | 1051 + 42 skipped (device keys on) | ✅ `e2e.yml` |
+| | `e2e/` (Playwright, browser journeys) | 40 (production gateway) + 71 (simulation gateway) | ✅ same workflow |
+| | `e2e/phone/` (Playwright, phone app, device keys on) | 48 + 54 skipped | ✅ same workflow |
 | | `conformance/` (the MUST map — data, not tests) | — | ✅ checked by `test/conformance-map.test.ts` |
-| **suveren-authority-server** | `apps/as/src/__tests__/` | 1633 + 25 skipped | ✅ `ci.yml` |
-| **suveren-gateway** | `apps/mcp-server/test/` | 2905 | ✅ `test.yml` |
-| | `apps/control-plane/src/__tests__/` | 1346 | ✅ same |
-| | `apps/ui/src/**` | 949 | ✅ same |
-| | `apps/approve/src/**` (phone app) | 400 | ✅ same |
-| | `packages/approval-card`, `pairing`, `unlock-helper` | 629, 23, 30 | ✅ same |
-| **hap-core** | `test/` | 734 (5 more files read the spec's vectors checkout) | ✅ `ci.yml` |
+| **suveren-authority-server** | `apps/as/src/__tests__/` | 2220 | ✅ `ci.yml` |
+| **suveren-gateway** | `apps/mcp-server/test/` | 3395 + 7 skipped | ✅ `test.yml` |
+| | `apps/control-plane/src/__tests__/` | 1723 + 45 skipped | ✅ same |
+| | `apps/ui/src/**` | 1106 + 1 skipped | ✅ same |
+| | `apps/approve/src/**` (phone app) | 549 | ✅ same |
+| | `packages/approval-card`, `pairing`, `unlock-helper` | 954, 23, 30 + 12 skipped | ✅ same |
+| **hap-core** | `test/` | 835 | ✅ `ci.yml` |
 | **hap-crm-mcp** | `src/` | 155 | ✅ `ci.yml` |
-| **hap-email-mcp** | `src/` | 104 | ✅ `ci.yml` |
-| **hap-erp-mcp** | `src/`, `test/` | 510 + 13 skipped | ✅ `ci.yml` |
+| **hap-email-mcp** | `src/` | 100 + 4 skipped | ✅ `ci.yml` |
+| **hap-erp-mcp** | `src/`, `test/` | 529 | ✅ `ci.yml` |
 | **hap-deploy-mcp** | `src/` | 34 | ✅ `ci.yml` |
 | **hap-records-mcp** | `src/` | 5 | ✅ `ci.yml` |
-| **hap-files-mcp** | — | not measured | — |
+| **hap-files-mcp** | `test/` | 114 + 2 skipped | ✅ `ci.yml` |
 | **hap-profiles** | — | 0 | validated from here (below) |
-| **hap-linkedin-mcp**, **hap-googlecalendar-mcp** | — | 0 | see *Connectors without a suite* |
+| **hap-linkedin-mcp**, **hap-googlecalendar-mcp** | — | 0 | their CI builds only; see *Connectors without a suite* |
 
 `hap-profiles` has no test tooling of its own. Two suites here hold it to its
 contract instead, because the checks are cross-repo by nature:
@@ -246,8 +270,10 @@ authorize) and `as-tls-pinning` (with `pin-tls` on, a relay with a different
 certificate receives no credential). Without `pin-tls`, only TLS protects the
 connection — recorded as an explicit skipped case, not a gap.
 
-`conformance/core-musts.ts` maps 31 normative MUSTs from *Ticket Issuance*,
-*Gatekeeper & Executor* and *Read Authorization* to the tests that hold them.
+`conformance/core-musts.ts` maps 52 normative MUSTs from *Ticket Issuance*,
+*Mandate Issuance*, *Proposals*, *Gatekeeper & Executor* and *Read
+Authorization*. 44 of them point to the tests that hold them. 8 point to where
+their gap is recorded.
 It doubles as the checklist an independent implementation would work through.
 Every entry resolves to real test files **or** to where its gap is recorded —
 never neither. The checker fails if a referenced file disappears or a ledger
@@ -270,7 +296,7 @@ and one component of this one was not open source then.)
 | **Owner mandate signatures** | Specification-led; nothing implemented (phased P1–P5 in the ledger). |
 | **Mollie reads** | Its MCP server is remote and publishes no tool list, so anything unclassified is gated as a **write** — safe, but reads consume a write budget and need a ticket. Classifying them needs credentials to capture the live tool list. |
 | **`read_daily_max`** | Declared on the email profile, never enforced — reads carry no ticket, so nothing counts them. Marked `enforced: false`, and `appliesTo: []`. |
-| **Credential-gated suites** | Four suites and the Stripe half of `e2e.test.ts` self-skip in CI (below). |
+| **Credential-gated suites** | Two suites (`calendar-read`, `calendar-limits-gateway`) and the Stripe half of `e2e.test.ts` skip themselves in CI (below). |
 
 ## Test processes worth knowing
 
@@ -295,7 +321,10 @@ and one component of this one was not open source then.)
 `.github/workflows/e2e.yml` runs both suites on every push to `main`, on every
 PR, and nightly at 06:00 UTC. It checks out all six repos, installs each,
 builds `hap-records-mcp`, installs Chromium, then runs vitest followed by
-Playwright (sequentially — they compete for the same ports). Chromium is
+Playwright (sequentially — they compete for the same ports). The nightly also
+runs the self-hosted image legs (see *Running the suite against the self-hosted
+image*). The offline job checks out only this repo and fetches its three
+siblings the way a fresh clone does. Chromium is
 installed before vitest because one vitest suite drives a real browser too:
 `report-e2e.test.ts` lays out the gateway's rendered report and the gateway UI
 in Chromium (box overlap, the CSS-only switch, phone width) inside the same
@@ -333,9 +362,9 @@ The suite needs gateway 0.52.0 or newer: it hands the gateway its internal secre
 Defaults are `main`, `main` and `both` (device keys are on in production; older gateways still run with them off). Dispatches for different refs run side
 by side; the same refs dispatched again replace the earlier run. The Authority
 Server applies its migrations when it starts, so a branch with new migrations
-needs nothing extra. `workflow_dispatch` runs the workflow file from the
-default branch, so a change to this file takes effect for dispatch only after
-it is merged to `main`.
+needs nothing extra. A dispatch runs the workflow file from the branch it
+names with `--ref` (default: `main`). To try a change to this file before it is
+merged, dispatch it with `--ref <your branch>`.
 
 ## Running the suite against the self-hosted image
 
@@ -370,8 +399,8 @@ What is different, on purpose, in the self-hosted edition, and what the harness 
 | A push key needs a contact address (`SUVEREN_VAPID_SUBJECT`) | Supplied when a suite gives only the key, as the kit does |
 | (harness, not product) The container cannot reach a stand-in service on the host's loopback | `phone-notifications` cases 1, 3, 4b (they need the stand-in push service) are skipped in image mode |
 
-Not yet run against the image: the phone app suite (`playwright.phone.config.ts`) and the macOS Touch ID job; the CI
-image leg leaves them out.
+The macOS Touch ID job does not run against the image. The phone app suite runs against the image only for the
+phone specs that `ci/team-only-image.specs` names.
 
 `test/self-hosted-image.test.ts` runs only in image mode and uses none of the stand-ins: the administrator signs in to
 a real gateway, grants a review-mode mandate in the company team, approves the AI's proposal, and the ticket the
@@ -382,8 +411,10 @@ gateway archived verifies against the image's `/api/as/pubkey`.
 and it lands in the company team, its AI acts under it and gets a ticket; creating, leaving and deleting a team are
 refused; once the team admin removes it, its lists answer `NO_TEAM` and its gateway refuses a new mandate.
 
-In CI: `gh workflow run e2e.yml -f as_mode=image` (or `both`). The image is built from the checked-out
-`as_ref`'s Dockerfile; `image_gateway_sha` chooses the gateway commit its phone app is built from.
+In CI, the nightly runs the image legs on `ci/team-only-image.specs`, with device keys off and on. To run them on
+demand: `gh workflow run e2e.yml -f as_mode=image -f image_specs=ci/team-only-image.specs`. Without `image_specs`, the
+image legs run the whole suite. The image is built from the checked-out `as_ref`'s Dockerfile. Its phone app comes
+from the gateway commit pinned in that Dockerfile, unless `image_gateway_sha` names another one.
 
 ## Credential-gated suites
 
@@ -394,6 +425,7 @@ than red-by-default. The cost is that they only run when someone runs them.
 | Suite | Needs | Covers |
 |---|---|---|
 | `calendar-read` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALENDAR_REFRESH_TOKEN` | Resource scope on reads, pre-fetch container filtering |
+| `calendar-limits-gateway` (11 tests) | The same three Google variables | The gateway's calendar limits before any ticket: a delete limit of 0 refuses every delete; event length and look-ahead come from start and end, not from numbers the AI states; unclear times are refused |
 | `e2e` (Stripe half) | `STRIPE_TEST_KEY` | Charge bounds against a real payment API |
 
 ### Connectors with no suite of their own — recorded, not overlooked
@@ -416,8 +448,9 @@ Gatekeeper — it runs after the ticket is signed. It can only make a call fail 
 send something malformed. That is why this is acceptable while an untested
 *enforcement* path would not be.
 
-`hap-crm-mcp` and `hap-googlecalendar-mcp` likewise have no in-repo tests, but
-both are driven directly by suites here (`crm-lifecycle`, `calendar-read`).
+`hap-googlecalendar-mcp` likewise has no tests in its own repo. Suites here
+drive it directly (`calendar-read`, `calendar-limits-gateway`), but only with
+Google credentials, so CI does not run them.
 
 **When they must be run by hand:**
 
@@ -434,7 +467,7 @@ defect; say so plainly rather than implying full coverage.
 
 ```bash
 GOOGLE_CLIENT_ID=… GOOGLE_CLIENT_SECRET=… GOOGLE_CALENDAR_REFRESH_TOKEN=… \
-  npx vitest run test/calendar-read.test.ts
+  npx vitest run test/calendar-read.test.ts test/calendar-limits-gateway.test.ts
 ```
 
 **Email is not in this table any more.** The third-party Gmail connector is gone: email runs through
