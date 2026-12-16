@@ -236,10 +236,13 @@ describe.skipIf(!POSIX_USER)('what the gateway loaded from the IT folder', () =>
       await refusals.waitFor({ state: 'visible', timeout: 30_000 });
       await expect_(refusals).toContain('Acme (mislabelled)');
       await expect_(refusals).toContain('the tool "delete_contact" is marked as read, but its name does not start with a reading word');
-      const card = page.locator('.card', { has: page.getByTestId('added-by-company') });
-      await card.first().waitFor({ state: 'visible', timeout: 15_000 });
-      await expect_(card.first()).toContain('Acme customers');
-      await expect_(card.first()).toContain('Added by your company');
+      // Two connectors are added by the company (acme-customers, and acme-no-version, which reads as manifestVersion "1"): pick each by name.
+      for (const name of ['Acme customers', 'Acme (no version)']) {
+        const card = page.locator('.card', { has: page.getByTestId('added-by-company') }).filter({ hasText: name });
+        await card.first().waitFor({ state: 'visible', timeout: 15_000 });
+        await expect_(card.first()).toContain('Added by your company');
+      }
+      await expect_(refusals).toContain('Acme (future version)');
       const dir = process.env.E2E_SHOTS_DIR;
       if (dir) await page.screenshot({ path: join(dir, 'company-connectors-page.png'), fullPage: true });
     } finally {
