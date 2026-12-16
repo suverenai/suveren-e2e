@@ -76,9 +76,6 @@ jobs:
     name: Kit install + gateway (real Authority Server kit, real gateway package)
     runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04
     timeout-minutes: 60
-    env:
-      KITGW_DIR: ${{ runner.temp }}/kitgw
-      NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/kitgw/ca/ca.pem
     steps:
       - name: Check out suveren-e2e
         uses: actions/checkout@v6
@@ -120,10 +117,15 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
           sudo apt-get install -y -q libnss3-tools
-          mkdir -p "$KITGW_DIR"
+          # The folder the install steps keep their state in (runner.temp is not available in a job-level env block).
+          echo "KITGW_DIR=$RUNNER_TEMP/kitgw" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/kitgw"
 
       - name: 1. Install the Authority Server kit (names, company CA, install.sh --yes)
-        run: suveren-e2e/ci/kit-gateway/01-install-kit.sh suveren-authority-server
+        run: |
+          suveren-e2e/ci/kit-gateway/01-install-kit.sh suveren-authority-server
+          # From here on Node (the specs) trusts the company CA, as the person's computer does.
+          echo "NODE_EXTRA_CA_CERTS=$KITGW_DIR/ca/ca.pem" >> "$GITHUB_ENV"
 
       - name: 2. The administrator enables a profile for the team and adds one person
         working-directory: suveren-e2e
