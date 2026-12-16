@@ -279,10 +279,16 @@ jobs:
         env:
           GW_SHA: ${{ github.event.inputs.image_gateway_sha }}
         run: |
+          # The Dockerfile's pinned base image (node:22-alpine@sha256:...) comes from Docker Hub, which refuses anonymous
+          # pulls from the runners at times (429 toomanyrequests). The same digest is served by AWS's public mirror of the
+          # Docker Official Images, so the build takes the Dockerfile's own pin from there: same bytes, other host.
+          NODE_PIN=$(sed -n 's/^ARG NODE_IMAGE=node:\(.*\)$/\1/p' Dockerfile)
+          [ -n "$NODE_PIN" ] || { echo "no 'ARG NODE_IMAGE=node:<tag>@sha256:<digest>' line in the Dockerfile"; exit 1; }
+          NODE_ARG="NODE_IMAGE=public.ecr.aws/docker/library/node:$NODE_PIN"
           if [ -n "$GW_SHA" ]; then
-            docker build -t suveren-as:e2e --build-arg "GATEWAY_REF=$GW_SHA" --build-arg "GATEWAY_SHA=$GW_SHA" .
+            docker build -t suveren-as:e2e --build-arg "$NODE_ARG" --build-arg "GATEWAY_REF=$GW_SHA" --build-arg "GATEWAY_SHA=$GW_SHA" .
           else
-            docker build -t suveren-as:e2e .
+            docker build -t suveren-as:e2e --build-arg "$NODE_ARG" .
           fi
           docker image inspect --format '{{.Id}}' suveren-as:e2e
 
