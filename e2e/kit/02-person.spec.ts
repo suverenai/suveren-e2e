@@ -15,7 +15,9 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
@@ -145,7 +147,16 @@ test('2. the gateway is bound by IT\'s policy: this team, this server; the devic
   const status = await gwPage('GET', '/auth/device/status');
   expect(status.json, show(status)).toMatchObject({ setUp: true });
   const me = await gwPage('GET', '/api/groups/me');
-  console.log(`ok: gateway answers for ${health.spUrl}; device chain set up; team lookup ${me.status}`);
+  expect(me.status, show(me)).toBe(200);
+  expect(me.json.group?.id, 'the gateway reads the team the policy names').toBe(st.teamId);
+  expect(health.policyLocked, 'IT locked these settings').toEqual(expect.arrayContaining(['asUrl', 'caFile', 'installMethod', 'team', 'appOrigin']));
+  // The gateway paired with the server it was told to use: the key it stored is the one install.sh printed the fingerprint of.
+  const dataDir = process.env.SUVEREN_DATA_DIR ?? join(homedir(), '.suveren');
+  const pairing = JSON.parse(readFileSync(join(dataDir, 'as-pairing.json'), 'utf8')) as { asUrl: string; publicKeyHex: string };
+  const fp = createHash('sha256').update(Buffer.from(pairing.publicKeyHex, 'hex')).digest('hex').toUpperCase().match(/.{1,4}/g)!.join(':');
+  expect(pairing.asUrl).toBe(st.asUrl);
+  expect(fp, 'the key the gateway paired with is the one the kit printed').toBe(st.fingerprint);
+  console.log(`ok: gateway answers for ${health.spUrl}, team ${st.teamId}, locked by IT: ${(health.policyLocked as string[]).join(', ')}; paired with key ${fp}`);
 });
 
 test('3. the person gives the AI a records mandate (automatic, 1 write a day) with the unlock password', async () => {
@@ -221,6 +232,9 @@ test('4. the AI reads (no ticket), writes (a ticket is issued and verifies), wri
     try {
       const w3 = await callTool(c, 'records__create_record', { title: 'Third note, server down', content: 'Not allowed.', type: 'note' });
       expect(w3.isError, `a write with the Authority Server down must be refused: ${w3.text}`).toBe(true);
+      // Refused because the server cannot be reached, not because the daily limit is used up.
+      expect(w3.text, 'the refusal names the outage').toMatch(/SP unavailable|cannot be reached/i);
+      expect(w3.text, 'and not the limit').not.toMatch(/daily count|write_daily_max/i);
       console.log(`ok: with the Authority Server stopped the write is refused (${w3.text.slice(0, 160).replace(/\s+/g, ' ')})`);
     } finally {
       kitCompose('start', 'as');
