@@ -214,7 +214,7 @@ describe.skipIf(!available)('Commitment execution result retention (review mode,
   // isError AFTER approval — exactly the real-connector-refusal case #115
   // must retain and not count.
 
-  it('a review-mode write the connector refuses (isError, stale revision) after approval is recorded as FAILED, not executed, not counted locally', async () => {
+  it('a review-mode write the connector refuses (isError, stale revision) after approval is recorded as FAILED, not executed; the server keeps its reservation', async () => {
     const baselineUsage = await writeUsage();
 
     const read = await call('crm__get_contact', { id: contactId });
