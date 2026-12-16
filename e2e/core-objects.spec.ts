@@ -311,6 +311,28 @@ test.describe.serial('Core objects — dashboard, tickets, approvals (real stack
     await expect(chip).toContainText(area, { timeout: 30_000 });
     await expect(crmCard).toContainText('CRM');
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'e-integrations-areas.png'), fullPage: true });
+
+    // Click loss (2026-12-15): a text field has focus and an approval waits, so the "approvals waiting"
+    // bar shows and pushes the page down. Pressing a control moves focus on mousedown; the bar must not
+    // vanish before mouseup, or the page shifts and the click lands on the empty page. Press and release
+    // by hand, at the position the control had when the mouse went down.
+    await page.click('.sidebar-item:has-text("Settings")');
+    await page.waitForURL('**/settings');
+    const keyField = page.locator('input[name="ai-provider-api-key-credential-top"]');
+    await expect(keyField).toBeVisible({ timeout: 30_000 });
+    const fold = page.locator('details.ob-fold', { hasText: 'Advanced — AI assistant prompts' });
+    await expect(fold).not.toHaveAttribute('open', '');
+    await keyField.focus();
+    await expect(page.getByTestId('approval-bar')).toBeVisible({ timeout: 15_000 });
+    // The fold is far down the page: bring it on screen first (scrolling does not move focus), then measure.
+    await fold.locator('summary').scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('approval-bar')).toBeVisible();
+    const box = (await fold.locator('summary').boundingBox())!;
+    await page.mouse.move(box.x + 20, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(fold).toHaveAttribute('open', '', { timeout: 5_000 });
+    await expect(page.getByTestId('approval-bar')).toBeHidden({ timeout: 5_000 });
   });
   test('F: an automatic ticket shows its sentence, what was sent (sealed, checked) and what the CRM answered', async () => {
     test.skip(!HAS_TICKET_CONTENT, 'gateway without UI spec §14 (ticket content)');
