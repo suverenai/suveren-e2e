@@ -2,9 +2,9 @@
  * cumulative_usage on GET /api/authorizations/:id — real Authority Server.
  *
  * The mandate summary carries today's team-wide consumption against each of
- * the mandate's cumulative bounds, per (group, profile, actionType), over
- * every window the profile declares (daily, monthly here), read exactly as
- * the ticket reads it. Only an active member of the mandate's group is given
+ * the mandate's cumulative bounds, over every window the profile declares
+ * (daily, monthly here), read exactly as the ticket reads it: a bound counts
+ * every action type it governs. Only an active member of the mandate's group is given
  * it; anyone else gets the summary without the field.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -76,8 +76,10 @@ describe('cumulative_usage on the mandate summary', () => {
     expect(usage).toContainEqual(expect.objectContaining({ field: 'amount_daily_max', action_type: 'charge', used: 40, limit: 50 }));
     expect(usage).toContainEqual(expect.objectContaining({ field: 'amount_monthly_max', action_type: 'charge', used: 40, limit: 1000 }));
     expect(usage).toContainEqual(expect.objectContaining({ field: 'transaction_count_daily_max', action_type: 'charge', used: 2, limit: 3 }));
-    // The count is per action type: nothing was done as "subscribe".
-    expect(usage).toContainEqual(expect.objectContaining({ field: 'transaction_count_daily_max', action_type: 'subscribe', used: 0 }));
+    // The count is the bound's, not the action type's: transaction_count_daily_max governs charge, subscribe
+    // and unclassified together, so the two charges use it up for "subscribe" as well (nothing was done as
+    // "subscribe" itself). The ticket checks the same number.
+    expect(usage).toContainEqual(expect.objectContaining({ field: 'transaction_count_daily_max', action_type: 'subscribe', used: 2, limit: 3 }));
   });
 
   it('is not given to someone outside the mandate\'s group; the rest of the summary is unchanged', async () => {
