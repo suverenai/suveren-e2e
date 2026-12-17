@@ -3,7 +3,7 @@ import { registerAccount } from '../src/helpers/as-image';
 
 /**
  * Profile-config API (the v0.4 replacement for the removed /limits endpoint).
- * PUT /api/groups/:id/profile-config/:profileId  { approvers, caps }
+ * PUT /api/groups/:id/profile-config/:profileId  { approvers, grantors, caps }
  *   - admin (group creator) only; non-admin → 403
  * GET  → members only; unauthenticated → 401
  *
@@ -52,7 +52,7 @@ test.describe('Profile-config (group caps) API', () => {
   test('admin PUT and GET /profile-config round-trips', async ({ request }) => {
     const putRes = await request.put(pcUrl(), {
       headers: { 'x-api-key': adminKey, 'Content-Type': 'application/json' },
-      data: { approvers: [], caps: { amount_max: 50 } },
+      data: { approvers: [], grantors: 'all', caps: { amount_max: 50 } },
     });
     expect(putRes.ok()).toBe(true);
 
@@ -65,7 +65,7 @@ test.describe('Profile-config (group caps) API', () => {
   test('non-admin cannot update profile-config', async ({ request }) => {
     const putRes = await request.put(pcUrl(), {
       headers: { 'x-api-key': memberKey, 'Content-Type': 'application/json' },
-      data: { approvers: [], caps: {} },
+      data: { approvers: [], grantors: 'all', caps: {} },
     });
     expect(putRes.status()).toBe(403);
   });

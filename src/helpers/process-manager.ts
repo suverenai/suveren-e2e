@@ -330,6 +330,8 @@ export class ProcessManager {
      * request body is then used as it is. A suite that wants the shipped connector exactly as a person gets it sets this.
      */
     strictConnectors?: boolean;
+    /** Extra environment for both halves of the gateway, applied after the defaults. */
+    env?: Record<string, string>;
   }): Promise<ChildProcess> {
     const dataDir = this.getDataDir();
     const cpPort = opts.cpPort ?? await freePort();
@@ -346,6 +348,7 @@ export class ProcessManager {
         SUVEREN_PROFILES_DIR: opts.profilesDir,
         SUVEREN_AS_API_KEY: opts.spApiKey,
         ...(opts.simulation ? { SUVEREN_SIMULATION: '1' } : {}),
+        ...(opts.env ?? {}),
         // opts.mode is retained for caller compatibility; the gateway no
         // longer reads a MODE env var (group type is set via the AS).
       },
