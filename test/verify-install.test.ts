@@ -43,7 +43,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { X509Certificate, createHash, randomBytes } from 'node:crypto';
 import { createServer as createHttpServer, request as httpRequest, type Server as HttpServer } from 'node:http';
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
@@ -157,17 +157,37 @@ interface ResultFile {
   format: string; formatVersion: number; gatewayVersion?: string; asUrl?: string | null;
   startedAt: string; finishedAt: string; items: Item[]; exitCode: number;
 }
-interface Run { r: SpawnSyncReturns<string>; out: string; file: string | null; result: ResultFile | null; raw: string | null }
+interface Run { r: Exited; out: string; file: string | null; result: ResultFile | null; raw: string | null }
 
 const resultDir = (s: Stack) => join(s.opts.dataDir, 'verify-install');
 const resultFiles = (s: Stack): string[] => (existsSync(resultDir(s)) ? readdirSync(resultDir(s)).filter((f) => f.endsWith('.json')).sort() : []);
 
-/** `suveren-gateway verify-install [args]`, with no terminal attached, and the result file it wrote (if any). */
-function verifyInstall(s: Stack, args: string[] = [], extraEnv: Record<string, string> = {}): Run {
-  const before = new Set(resultFiles(s));
-  const r = spawnSync(process.execPath, [CLI, 'verify-install', ...args], {
-    env: cliEnv(s, extraEnv), encoding: 'utf-8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'],
+interface Exited { status: number | null; stdout: string; stderr: string }
+
+/**
+ * Run a command WITHOUT blocking this process. The servers this file runs in its own process (the TLS front, the redirect
+ * and the other host) must keep answering while the command talks to them: spawnSync would stop them for the whole run.
+ */
+function runCommand(cmd: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<Exited> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (c: string) => { stdout += c; });
+    child.stderr.setEncoding('utf8').on('data', (c: string) => { stderr += c; });
+    const timer = setTimeout(() => { child.kill('SIGKILL'); }, timeoutMs);
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      resolve({ status: code, stdout, stderr: signal ? `${stderr}\n[killed: ${signal}, after ${timeoutMs} ms or by a signal]` : stderr });
+    });
   });
+}
+
+/** `suveren-gateway verify-install [args]`, with no terminal attached, and the result file it wrote (if any). */
+async function verifyInstall(s: Stack, args: string[] = [], extraEnv: Record<string, string> = {}): Promise<Run> {
+  const before = new Set(resultFiles(s));
+  const r = await runCommand(process.execPath, [CLI, 'verify-install', ...args], cliEnv(s, extraEnv), 120_000);
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}`;
   const added = resultFiles(s).filter((f) => !before.has(f));
   expect(added.length, `at most one result file per run, got: ${added.join(', ')}`).toBeLessThanOrEqual(1);
@@ -265,8 +285,8 @@ describe('a healthy, signed-in gateway', () => {
   let full: Run;
   let readOnly: Run;
 
-  it('every read-only check passes, nothing fails, and the exit is 3: the signed part is not checked', () => {
-    full = verifyInstall(stackA);
+  it('every read-only check passes, nothing fails, and the exit is 3: the signed part is not checked', async () => {
+    full = await verifyInstall(stackA);
     expect(full.r.status, show(full)).toBe(3);
     expect(full.result, show(full)).not.toBeNull();
     // The checks that can pass on this stack do pass: gateway, server address, server health, protocol, paired key,
@@ -285,8 +305,8 @@ describe('a healthy, signed-in gateway', () => {
     expect(full.out).not.toMatch(/FAILED/);
   }, 180_000);
 
-  it('--read-only exits 3, never 0, and runs no signed item', () => {
-    readOnly = verifyInstall(stackA, ['--read-only']);
+  it('--read-only exits 3, never 0, and runs no signed item', async () => {
+    readOnly = await verifyInstall(stackA, ['--read-only']);
     expect(readOnly.r.status, show(readOnly)).toBe(3);
     expect(readOnly.result!.exitCode).toBe(3);
     const signed = readOnly.result!.items.filter((i) => /^S[0-9]/i.test(i.id));
@@ -312,7 +332,7 @@ describe('a healthy, signed-in gateway', () => {
     expect(full.file).not.toBe(readOnly.file);
   });
 
-  it('the result file holds no API key, internal secret, signing key, session or record contents', () => {
+  it('the result file holds no API key, internal secret, signing key, session or record contents', async () => {
     const secrets: Array<[string, string]> = [
       ['the API key', owner.apiKey],
       ['the gateway\'s internal secret', stackA.opts.secret],
@@ -337,7 +357,7 @@ describe('a healthy, signed-in gateway', () => {
     const ticketsBefore = await ticketCount(owner.apiKey);
     const filesBefore = resultFiles(stackA);
 
-    const run = verifyInstall(stackA, ['--read-only']);
+    const run = await verifyInstall(stackA, ['--read-only']);
     expect(run.r.status, show(run)).toBe(3);
 
     const after = { data: snapshot(stackA.opts.dataDir, ['verify-install']), home: snapshot(stackA.home) };
@@ -361,7 +381,7 @@ describe('a locked gateway', () => {
     expect(out.status).toBe(200);
     expect((await stackA.cp.waitForHealth((h) => !h.vaultUnlocked)).vaultUnlocked).toBe(false);
 
-    const run = verifyInstall(stackA, ['--read-only']);
+    const run = await verifyInstall(stackA, ['--read-only']);
     expect(run.r.status, show(run)).not.toBe(0);
     expect([1, 3]).toContain(run.r.status);
     expect(statusOf(run, 'R12'), show(run)).toBe('not-checked');
@@ -373,8 +393,8 @@ describe('a locked gateway', () => {
 });
 
 describe('a gateway set to Suveren\'s hosted server', () => {
-  it('without --hosted the command does not run its server checks against it, says so, and does not exit 0 or 1', () => {
-    const run = verifyInstall(stackC, ['--read-only']);
+  it('without --hosted the command does not run its server checks against it, says so, and does not exit 0 or 1', async () => {
+    const run = await verifyInstall(stackC, ['--read-only']);
     expect([2, 3], show(run)).toContain(run.r.status);
     expect(run.out).not.toMatch(/Unknown command/);
     expect(run.out).toContain('--hosted');
@@ -407,8 +427,8 @@ describe.skipIf(AS_IMAGE_MODE)('text from the server and the IT policy is printe
     await signIn(stackB, member.apiKey);
   }, 300_000);
 
-  it('no terminal control character reaches the output', () => {
-    const run = verifyInstall(stackB!, ['--read-only']);
+  it('no terminal control character reaches the output', async () => {
+    const run = await verifyInstall(stackB!, ['--read-only']);
     expect([1, 3], show(run)).toContain(run.r.status);
     const bad = run.out.split('\n').filter((l) => CONTROL.test(l));
     expect(bad.map((l) => JSON.stringify(l)), 'printed lines with terminal control characters').toEqual([]);
@@ -423,7 +443,7 @@ const CAN_ROOT = process.platform === 'linux' && typeof process.getuid === 'func
 if (!CAN_ROOT) console.error('[verify-install] the "run as root" case is SKIPPED: needs Linux with passwordless sudo (a CI runner).');
 
 describe.skipIf(!CAN_ROOT)('run as root', () => {
-  it('is refused (exit 2), and writes no result file', () => {
+  it('is refused (exit 2), and writes no result file', async () => {
     const before = resultFiles(stackA);
     const env = cliEnv(stackA);
     const pass = ['HOME', 'USERPROFILE', 'PATH', 'SUVEREN_DATA_DIR', 'SUVEREN_CP_PORT', 'SUVEREN_MCP_PORT', 'SUVEREN_AS_URL']
@@ -568,7 +588,7 @@ describe.skipIf(DEVICE_SKIP)('device keys on: the vault unlocked, but no session
   });
 
   it('with the server down: the connected account item is not passed', async () => {
-    const run = verifyInstall(stackD, ['--read-only']);
+    const run = await verifyInstall(stackD, ['--read-only']);
     expect([1, 3], show(run)).toContain(run.r.status);
     expect(statusOf(run, 'R11'), show(run)).not.toBe('passed');
     expect(statusOf(run, 'R12'), show(run)).toBe('passed'); // the vault itself is open
@@ -578,7 +598,7 @@ describe.skipIf(DEVICE_SKIP)('device keys on: the vault unlocked, but no session
     // The same server: its database and its key.
     await startAs2(as2Db ? { SUVEREN_DB_URL: as2Db } : {});
     expect(await signedIn(), 'the gateway signed in again before the check could run; the premise is gone').toBe(false);
-    const run = verifyInstall(stackD, ['--read-only']);
+    const run = await verifyInstall(stackD, ['--read-only']);
     const stillOut = !(await signedIn());
     expect(statusOf(run, 'R7'), show(run)).toBe('passed');
     if (stillOut) expect(statusOf(run, 'R11'), show(run)).not.toBe('passed');
@@ -612,7 +632,7 @@ describe.skipIf(!HAS_OPENSSL || process.platform === 'win32')('TLS to the Author
     return { key: readFileSync(join(work, `${name}.key`)), cert: readFileSync(join(work, `${name}.pem`)) };
   }
   const useLeaf = (which: keyof typeof leafs) => front.setSecureContext(leafs[which]);
-  const cli = (args: string[]) => spawnSync(process.execPath, [CLI, ...args], { env: cliEnv(stackT), encoding: 'utf-8', timeout: 60_000 });
+  const cli = (args: string[]) => runCommand(process.execPath, [CLI, ...args], cliEnv(stackT), 60_000);
   /** "matches the pinned fingerprint" and the like, said as a pass. */
   const claimsPinMatch = (text: string) => /pin/i.test(text) && /\bmatch(es|ed)?\b/i.test(text) && !/(not|n't|no longer|differ)/i.test(text);
 
@@ -647,44 +667,44 @@ describe.skipIf(!HAS_OPENSSL || process.platform === 'win32')('TLS to the Author
     front?.close();
   }, 60_000);
 
-  it('over the company CA, with a pin on file and pin-tls off: server health and certificate pass', () => {
-    const run = verifyInstall(stackT, ['--read-only']);
+  it('over the company CA, with a pin on file and pin-tls off: server health and certificate pass', async () => {
+    const run = await verifyInstall(stackT, ['--read-only']);
     expect(run.r.status, show(run)).toBe(3);
     for (const id of ['R7', 'R8', 'R9', 'R10']) expect(statusOf(run, id), `${id}\n${show(run)}`).toBe('passed');
   }, 180_000);
 
-  it('the server\'s certificate changed after pairing (same company CA), pin-tls off: trusted, but no pin match is claimed', () => {
+  it('the server\'s certificate changed after pairing (same company CA), pin-tls off: trusted, but no pin match is claimed', async () => {
     useLeaf('company2');
     try {
-      const run = verifyInstall(stackT, ['--read-only']);
+      const run = await verifyInstall(stackT, ['--read-only']);
       const r8 = item(run, 'R8');
       expect(r8.status === 'passed' && claimsPinMatch(r8.text), `R8 claims a pin match it did not check: ${r8.text}\n${show(run)}`).toBe(false);
       expect(statusOf(run, 'R7'), show(run)).toBe('passed');
     } finally { useLeaf('company'); }
   }, 180_000);
 
-  it('the same with pin-tls on: the certificate item FAILED', () => {
+  it('the same with pin-tls on: the certificate item FAILED', async () => {
     // Enabling needs the fingerprint checked out of band: the genuine certificate's, the one this gateway paired with.
     const spki = createHash('sha256').update(new X509Certificate(leafs.company.cert).publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
-    const on = cli(['config', 'set', 'pin-tls', 'on', '--expect-fingerprint', spki]);
+    const on = await cli(['config', 'set', 'pin-tls', 'on', '--expect-fingerprint', spki]);
     expect(on.status, `${on.stdout}${on.stderr}`).toBe(0);
     useLeaf('company2');
     try {
-      const run = verifyInstall(stackT, ['--read-only']);
+      const run = await verifyInstall(stackT, ['--read-only']);
       expect(run.r.status, show(run)).toBe(1);
       expect(statusOf(run, 'R8'), show(run)).toBe('failed');
       expect(statusOf(run, 'R10'), show(run)).not.toBe('passed');
     } finally {
       useLeaf('company');
-      const off = cli(['config', 'set', 'pin-tls', 'off']);
+      const off = await cli(['config', 'set', 'pin-tls', 'off']);
       expect(off.status, `${off.stdout}${off.stderr}`).toBe(0);
     }
   }, 180_000);
 
-  it('a certificate nobody trusts: the certificate item FAILED (not "the server does not answer")', () => {
+  it('a certificate nobody trusts: the certificate item FAILED (not "the server does not answer")', async () => {
     useLeaf('other');
     try {
-      const run = verifyInstall(stackT, ['--read-only']);
+      const run = await verifyInstall(stackT, ['--read-only']);
       expect(run.r.status, show(run)).toBe(1);
       expect(statusOf(run, 'R8'), show(run)).toBe('failed');
       for (const id of ['R7', 'R9', 'R10']) expect(statusOf(run, id), `${id}\n${show(run)}`).not.toBe('passed');
@@ -692,16 +712,18 @@ describe.skipIf(!HAS_OPENSSL || process.platform === 'win32')('TLS to the Author
   }, 180_000);
 
   for (const leaf of ['other', 'company'] as const) {
-    it(`NODE_TLS_REJECT_UNAUTHORIZED=0 in the person's shell (${leaf === 'other' ? 'a certificate nobody trusts' : 'the company certificate'}): FAILED or refused, never passed`, () => {
+    it(`NODE_TLS_REJECT_UNAUTHORIZED=0 in the person's shell (${leaf === 'other' ? 'a certificate nobody trusts' : 'the company certificate'}): FAILED or refused, never passed`, async () => {
       useLeaf(leaf);
       try {
-        const run = verifyInstall(stackT, ['--read-only'], { NODE_TLS_REJECT_UNAUTHORIZED: '0' });
+        const run = await verifyInstall(stackT, ['--read-only'], { NODE_TLS_REJECT_UNAUTHORIZED: '0' });
         expect(run.out).not.toMatch(/Unknown command/);
         expect([1, 2], show(run)).toContain(run.r.status);
         if (run.r.status === 2) expect(run.out, 'a refusal names the setting').toContain('NODE_TLS_REJECT_UNAUTHORIZED');
         if (run.r.status === 1) {
           expect(statusOf(run, 'R8'), show(run)).toBe('failed');
-          expect(statusOf(run, 'R10'), show(run)).not.toBe('passed');
+          // The key may pass only over a connection whose certificate was really checked: never with one nobody trusts.
+          // (With the company certificate the command checks with verification switched back on, so its key check stands.)
+          if (leaf === 'other') for (const id of ['R7', 'R9', 'R10']) expect(statusOf(run, id), `${id}\n${show(run)}`).not.toBe('passed');
         }
       } finally { useLeaf('company'); }
     }, 180_000);
@@ -734,9 +756,9 @@ describe('a server address that redirects to another host', () => {
 
   afterAll(() => { redirect?.close(); decoy?.close(); });
 
-  it('the server checks fail, never pass, and the other host is not contacted by the command', () => {
+  it('the server checks fail, never pass, and the other host is not contacted by the command', async () => {
     const before = decoyHits;
-    const run = verifyInstall(stackR, ['--read-only']);
+    const run = await verifyInstall(stackR, ['--read-only']);
     expect(run.r.status, show(run)).toBe(1);
     expect(statusOf(run, 'R7'), show(run)).toBe('failed');
     for (const id of ['R8', 'R9', 'R10']) expect(statusOf(run, id), `${id}\n${show(run)}`).not.toBe('passed');
@@ -747,7 +769,7 @@ describe('a server address that redirects to another host', () => {
 describe('the Authority Server stopped', () => {
   it('its health item FAILED, exit 1, and no item about the server passes', async () => {
     await pm.stopProcess('as', { confirmDownUrl: `${AS_URL}/api/as/pubkey` });
-    const run = verifyInstall(stackA, ['--read-only']);
+    const run = await verifyInstall(stackA, ['--read-only']);
     expect(run.r.status, show(run)).toBe(1);
     expect(run.result!.exitCode).toBe(1);
     expect(statusOf(run, 'R7'), show(run)).toBe('failed');
@@ -764,7 +786,7 @@ describe('the Authority Server\'s signing key replaced after pairing', () => {
     await pm.startSP(AS_PORT, { env: asKeyEnv(OTHER_KEY) });
     expect(((await (await fetch(`${AS_URL}/api/as/pubkey`)).json()) as { publicKey: string }).publicKey).toBe(OTHER_KEY.publicKeyHex);
 
-    const run = verifyInstall(stackA, ['--read-only']);
+    const run = await verifyInstall(stackA, ['--read-only']);
     expect(run.r.status, show(run)).toBe(1);
     expect(statusOf(run, 'R10'), show(run)).toBe('failed');
     expect(statusOf(run, 'R7'), show(run)).toBe('passed'); // the server itself is up and healthy: only the key is wrong
@@ -777,7 +799,7 @@ describe('the gateway stopped', () => {
   it('the gateway item FAILED, exit 1, and nothing that needs the gateway passes', async () => {
     if (agent) { await agent.close().catch(() => {}); agent = undefined; }
     await stopStack(stackA, 'a');
-    const run = verifyInstall(stackA, ['--read-only']);
+    const run = await verifyInstall(stackA, ['--read-only']);
     expect(run.r.status, show(run)).toBe(1);
     expect(statusOf(run, 'R1'), show(run)).toBe('failed');
     for (const id of ['R5', 'R11', 'R12', 'R16']) expect(statusOf(run, id), `${id}\n${show(run)}`).not.toBe('passed');
