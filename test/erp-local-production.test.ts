@@ -56,7 +56,7 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-import { COMPANY, ErpLocalStack, ERP_MANIFEST_PATH, P, TODAY_VIENNA, proposalIdOf, resultJson, type CallResult } from '../src/helpers/erp-local-stack.js';
+import { COMPANY, ErpLocalStack, ERP_MANIFEST_PATH, P, todayVienna, proposalIdOf, resultJson, type CallResult } from '../src/helpers/erp-local-stack.js';
 import { ViesStub } from '../src/helpers/vies-stub.js';
 import { viesCheckedDay } from '../src/helpers/vies-day.js';
 import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
@@ -273,7 +273,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
 
     it('an invoice is issued to the customer (the card confirms its VAT ID by VIES)', async () => {
       const id = await propose('erp__create_invoice', {
-        customer_id: c1.id, number: '2026-0001', document_date: TODAY_VIENNA, service_period: SERVICE_PERIOD,
+        customer_id: c1.id, number: '2026-0001', document_date: todayVienna(), service_period: SERVICE_PERIOD,
         lines: [{ description: 'Beratung September', qty: 10, unit: 'Std.', unit_price: 120, vat_rate: 20 }], net_total: 1200, currency: 'EUR',
       });
       const card = await s.cardPreview(id);
@@ -426,7 +426,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
     it('reverse charge without a VIES-valid VAT ID (D1): create_invoice refused before any card', async () => {
       const before = await invoiceCount();
       await expectBlockedBeforeAnyCard('erp__create_invoice', {
-        customer_id: deCustomer.id, number: '2026-0100', document_date: TODAY_VIENNA, service_period: SERVICE_PERIOD,
+        customer_id: deCustomer.id, number: '2026-0100', document_date: todayVienna(), service_period: SERVICE_PERIOD,
         lines: [{ description: 'Montage', qty: 1, unit_price: 900, vat_rate: 0 }], net_total: 900, currency: 'EUR',
       }, 'reverse-charge', /Reverse charge: VAT ID confirmed by VIES: failed/);
       expect(await invoiceCount()).toBe(before);
@@ -445,7 +445,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
     it('non-EU customer (F3): create_invoice refused before any proposal, Blocked entry, nothing issued', async () => {
       const before = await invoiceCount();
       await expectBlockedBeforeAnyCard('erp__create_invoice', {
-        customer_id: nonEu.id, number: '2026-0101', document_date: TODAY_VIENNA, service_period: SERVICE_PERIOD,
+        customer_id: nonEu.id, number: '2026-0101', document_date: todayVienna(), service_period: SERVICE_PERIOD,
         lines: [{ description: 'Beratung', qty: 1, unit_price: 500, vat_rate: 0 }], net_total: 500, currency: 'EUR',
       }, 'tax-supported', /Tax treatment supported for this customer: failed/);
       expect(await invoiceCount()).toBe(before);
@@ -455,7 +455,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
       const lq = await read('erp__list_quotes', {});
       const before = (Array.isArray(lq) ? lq : lq?.quotes ?? []).length;
       await expectBlockedBeforeAnyCard('erp__create_quote', {
-        customer_id: nonEu.id, number: 'A-2026-090', document_date: TODAY_VIENNA,
+        customer_id: nonEu.id, number: 'A-2026-090', document_date: todayVienna(),
         lines: [{ description: 'Beratung', qty: 1, unit_price: 500, vat_rate: 0 }], value: 500, discount_pct: 0, currency: 'EUR',
       }, 'tax-supported', /Tax treatment supported for this customer: failed/);
       const lq2 = await read('erp__list_quotes', {});
@@ -473,7 +473,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
 
     it('create_quote becomes a proposal; the card carries the quote PDF as it will be issued', async () => {
       quoteProposal = await propose('erp__create_quote', {
-        customer_id: c1.id, number: QUOTE_NO, document_date: TODAY_VIENNA, lines: QUOTE_LINES,
+        customer_id: c1.id, number: QUOTE_NO, document_date: todayVienna(), lines: QUOTE_LINES,
         value: 1900, discount_pct: 0, currency: 'EUR', valid_until: '2026-12-31',
       });
       const card = await s.cardPreview(quoteProposal);
@@ -499,7 +499,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
     it('own series: an invoice may not take the quote\'s number (F4)', async () => {
       const before = await invoiceCount();
       const r = await s.call('erp__create_invoice', {
-        customer_id: c1.id, number: QUOTE_NO, document_date: TODAY_VIENNA, service_period: SERVICE_PERIOD,
+        customer_id: c1.id, number: QUOTE_NO, document_date: todayVienna(), service_period: SERVICE_PERIOD,
         lines: [{ description: 'x', qty: 1, unit_price: 10, vat_rate: 20 }], net_total: 10, currency: 'EUR',
       });
       let text = r.text;
@@ -511,7 +511,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
 
     it('create_invoice {quote_id, quote_revision} → card shows the quote → approved → invoice with the quote\'s lines; quote converted', async () => {
       const id = await propose('erp__create_invoice', {
-        customer_id: c1.id, quote_id: QUOTE_NO, quote_revision: 1, number: '2026-0002', document_date: TODAY_VIENNA,
+        customer_id: c1.id, quote_id: QUOTE_NO, quote_revision: 1, number: '2026-0002', document_date: todayVienna(),
         service_period: SERVICE_PERIOD, net_total: 1900, currency: 'EUR',
       });
       const card = await s.cardPreview(id);
@@ -528,7 +528,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
     it('AM2: a quote whose customer changed tax data since → conversion refused, naming both revisions; nothing issued', async () => {
       const am2Customer = await read('erp__find_customers', { uid: AM1_A.uid }).then((j) => (Array.isArray(j) ? j : j.customers)[0]);
       const qid = await propose('erp__create_quote', {
-        customer_id: am2Customer.id, number: 'A-2026-002', document_date: TODAY_VIENNA,
+        customer_id: am2Customer.id, number: 'A-2026-002', document_date: todayVienna(),
         lines: [{ description: 'Wartung', qty: 1, unit_price: 400, vat_rate: 20 }], value: 400, discount_pct: 0, currency: 'EUR',
       });
       await approveOk(qid);
@@ -539,7 +539,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
       expect(changed.revision).toBe(am2Customer.revision + 1);
       const before = await invoiceCount();
       const r = await s.call('erp__create_invoice', {
-        customer_id: am2Customer.id, quote_id: 'A-2026-002', quote_revision: 1, number: '2026-0003', document_date: TODAY_VIENNA,
+        customer_id: am2Customer.id, quote_id: 'A-2026-002', quote_revision: 1, number: '2026-0003', document_date: todayVienna(),
         service_period: SERVICE_PERIOD, net_total: 400, currency: 'EUR',
       });
       let text = r.text;
@@ -567,7 +567,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
 
     it('an invoice line priced off the list: the card shows the "Price vs. list" notice naming both prices; VAT matches', async () => {
       const id = await propose('erp__create_invoice', {
-        customer_id: c1.id, number: '2026-0004', document_date: TODAY_VIENNA, service_period: SERVICE_PERIOD,
+        customer_id: c1.id, number: '2026-0004', document_date: todayVienna(), service_period: SERVICE_PERIOD,
         lines: [{ item_id: item.id, description: 'Beratung (Sonderpreis)', qty: 3, unit: 'Std.', unit_price: 100, vat_rate: 20 }],
         net_total: 300, currency: 'EUR',
       });
@@ -581,7 +581,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
 
     it('item_revision pinned to 1, the price changes before approval → the invoice is refused at execution; nothing issued', async () => {
       const pinned = await propose('erp__create_invoice', {
-        customer_id: c1.id, number: '2026-0005', document_date: TODAY_VIENNA, service_period: SERVICE_PERIOD,
+        customer_id: c1.id, number: '2026-0005', document_date: todayVienna(), service_period: SERVICE_PERIOD,
         lines: [{ item_id: item.id, item_revision: 1, description: 'Beratung', qty: 1, unit: 'Std.', unit_price: 120, vat_rate: 20 }],
         net_total: 120, currency: 'EUR',
       });
@@ -602,7 +602,7 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
     it('a NEW call pinning the old item revision is refused too', async () => {
       const before = await invoiceCount();
       const r = await s.call('erp__create_invoice', {
-        customer_id: c1.id, number: '2026-0006', document_date: TODAY_VIENNA, service_period: SERVICE_PERIOD,
+        customer_id: c1.id, number: '2026-0006', document_date: todayVienna(), service_period: SERVICE_PERIOD,
         lines: [{ item_id: item.id, item_revision: 1, description: 'Beratung', qty: 1, unit: 'Std.', unit_price: 120, vat_rate: 20 }],
         net_total: 120, currency: 'EUR',
       });
@@ -697,7 +697,7 @@ describe.skipIf(!available)('7. a Local DB made by erp-mcp 0.9.5, under the new 
     expect((await approveOk(tid)).revision).toBe(2);
 
     const cid = await propose('erp__create_credit_note', {
-      invoice_id: 'F-2026-003', number: 'F-2026-006', document_date: TODAY_VIENNA, credit_total: 150, currency: 'EUR', reason: 'Storno',
+      invoice_id: 'F-2026-003', number: 'F-2026-006', document_date: todayVienna(), credit_total: 150, currency: 'EUR', reason: 'Storno',
     });
     const cn = await approveOk(cid);
     expect(cn).toMatchObject({ number: 'F-2026-006' });

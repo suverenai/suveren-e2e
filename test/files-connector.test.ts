@@ -1060,7 +1060,8 @@ describe.skipIf(!available)('Files connector (real AS + gateway + files-mcp + pr
       expect(sealed[0]).toMatchObject({ sha256: expectedSha, bytes: MAX_BYTES });
 
       const preview = await cpGet(`/proposal-status/${proposal}/attachment-preview/${expectedSha}`);
-      expect(preview.body?.status).toBe('ok');
+      // The reason goes into the failure: CI 49833686112 failed here once with only "expected 'error' to be 'ok'".
+      expect(preview.body?.status, `HTTP ${preview.status}: ${preview.body?.message ?? ''}`).toBe('ok');
       expect(sha256(Buffer.from(preview.body.contentBase64, 'base64'))).toBe(expectedSha);
 
       await commit(proposal);

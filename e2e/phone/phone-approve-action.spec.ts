@@ -33,7 +33,7 @@ import { ProcessManager } from '../../src/helpers/process-manager';
 import { GW_DIR, RECORDS_INTEGRATION, newSecret, recordTitles, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
 import { GatewayClient } from '../../src/helpers/gateway-client';
 import { e2ePort } from '../../src/helpers/ports';
-import { connectDb, enrolmentCode, http, newPerson, qrMatrix, show, stackFromEnv, until, type PhoneStack, type Person } from '../../src/helpers/phone-app';
+import { challengeRoom, connectDb, enrolmentCode, http, newPerson, qrMatrix, show, stackFromEnv, until, type PhoneStack, type Person } from '../../src/helpers/phone-app';
 
 const helper = process.env.HAP_E2E_HELPER_APP;
 const unavailable = process.env.HAP_E2E_PHONE_UNAVAILABLE ?? process.env.HAP_E2E_PHONE_GW_UNAVAILABLE;
@@ -59,6 +59,13 @@ test.beforeAll(async () => {
   if (unavailable) return;
   stack = stackFromEnv();
   db = await connectDb(stack);
+});
+// The phone opens the app, and the app makes the server prove its key: start each case with room in the server's
+// challenge budget, which every browser and gateway of the phone suite shares (challengeRoom says why).
+test.beforeEach(async () => {
+  if (unavailable) return;
+  const waited = await challengeRoom(db);
+  if (waited) test.info().setTimeout(test.info().timeout + waited);
 });
 test.afterAll(async () => {
   await db?.end().catch(() => undefined);

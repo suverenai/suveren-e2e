@@ -43,6 +43,7 @@ import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeH
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
+import { todayVienna } from '../src/helpers/erp-local-stack.js';
 
 const AS_PORT = e2ePort(19910);
 const MCP_PORT = e2ePort(19911);
@@ -83,14 +84,13 @@ const CUSTOMER = {
 };
 const NUMBER = '2026-0001';
 /** The invoice is dated today (the connector refuses any other day), in the
- *  connector's default timezone. */
-const TODAY_VIENNA = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-const INVOICE_ARGS = {
-  customer_id: CUSTOMER.id, number: NUMBER, document_date: TODAY_VIENNA,
+ *  connector's default timezone, taken when the call is made (todayVienna says why). */
+const invoiceArgs = () => ({
+  customer_id: CUSTOMER.id, number: NUMBER, document_date: todayVienna(),
   service_period: { from: '2026-09-01', to: '2026-09-30' },
   lines: [{ description: 'Beratung September 2026', qty: 10, unit: 'Std.', unit_price: 120, vat_rate: 20 }],
   net_total: 1200, currency: 'EUR',
-};
+});
 
 const pm = new ProcessManager();
 const sp = new SPClient(AS_URL);
@@ -244,7 +244,7 @@ describe.skipIf(!available)('Issue an invoice in production (real AS + gateway +
   });
 
   it('2. create_invoice becomes a proposal; the preview is the PDF as it will be issued, and consumes no number', async () => {
-    const r = await call('erp__create_invoice', INVOICE_ARGS);
+    const r = await call('erp__create_invoice', invoiceArgs());
     expect(r.denied, r.text).toBe(false);
     expect(r.text).toMatch(/Awaiting commitment/);
     invoiceProposal = proposalIdOf(r.text);

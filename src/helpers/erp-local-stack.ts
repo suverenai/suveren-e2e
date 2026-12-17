@@ -40,10 +40,14 @@ export const COMPANY = {
   default_payment_term_days: 14, vat_mode: 'normal',
 };
 
-/** Today in the connector's default timezone — documents must be dated today. */
-export const TODAY_VIENNA = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit',
-}).format(new Date());
+/**
+ * Today in the connector's default timezone — documents must be dated today. Read at the moment of use, never once at
+ * load: the scheduled CI run starts at any hour (GitHub delays the cron), and a constant taken before midnight in
+ * Vienna was a day behind the connector after it (CI 48893945648, 23:59 Vienna).
+ */
+export function todayVienna(at: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna', year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
+}
 
 export function readProfile(profileId: string): any {
   const index = JSON.parse(readFileSync(join(PROFILES_DIR, 'index.json'), 'utf8')) as { profiles: Record<string, string> };

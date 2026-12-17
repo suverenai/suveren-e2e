@@ -326,6 +326,37 @@ export async function clearMailboxes(db: pg.Client, userId: string): Promise<voi
   await db.query(`delete from pairing_mailboxes where user_id = $1`, [userId]);
 }
 
+// ─── The server's challenge budget ───────────────────────────────────────────────────
+
+/** POST /api/as/challenge: 30 per caller address per fixed 60-second window (suveren-authority-server
+ *  apps/as/src/app/api/as/challenge/route.ts, CHALLENGE_LIMIT / CHALLENGE_WINDOW_SECONDS). */
+const CHALLENGE_LIMIT = 30;
+const CHALLENGE_WINDOW_SECONDS = 60;
+
+/**
+ * Wait until the Authority Server's current challenge window has room for `need` more challenges, and return how long
+ * that took (ms; 0 when there was room).
+ *
+ * The app asks the server to prove its key each time it opens. A real phone is its own caller address with its own
+ * budget. In this suite every browser and every test gateway reaches the server from the same loopback address, so they
+ * share ONE budget, and a case that started late in a busy minute met a 429, which the app shows as "Cannot reach …"
+ * (CI 49539198110, 49587558610, 49764191750). This reads the server's own counter (rate_limit_buckets, the busiest
+ * challenge caller in the current window) and waits for the next window only when this one is too full. The limit
+ * itself is untouched.
+ */
+export async function challengeRoom(db: pg.Client, need = 12): Promise<number> {
+  const start = Date.now();
+  for (;;) {
+    const bucket = Math.floor(Date.now() / 1000 / CHALLENGE_WINDOW_SECONDS);
+    const { rows } = await db.query<{ used: number | null }>(
+      `select max(count)::int as used from rate_limit_buckets where key like 'challenge:%' and bucket = $1`, [bucket],
+    );
+    if ((rows[0]?.used ?? 0) + need <= CHALLENGE_LIMIT) return Date.now() - start;
+    const nextWindow = (bucket + 1) * CHALLENGE_WINDOW_SECONDS * 1000;
+    await new Promise((r) => setTimeout(r, Math.max(0, nextWindow - Date.now()) + 250));
+  }
+}
+
 // ─── A QR the phone's camera "sees" ──────────────────────────────────────────────────
 
 /** The modules of a QR code (true = dark). Error correction M, like the app's own encoder. */
