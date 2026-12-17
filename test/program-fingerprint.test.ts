@@ -23,7 +23,10 @@
  *  - a node_modules folder in ConnectorsDir or above it: the whole folder is refused;
  *  - an optional module the program asks for is never taken from the person's home ($HOME/.node_modules,
  *    $HOME/.node_libraries): the connector is refused, or runs without it;
- *  - a fingerprint from a place the person can write (SUVEREN_POLICY_FILE) is ignored;
+ *  - a .DS_Store or a __MACOSX folder added by a Mac or a zip does not stop an unchanged connector;
+ *  - a connectors folder next to npm's global node_modules folder is refused, and the reason names that folder;
+ *  - a fingerprint from a place the person can write (SUVEREN_POLICY_FILE) is ignored, and a system policy file owned by
+ *    the gateway's user counts for no company connector;
  *  - going back to 0.56.0 with the key set: 0.56.0 starts and runs the company connector without the check (as the IT
  *    guide says).
  *
@@ -328,6 +331,20 @@ describe.skipIf(!CAN_SUDO)('a program that changed after IT recorded it', () => 
   }, 120_000);
 });
 
+describe.skipIf(!CAN_SUDO)('files that copying and unpacking add', () => {
+  it('a .DS_Store and a __MACOSX folder (a Mac, a zip) do not stop a connector whose program is unchanged', async () => {
+    writeAsRoot(`${ACME}/.DS_Store`, '\u0000\u0000\u0000\u0001Bud1');
+    must('mkdir', '-p', `${ACME}/__MACOSX`);
+    writeAsRoot(`${ACME}/__MACOSX/._server.mjs`, '\u0000\u0005\u0016\u0007');
+    try {
+      const on = await switchOn('acme-customers');
+      expect(on.running, on.text).toBe(true);
+    } finally {
+      must('rm', '-rf', `${ACME}/.DS_Store`, `${ACME}/__MACOSX`);
+    }
+  }, 120_000);
+});
+
 describe.skipIf(!CAN_SUDO)('no fingerprint, or one that cannot be read', () => {
   it('no ConnectorFingerprints at all: every company connector is refused, each says no fingerprint is recorded', async () => {
     await restartWith(policyWith());
@@ -393,6 +410,30 @@ describe.skipIf(!CAN_SUDO)('code from outside the connector\'s folder', () => {
   }
 });
 
+describe.skipIf(!CAN_SUDO)('a connectors folder in a usual system place', () => {
+  it('next to npm\'s global node_modules folder: refused, and the reason names that folder', async () => {
+    // IT picks a folder beside npm's global packages (e.g. /usr/local/lib/suveren/connectors next to /usr/local/lib/node_modules):
+    // Node looks there for every module the program asks for.
+    // A fixed system place, not `npm root -g`: a CI runner's own Node lives in a folder the runner's user owns.
+    const globalModules = '/usr/local/lib/node_modules';
+    const created = !existsSync(globalModules);
+    if (created) must('mkdir', '-p', globalModules);
+    const dir = '/usr/local/lib/suveren-e2e-connectors';
+    must('rm', '-rf', dir); must('mkdir', '-p', dir);
+    must('cp', '-R', ACME, `${dir}/acme-customers`);
+    must('chown', '-R', 'root:root', dir); must('chmod', '-R', 'go-w', dir); must('chmod', '-R', 'a+rX', dir);
+    try {
+      await restartWith({ ConnectorsDir: dir, ConnectorFingerprints: policyValue({ 'acme-customers': recorded['acme-customers'] }) });
+      const answer = await manifests();
+      expect(company(answer)).toEqual([]);
+      expect(answer.companyConnectors?.folderReason).toContain(globalModules);
+    } finally {
+      must('rm', '-rf', dir);
+      if (created) sudo('rmdir', globalModules);
+    }
+  }, 180_000);
+});
+
 describe.skipIf(!CAN_SUDO)('only IT\'s machine-wide policy records a fingerprint', () => {
   it('a fingerprint in a policy file the person names (SUVEREN_POLICY_FILE) is ignored: the connector stays refused', async () => {
     const mine = join(home, 'my-policy.json');
@@ -401,6 +442,20 @@ describe.skipIf(!CAN_SUDO)('only IT\'s machine-wide policy records a fingerprint
     const answer = await manifests();
     expect(company(answer)).toEqual([]);
     expect(refusalOf(answer, 'acme-customers')).toMatch(NO_FINGERPRINT);
+  }, 180_000);
+
+  it('IT\'s policy file owned by the gateway\'s user (the person could have written it) loads no company connector', async () => {
+    writeSystemPolicy(policyWith(policyValue(recorded)));
+    must('chown', String(process.getuid!()), SYSTEM_POLICY);
+    try {
+      await stopGateway();
+      await startGateway();
+      const answer = await manifests();
+      expect(company(answer)).toEqual([]);
+      if (answer.companyConnectors) expect(answer.companyConnectors.folderReason).toMatch(/polic/i);
+    } finally {
+      must('chown', 'root:root', SYSTEM_POLICY);
+    }
   }, 180_000);
 
   it('without IT\'s policy, a policy file the person names loads no company connector, fingerprints or not', async () => {
