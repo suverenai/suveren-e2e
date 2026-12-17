@@ -35,7 +35,7 @@ import {
 import { buildReceipt, grantHash, signObject, verifyGrant, type MandateGrant } from '@humanagencyp/hap-core/device-keys';
 import { grantMembersOf, newMandateId, signedGrant } from '../../src/helpers/mandate-grant';
 import {
-  asKeyHex, chainOf, clearMailboxes, codeOf, computerAnswersJoin, computerWithChain, connectDb, enrolmentCode, headOf, http,
+  asKeyHex, chainOf, challengeRoom, clearMailboxes, codeOf, computerAnswersJoin, computerWithChain, connectDb, enrolmentCode, headOf, http,
   identityCodeOf, mailboxRow, newJoiner, newPairing, newPerson, newRoot, nowSec, openMailbox,
   pairingQr, qrMatrix, readBox, show, signinBody, stackFromEnv, until, verifiedChain, waitForMessage,
   b64uEncode, b64uDecode, newDevice, entryHash, randomBytes, checkOver, sessionFor,
@@ -59,6 +59,13 @@ test.beforeAll(async () => {
   db = await connectDb(stack);
 });
 test.afterAll(async () => { await db?.end().catch(() => undefined); });
+// Every case opens the app, and the app makes the server prove its key: start each case with room in the server's
+// challenge budget, which all browsers of this suite share (challengeRoom says why). Time spent waiting is added on top.
+test.beforeEach(async () => {
+  if (unavailable) return;
+  const waited = await challengeRoom(db);
+  if (waited) test.info().setTimeout(test.info().timeout + waited);
+});
 
 // ─── The phone: a browser context with a passkey store and a camera ───────────────────────────────
 
@@ -170,6 +177,7 @@ async function startJoin(phone: Phone, qr: string): Promise<void> {
  * person (the computer's) and the root.
  */
 async function joinedPhone(browser: Browser, phoneLabel: string, computerLabel: string, root?: Root): Promise<Phone & { person: Computer; root: Root }> {
+  await challengeRoom(db); // runs in beforeAll hooks too, where the beforeEach above does not reach
   const comp = await computerWithChain(stack, db, computerLabel, root);
   const { pairing, qr } = await offerQr(comp);
   expect((await openMailbox(stack, comp, pairing)).status).toBe(201);
