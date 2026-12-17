@@ -70,6 +70,25 @@ its published key), writes over the limit (refused), and with the Authority Serv
 The steps are `ci/kit-gateway/*.sh` and `e2e/kit/*.spec.ts` (`playwright.kit.config.ts`). It needs a Linux machine with
 Docker, sudo and port 443; it is not part of `npm test`. Not covered: a phone, Touch ID, email, push, a second computer.
 
+## Going back to the previous gateway
+
+`test/going-back.test.ts` (run for every release candidate, not part of the default run: it skips, saying so, unless both
+variables are set). It installs two gateways from npm into temp prefixes and starts each through its installed `server.js`,
+on ONE data folder: set up on the old version, update to the new one, use it, go back (leg `old`); and set up on the new one,
+use it, go back (leg `new`). After going back it checks: the old version starts; the unlock password opens the vault and the
+device key signs in; the mandate is still listed and a read runs; a write that waited across the downgrade is approved on
+the old page, gets a ticket and runs once; a fresh write gets its own ticket. It prints the data folder's diff.
+
+```bash
+HAP_E2E_GOING_BACK_NEW=@suveren/gateway@0.56.0 HAP_E2E_GOING_BACK_OLD=@suveren/gateway@0.55.0 \
+  npx vitest run test/going-back.test.ts
+```
+
+A value is anything `npm install` takes, so an unpublished candidate is its packed tarball. On an Apple silicon Mac set
+`HAP_E2E_HELPER_APP` to the unlock helper's debug build (`CONFIG=debug ./build-app.sh <dir>` in
+`suveren-gateway/packages/unlock-helper/macos`); elsewhere the check key is the unlock password. Not covered: Touch ID with a
+real sensor, Windows, a phone, a team, connectors other than records.
+
 ## Repository layout
 
 The suite spans six repositories, which is why it lives in its own. It resolves
