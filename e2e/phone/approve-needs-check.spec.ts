@@ -32,6 +32,9 @@
  *   3. A computer with nothing set up to confirm with (no check key) and a paired phone: approve-way says `phone`, the check is
  *      refused (no_check_key), the page cannot approve through the API or the card (not even with the unlock password); the phone approves and the action runs once with one ticket.
  *   4. Device keys off: the page's approve is a click as before (documents that nothing changes there).
+ *   5. Device keys on, but this person never set them up (no device chain, the default browser suite's gateways): still a click
+ *      (owner decision 2026-12-17, (a): the refusal applies only where a device chain exists; such an account can approve at
+ *      the Authority Server with its account key anyway).
  *
  * Assertions are on statuses, the contract's codes (check_required, check_invalid, no_check_key, check_password_required,
  * wrong_password) and stored state; the button words are DRAFT (temp/b3-approve-mockup.html) and only "Touch ID" in the button
@@ -120,7 +123,7 @@ function pageHeadersFrom(url: string, setCookie: string | null, token: string | 
 }
 
 /** A fresh gateway (a gateway is claimed by the first person who sets it up), signed in with the account key, the password set. */
-async function newGateway(p: Person, name: string, o: { deviceKeys: boolean; helper: boolean }): Promise<Gw> {
+async function newGateway(p: Person, name: string, o: { deviceKeys: boolean; helper: boolean; accountKeyOnly?: boolean }): Promise<Gw> {
   const dataDir = mkdtempSync(join(tmpdir(), `hap-e2e-approve-check-${name}-`));
   dirs.push(dataDir);
   const ports = { cp: nextPort++, mcp: nextPort++ };
@@ -136,8 +139,9 @@ async function newGateway(p: Person, name: string, o: { deviceKeys: boolean; hel
   const login = await fetch(`${url}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': p.apiKey }, body: '{}' });
   expect(login.status, await login.clone().text()).toBe(200);
   // Device keys off: there is no unlock password and no page session (none of those routes is mounted); the page sends the
-  // account key, as the last release before device keys did.
-  if (!o.deviceKeys) return { name, url, mcpUrl: `http://localhost:${ports.mcp}`, stack: so, headers: { 'content-type': 'application/json', origin: url, 'x-api-key': p.apiKey }, baseEnv };
+  // account key, as the last release before device keys did. `accountKeyOnly`: switch on, but the person never set up device
+  // keys (the default browser suite's gateways): the page sends the account key too.
+  if (!o.deviceKeys || o.accountKeyOnly) return { name, url, mcpUrl: `http://localhost:${ports.mcp}`, stack: so, headers: { 'content-type': 'application/json', origin: url, 'x-api-key': p.apiKey }, baseEnv };
   const set = await fetch(`${url}/auth/password/set`, { method: 'POST', headers: { 'content-type': 'application/json', origin: url, 'x-api-key': p.apiKey }, body: JSON.stringify({ password: PASSWORD }) });
   const body = (await set.json()) as { sessionToken?: string };
   expect(set.status, JSON.stringify(body)).toBe(200);
@@ -669,13 +673,13 @@ test('3. a computer with nothing to confirm with and a paired phone: the page ca
   }
 });
 
-test('4. device keys off: approving on the page is a click, as before (nothing of this changes there)', async () => {
-  test.setTimeout(300_000);
+/** A mandate granted the way the last release before device keys did, an AI write, and the page's one-click approve. */
+async function oneClickApprove(name: string, deviceKeys: boolean): Promise<void> {
   const sp = new SPClient(stack.asUrl);
-  const reg = await sp.register('Approve keys off', `approve-keys-off-${Date.now()}@test.local`);
-  const p: Person = { userId: reg.user.id, apiKey: reg.apiKey, name: 'Approve keys off' };
-  const gw = await newGateway(p, 'approve-off', { deviceKeys: false, helper: false });
-  // Without device keys a mandate is granted the way the last release before them did: at the Authority Server with the
+  const reg = await sp.register(name, `approve-one-click-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@test.local`);
+  const p: Person = { userId: reg.user.id, apiKey: reg.apiKey, name: name };
+  const gw = await newGateway(p, deviceKeys ? 'approve-nochain' : 'approve-off', { deviceKeys, helper: false, accountKeyOnly: deviceKeys });
+  // No device chain: a mandate is granted the way the last release before device keys did, at the Authority Server with the
   // account key, its intent handed to the gateway.
   const granted = await grantRecordsMandate(sp, { apiKey: p.apiKey, did: reg.user.did, intent: 'Keep the notes of customer calls.', mode: 'review' });
   const authorizationId = granted.authorizationId;
@@ -684,11 +688,24 @@ test('4. device keys off: approving on the page is a click, as before (nothing o
   try {
     const id = await aiWrites(agent, 'Approved with a click');
     expect(await ticketsOf(authorizationId)).toBe(0);
-    // The page's own call with device keys off: the Authority Server's resolve through the gateway, no check, no password.
+    // No device chain for this person (so the B3 check does not apply).
+    const chain = await db.query(`select root_did from users where id = $1`, [p.userId]);
+    expect(chain.rows[0]?.root_did ?? null, 'this person has no device chain').toBeNull();
+    // The page's own call without a device chain: the Authority Server's resolve through the gateway, no check, no password.
     const ok = await call(gw, 'POST', `/api/proposals/${encodeURIComponent(id)}/resolve`, commitBody((await asProposal(p, id)).contentHash));
     expect(ok.status, showRes(ok)).toBe(200);
     await expectRanOnce(gw, 'Approved with a click', authorizationId, 0);
   } finally {
     await agent.close().catch(() => undefined);
   }
+}
+
+test('4. device keys off: approving on the page is a click, as before (nothing of this changes there)', async () => {
+  test.setTimeout(300_000);
+  await oneClickApprove('Approve keys off', false);
+});
+
+test('5. device keys on, but this person never set them up (no device chain): approving on the page is still a click (owner decision 2026-12-17, (a): such an account can approve at the Authority Server with its account key anyway)', async () => {
+  test.setTimeout(300_000);
+  await oneClickApprove('Approve no chain', true);
 });
