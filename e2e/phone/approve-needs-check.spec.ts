@@ -52,8 +52,9 @@ import { join } from 'node:path';
 import { buildDecision, buildEntry, buildGrant, entryHash, objectHash, rootKeyFromRecoveryCode, signEntry, signObject, verifyChain, type ChainEntry } from '@humanagencyp/hap-core/device-keys';
 import { decryptProposalContent, type MandatePayload } from '@humanagencyp/hap-core';
 import { ProcessManager } from '../../src/helpers/process-manager';
-import { GW_DIR, RECORDS_INTEGRATION, newSecret, recordTitles, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
+import { GW_DIR, RECORDS_INTEGRATION, RECORDS_PROFILE_ID, grantRecordsMandate, newSecret, recordTitles, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
 import { GatewayClient } from '../../src/helpers/gateway-client';
+import { SPClient } from '../../src/helpers/sp-client';
 import { e2ePort } from '../../src/helpers/ports';
 import { grantMembersOf } from '../../src/helpers/mandate-grant';
 import { newPhone, assertion, phoneSigninBody, type Phone } from '../../src/helpers/phone-passkey';
@@ -129,6 +130,9 @@ async function newGateway(p: Person, name: string, o: { deviceKeys: boolean; hel
   const url = `http://localhost:${ports.cp}`;
   const login = await fetch(`${url}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': p.apiKey }, body: '{}' });
   expect(login.status, await login.clone().text()).toBe(200);
+  // Device keys off: there is no unlock password and no page session (none of those routes is mounted); the page sends the
+  // account key, as the last release before device keys did.
+  if (!o.deviceKeys) return { name, url, mcpUrl: `http://localhost:${ports.mcp}`, stack: so, headers: { 'content-type': 'application/json', origin: url, 'x-api-key': p.apiKey }, baseEnv };
   const set = await fetch(`${url}/auth/password/set`, { method: 'POST', headers: { 'content-type': 'application/json', origin: url, 'x-api-key': p.apiKey }, body: JSON.stringify({ password: PASSWORD }) });
   const body = (await set.json()) as { sessionToken?: string };
   expect(set.status, JSON.stringify(body)).toBe(200);
@@ -532,10 +536,14 @@ test('2. on the page: the card shows how it is approved; without the check it wa
     // with nobody at the sensor). Refused, the second still waits.
     expect(captured.length, 'the page sent its approval for the first proposal').toBeGreaterThan(0);
     if (MODE === 'touch') await restartControlPlane(gw, { nobodyTouches: true });
+    // Replayed in the order the page sent them (the page also records what it showed, e.g. /proposal-status/:id/shown-snapshot;
+    // that is no decision and may be accepted). Every request that decides or checks must be refused; the outcome is asserted below.
     for (const c of captured) {
       const r = reaimed(c, first, second);
       const res = await call(gw, 'POST', r.path, r.body ?? undefined);
-      expect(res.status < 200 || res.status >= 300, `the page's request ${c.path} replayed for another proposal: ${showRes(res)}`).toBe(true);
+      if (/approve|resolve|decision|check|confirm/i.test(c.path)) {
+        expect(res.status < 200 || res.status >= 300, `the page's request ${c.path} replayed for another proposal: ${showRes(res)}`).toBe(true);
+      }
     }
     await expectUntouched(gw, p, second, 'Never approved by a copy', authorizationId, 1, 'the page\'s request replayed for another proposal');
   } finally {
@@ -593,9 +601,15 @@ test('3. a computer with nothing to confirm with and a paired phone: the page ca
 
 test('4. device keys off: approving on the page is a click, as before (nothing of this changes there)', async () => {
   test.setTimeout(300_000);
-  const p = await newPerson(stack, 'Approve keys off');
+  const sp = new SPClient(stack.asUrl);
+  const reg = await sp.register('Approve keys off', `approve-keys-off-${Date.now()}@test.local`);
+  const p: Person = { userId: reg.user.id, apiKey: reg.apiKey, name: 'Approve keys off' };
   const gw = await newGateway(p, 'approve-off', { deviceKeys: false, helper: false });
-  const authorizationId = await giveRecordsMandate(gw, { check: false });
+  // Without device keys a mandate is granted the way the last release before them did: at the Authority Server with the
+  // account key, its intent handed to the gateway.
+  const granted = await grantRecordsMandate(sp, { apiKey: p.apiKey, did: reg.user.did, intent: 'Keep the notes of customer calls.', mode: 'review' });
+  const authorizationId = granted.authorizationId;
+  await new GatewayClient(gw.mcpUrl, gw.stack.secret).pushGateContent({ authorizationId, boundsHash: granted.boundsHash, contextHash: granted.scopeHash, context: {} }, RECORDS_PROFILE_ID, granted.gateContent);
   const agent = await agentOf(gw);
   try {
     const id = await aiWrites(agent, 'Approved with a click');
