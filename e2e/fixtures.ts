@@ -7,9 +7,9 @@
 
 import { HOSTED_LIKE_AS_ENV } from '../src/helpers/as-settings.js';
 import { test as base, expect, type Page, type Browser, type APIRequestContext, type Locator } from '@playwright/test';
-import { spawn, execSync, type ChildProcess } from 'node:child_process';
+import { spawn, execSync, type ChildProcess, type StdioOptions } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync, cpSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, readdirSync, writeFileSync, cpSync, openSync, closeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -184,9 +184,34 @@ export async function startServers(): Promise<void> {
   }
 }
 
-/** Spawn as its own process group (so stopServers reaches forked workers) and track it. */
+/**
+ * Where a server that outlives this process writes its output: the Playwright output folder (uploaded by CI with the
+ * other logs), or `test-results` when no test is running.
+ */
+function outlivingLogFile(name: string): string {
+  let dir = join(__dirname, '..', 'test-results');
+  try { dir = base.info().project.outputDir; } catch { /* not inside a test */ }
+  mkdirSync(dir, { recursive: true });
+  return join(dir, `gateway-${name}-${Date.now()}-${process.pid}.log`);
+}
+
+/**
+ * Spawn as its own process group (so stopServers reaches forked workers) and track it.
+ * A server that outlives this process gets a log file instead of pipes: a pipe to this process closes when Playwright
+ * replaces the worker after a failed test, and the server's next log line then fails (EPIPE) and ends it.
+ */
 function launch(name: string, command: string, args: string[], options: Parameters<typeof spawn>[2], outlivesThisProcess = false, fd3Secret?: string): ChildProcess {
-  const proc = spawn(command, args, { ...options, detached: true, stdio: fd3Secret !== undefined ? ['pipe', 'pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'] });
+  const extra: 'pipe'[] = fd3Secret !== undefined ? ['pipe'] : [];
+  let stdio: StdioOptions = ['pipe', 'pipe', 'pipe', ...extra];
+  let logFd: number | undefined;
+  if (outlivesThisProcess) {
+    const logFile = outlivingLogFile(name);
+    logFd = openSync(logFile, 'a');
+    stdio = ['ignore', logFd, logFd, ...extra];
+    console.error(`[E2E] ${name} output goes to ${logFile}`);
+  }
+  const proc = spawn(command, args, { ...options, detached: true, stdio });
+  if (logFd !== undefined) closeSync(logFd); // the child holds its own copy
   if (fd3Secret !== undefined) {
     // As bundle/server.js: the secret on a pipe at fd 3, then the pipe closed. Never in the environment.
     const p = proc.stdio[3] as NodeJS.WritableStream & { on(e: 'error', f: () => void): void };

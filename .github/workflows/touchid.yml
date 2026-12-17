@@ -1,0 +1,129 @@
+name: Touch ID journeys (macOS)
+
+# The Touch ID journeys on a macOS runner, split out of e2e.yml (2026-12) so that a missing macOS runner
+# (GitHub's macOS capacity) leaves its own check red and no longer the conformance run. Same triggers as
+# e2e.yml: every pull request, pushes to main, nightly, and by hand. Same inputs for the refs and the
+# device-keys switch (the other e2e.yml inputs do not apply here: no image, no source/image legs).
+#
+# Run by hand: gh workflow run touchid.yml -f gateway_ref=<branch> -f as_ref=<branch>
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # 06:00 UTC daily, as e2e.yml.
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      gateway_ref:
+        description: 'suveren-gateway ref to test against (branch, tag or SHA). Defaults to main.'
+        required: false
+        default: 'main'
+      as_ref:
+        description: 'suveren-authority-server ref to test against (branch, tag or SHA). Defaults to main. Its migrations run when the Authority Server starts.'
+        required: false
+        default: 'main'
+      profiles_ref:
+        description: 'hap-profiles ref the Authority Server and the gateway load (branch, tag or SHA). Defaults to main, which is what suveren.ai serves.'
+        required: false
+        default: 'main'
+      device_keys:
+        description: 'Device-keys switch: this job runs unless it is off (Touch ID needs device keys).'
+        required: false
+        type: choice
+        options: ['off', 'on', 'both']
+        default: 'both'
+
+concurrency:
+  group: touchid-${{ github.event_name == 'schedule' && 'nightly-' || '' }}${{ github.ref }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.profiles_ref || 'main' }}-${{ github.event.inputs.device_keys || 'both' }}
+  cancel-in-progress: true
+
+jobs:
+  # The Touch ID path in a real browser (device keys on): the gateway starts the unlock helper's DEBUG build with its
+  # software backend (DESIGN.md section 9; never shipped) — GitHub's macOS runners are virtual machines without a Secure
+  # Enclave, and the release helper refuses to run without one. Everything else is the real code: the gateway's helper
+  # start (hash check, protocol), the check key, the Touch ID unlock wrap, the gateway page, the Authority Server.
+  # No Docker on macOS runners, so Postgres comes from Homebrew.
+  touchid:
+    name: Touch ID journeys (macOS, debug helper)
+    if: github.event.inputs.device_keys != 'off'
+    runs-on: macos-15  # macos-14 refused 2026-11-20: "configuration macos-14-arm64-us-default is not supported"
+    timeout-minutes: 60
+    env:
+      SUVEREN_DB_URL: postgres://postgres:e2e@localhost:5432/suveren_as
+      SUVEREN_SEED_DEV_USERS: '1'
+      SUVEREN_DEVICE_KEYS: 'on'
+      SUVEREN_API_KEY_RETIRE: 'on'
+    steps:
+      - name: Postgres (Homebrew)
+        run: |
+          brew install postgresql@16
+          PG=$(brew --prefix postgresql@16)/bin
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U postgres --auth=trust >/dev/null
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 5432 -k $RUNNER_TEMP" -l "$RUNNER_TEMP/pg.log" start
+          "$PG/psql" -h localhost -U postgres -c "alter user postgres password 'e2e'" -c "create database suveren_as"
+      - name: Check out hap-e2e
+        uses: actions/checkout@v6
+        with:
+          path: hap-e2e
+      - name: Check out suveren-gateway
+        uses: actions/checkout@v6
+        with:
+          repository: suverenai/suveren-gateway
+          path: suveren-gateway
+          ref: ${{ github.event.inputs.gateway_ref || 'main' }}
+      - name: Check out suveren-authority-server
+        uses: actions/checkout@v6
+        with:
+          repository: suverenai/suveren-authority-server
+          path: suveren-authority-server
+          ref: ${{ github.event.inputs.as_ref || 'main' }}
+      - name: Check out hap-profiles
+        uses: actions/checkout@v6
+        with:
+          repository: humanagencyprotocol/hap-profiles
+          path: hap-profiles
+          ref: ${{ github.event.inputs.profiles_ref || 'main' }}
+      - name: Check out hap-records-mcp
+        uses: actions/checkout@v6
+        with:
+          repository: humanagencyprotocol/hap-records-mcp
+          path: hap-records-mcp
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install and build — gateway
+        working-directory: suveren-gateway
+        run: pnpm install --frozen-lockfile && pnpm -r build
+      - name: Build — unlock helper (DEBUG, software backend)
+        working-directory: suveren-gateway/packages/unlock-helper/macos
+        run: CONFIG=debug ./build-app.sh "$RUNNER_TEMP/helper" && echo "HAP_E2E_HELPER_APP=$RUNNER_TEMP/helper/Suveren.app" >> "$GITHUB_ENV"
+      - name: Install — Authority Server
+        working-directory: suveren-authority-server
+        run: npm ci
+      - name: Install and build — records MCP
+        working-directory: hap-records-mcp
+        run: npm ci && npm run build
+      - name: Install — e2e
+        working-directory: hap-e2e
+        run: npm ci && npx playwright install chromium
+      - name: Run Touch ID journeys
+        working-directory: hap-e2e
+        env:
+          HAP_E2E_PHONE_STRICT: '1'
+          PLAYWRIGHT_HTML_REPORT: playwright-report/touchid
+        run: npx playwright test -c playwright.phone.config.ts touch-id --project=chromium --output test-results/touchid --reporter=list,html
+      - name: Upload Touch ID results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-touchid-macos
+          path: |
+            hap-e2e/test-results/touchid/**
+            hap-e2e/playwright-report/touchid/**
+          if-no-files-found: ignore
+          retention-days: 7
