@@ -40,6 +40,7 @@ import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { newSecret, startMcpServer, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { activeTreeRoot, connectorPackageDir } from '../src/helpers/connector-path.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fetchResilient } from '../src/helpers/http.js';
 
 // 18765–18769 belong to this file.
 const PORTS = { cp: e2ePort(18766), mcp: e2ePort(18767) };
@@ -57,7 +58,7 @@ let home: string;
 let stack: StackOptions;
 
 const internal = (method: string, path: string, body?: unknown) =>
-  fetch(`${MCP_URL}${path}`, { method, headers: { 'content-type': 'application/json', 'x-internal-secret': secret }, body: body === undefined ? undefined : JSON.stringify(body) });
+  fetchResilient(`${MCP_URL}${path}`, { method, headers: { 'content-type': 'application/json', 'x-internal-secret': secret }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 /** Start the connector (again): whether it runs, and every word the gateway said about it. */
 async function startConnector(): Promise<{ running: boolean; said: string }> {
@@ -195,7 +196,8 @@ describe('a shipped connector\'s installed files [expects the enforcing mode]', 
   }, 360_000);
 
   it('a module in a node_modules folder above the tree, or in the home folder, is never loaded', async () => {
-    // Only telling where the connector asks for a module the lock does not ship (debug asks for supports-color).
+    // Only telling where the connector asks for a module the lock does not ship (debug asks for supports-color). records
+    // 1.1.0 does not at start (it passed against gateway 0.56.0, 2026-12-17); it guards a connector that will.
     const marker = join(home, 'loaded-from-above');
     const above = treeRoot() === join(dataDir, 'integrations') ? null : join(dataDir, 'integrations', 'node_modules', 'supports-color');
     const places = [above, join(home, '.node_modules', 'supports-color'), join(home, 'node_modules', 'supports-color')].filter((p): p is string => p !== null);

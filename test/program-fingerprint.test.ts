@@ -51,6 +51,7 @@ import { GatewayClient, registerGatewaySecret } from '../src/helpers/gateway-cli
 import { ControlPlaneClient, GW_DIR, PROFILES_DIR, newSecret, npmLimits, startControlPlane, startMcpServer, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { fingerprintV1, fingerprintsOf, pairsIn, policyValue } from '../src/helpers/program-fingerprint.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fetchResilient } from '../src/helpers/http.js';
 
 // 18760–18769 belong to this file.
 const AS_PORT = e2ePort(18760);
@@ -157,7 +158,7 @@ async function restartWith(policy: Record<string, unknown> | null, extraEnv: Rec
 }
 
 const internal = (method: string, path: string, body?: unknown, base = MCP_URL, key = secret) =>
-  fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', 'x-internal-secret': key }, body: body === undefined ? undefined : JSON.stringify(body) });
+  fetchResilient(`${base}${path}`, { method, headers: { 'content-type': 'application/json', 'x-internal-secret': key }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 interface ManifestsAnswer {
   manifests: Array<{ id: string; addedByCompany?: boolean }>;
