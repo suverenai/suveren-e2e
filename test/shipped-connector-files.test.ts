@@ -47,8 +47,8 @@ const PORTS = { cp: e2ePort(18766), mcp: e2ePort(18767) };
 const MCP_URL = `http://localhost:${PORTS.mcp}`;
 const ID = 'records';
 const PKG = '@humanagencyp/records-mcp';
-/** The reason names what changed. The words are the owner's (0.57.0 text round); this holds on to the substance. */
-const CHANGED = /changed|differs|does not match|not in the (shipped )?(file )?list|not listed|unexpected file/i;
+// The reason's words are the owner's (0.57.0 text round). The tests hold on to the substance: the reason, on the status the
+// page reads, names the file that is not the shipped one.
 
 const pm = new ProcessManager();
 const secret = newSecret();
@@ -134,7 +134,7 @@ describe('a shipped connector\'s installed files [expects the enforcing mode]', 
     try {
       const r = await startConnector();
       expect(r.running, r.said).toBe(false);
-      expect(r.said).toMatch(CHANGED);
+      expect(r.said).toContain(relative(connectorPackageDir(dataDir, PKG), file));
     } finally {
       writeFileSync(file, original);
     }
@@ -148,7 +148,7 @@ describe('a shipped connector\'s installed files [expects the enforcing mode]', 
     try {
       const r = await startConnector();
       expect(r.running, r.said).toBe(false);
-      expect(r.said).toMatch(CHANGED);
+      expect(r.said).toContain('added-after-install.js');
     } finally {
       rmSync(added, { force: true });
     }
@@ -163,7 +163,8 @@ describe('a shipped connector\'s installed files [expects the enforcing mode]', 
     // The connector's own files stay identical; a dependency beside the copy is not.
     const marker = join(home, 'loaded-beside-the-copy');
     plantMarkerIn(join(elsewhere, 'node_modules', '@modelcontextprotocol', 'sdk'), marker);
-    const aside = `${pkgDir}.installed`;
+    // The installed folder is kept outside the tree meanwhile, so the link is the only difference in the tree.
+    const aside = join(home, 'records-mcp.installed');
     renameSync(pkgDir, aside);
     symlinkSync(join(elsewhere, 'node_modules', ...PKG.split('/')), pkgDir, 'dir');
     try {
@@ -292,6 +293,6 @@ describe('a shipped connector\'s installed files [expects the enforcing mode]', 
     await startMcpServer(pm, stack, 'shipped-mcp');
     const r = await startConnector();
     expect(r.running, r.said).toBe(false);
-    expect(r.said).toMatch(CHANGED);
+    expect(r.said).toContain(relative(connectorPackageDir(dataDir, PKG), programFile()));
   }, 420_000);
 });

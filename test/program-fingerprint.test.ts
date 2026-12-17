@@ -23,7 +23,10 @@
  *  - a node_modules folder in ConnectorsDir or above it: the whole folder is refused;
  *  - an optional module the program asks for is never taken from the person's home ($HOME/.node_modules,
  *    $HOME/.node_libraries): the connector is refused, or runs without it;
- *  - a .DS_Store or a __MACOSX folder added by a Mac or a zip does not stop an unchanged connector;
+ *  - .DS_Store, Thumbs.db, desktop.ini and __MACOSX (a Mac, Windows Explorer, a zip) do not stop an unchanged connector;
+ *    a name that is only similar (.DS_Store.bak) counts;
+ *  - a name not in normal form C, two names differing only in case, a trailing dot or space, a Windows device name: the
+ *    connector is refused, and check-manifest prints no fingerprint for it;
  *  - a connectors folder next to npm's global node_modules folder is refused, and the reason names that folder;
  *  - a fingerprint from a place the person can write (SUVEREN_POLICY_FILE) is ignored, and a system policy file owned by
  *    the gateway's user counts for no company connector;
@@ -333,17 +336,65 @@ describe.skipIf(!CAN_SUDO)('a program that changed after IT recorded it', () => 
 });
 
 describe.skipIf(!CAN_SUDO)('files that copying and unpacking add', () => {
-  it('a .DS_Store and a __MACOSX folder (a Mac, a zip) do not stop a connector whose program is unchanged', async () => {
+  it('.DS_Store, Thumbs.db, desktop.ini and a __MACOSX folder (a Mac, Windows Explorer, a zip) do not stop a connector whose program is unchanged', async () => {
     writeAsRoot(`${ACME}/.DS_Store`, '\u0000\u0000\u0000\u0001Bud1');
-    must('mkdir', '-p', `${ACME}/__MACOSX`);
+    must('mkdir', '-p', `${ACME}/__MACOSX`, `${ACME}/sub`);
     writeAsRoot(`${ACME}/__MACOSX/._server.mjs`, '\u0000\u0005\u0016\u0007');
+    writeAsRoot(`${ACME}/sub/Thumbs.db`, 'thumbs');
+    writeAsRoot(`${ACME}/sub/desktop.ini`, '[.ShellClassInfo]');
     try {
+      expect(fingerprintV1(ACME)).toBe(recorded['acme-customers']);
       const on = await switchOn('acme-customers');
       expect(on.running, on.text).toBe(true);
     } finally {
-      must('rm', '-rf', `${ACME}/.DS_Store`, `${ACME}/__MACOSX`);
+      must('rm', '-rf', `${ACME}/.DS_Store`, `${ACME}/__MACOSX`, `${ACME}/sub`);
     }
   }, 120_000);
+
+  it('a name that is only similar is not left out: .DS_Store.bak counts, and the next start is refused', async () => {
+    writeAsRoot(`${ACME}/.DS_Store.bak`, 'x');
+    try {
+      const refused = await switchOn('acme-customers');
+      expect(refused.running, refused.text).toBe(false);
+      expect(refused.text).toMatch(/acme-customers was not started/);
+    } finally {
+      must('rm', '-f', `${ACME}/.DS_Store.bak`);
+    }
+    expect((await switchOn('acme-customers')).running).toBe(true);
+  }, 120_000);
+});
+
+describe.skipIf(!CAN_SUDO)('names that give no fingerprint: the connector is refused', () => {
+  // Each name would give a folder that another computer stores differently (normal form, case, Windows names), so the
+  // fingerprint IT records could not hold there. The folder is refused, and check-manifest prints no fingerprint for it.
+  const names: Array<{ what: string; files: string[] }> = [
+    { what: 'a name not in Unicode normal form C ("e" + combining accent)', files: ['cafe\u0301.js'] },
+    { what: 'two names that differ only in case', files: ['Util.js', 'util.js'] },
+    { what: 'a name ending in a dot', files: ['notes.'] },
+    { what: 'a name ending in a space', files: ['notes '] },
+    { what: 'a Windows device name', files: ['lib/CON.txt'] },
+  ];
+  for (const n of names) {
+    it(`${n.what}: the next start is refused, check-manifest prints no fingerprint for it; removed, it runs`, async () => {
+      for (const f of n.files) {
+        if (f.includes('/')) must('mkdir', '-p', join(ACME, f, '..'));
+        writeAsRoot(join(ACME, f), 'export {};\n');
+      }
+      try {
+        expect(() => fingerprintV1(ACME)).toThrow();
+        const refused = await switchOn('acme-customers');
+        expect(refused.running, refused.text).toBe(false);
+        expect(refused.text).toMatch(/acme-customers was not started/);
+        const printed = pairsIn(checkManifest(['--fingerprints', IT_DIR]).stdout);
+        expect(printed['acme-customers']).toBeUndefined();
+      } finally {
+        for (const f of n.files) must('rm', '-rf', join(ACME, f.split('/')[0]));
+      }
+      expect(fingerprintV1(ACME)).toBe(recorded['acme-customers']);
+      const on = await switchOn('acme-customers');
+      expect(on.running, on.text).toBe(true);
+    }, 120_000);
+  }
 });
 
 describe.skipIf(!CAN_SUDO)('no fingerprint, or one that cannot be read', () => {

@@ -12,6 +12,11 @@
  *  - the lines are sorted by the UTF-8 bytes of the path, and joined as they are (each ends with '\n');
  *  - the fingerprint is `v1:sha256:<lower-case hex of sha256 over the joined lines>`;
  *  - file modes and owners are left out; the manifest is a file like any other and is included;
+ *  - left out, at any depth: files named exactly `.DS_Store`, `Thumbs.db`, `desktop.ini`, and every folder named exactly
+ *    `__MACOSX` with all it holds (what a Mac, Windows Explorer or a zip adds; never loaded as code);
+ *  - the folder is refused (no fingerprint) when any name: contains a line feed or carriage return; is not in Unicode
+ *    normal form C; ends in a space or a dot; is a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or
+ *    without an extension, any case); or equals another name in the same folder when case is ignored;
  *  - anything that is not a file, a folder or a link (a socket, a pipe, a device) is refused.
  *
  * The policy value (`ConnectorFingerprints`) is `<id>=<fingerprint>` per connector folder, joined by "; ".
@@ -22,14 +27,34 @@ import { join } from 'node:path';
 
 const sha256 = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
 
+const IGNORED_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
+const IGNORED_FOLDERS = new Set(['__MACOSX']);
+const DEVICE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
+
+/** Why this name refuses the folder, or null. */
+export function nameRefusal(name: string): string | null {
+  if (/[\r\n]/.test(name)) return 'contains a line break';
+  if (name.normalize('NFC') !== name) return 'is not in Unicode normal form C';
+  if (/[ .]$/.test(name)) return 'ends in a space or a dot';
+  if (DEVICE.test(name)) return 'is a Windows device name';
+  return null;
+}
+
 export function fingerprintV1(folder: string): string {
   const lines: Array<{ path: string; line: string }> = [];
   const walk = (dir: string, rel: string): void => {
+    const seen = new Map<string, string>();
     for (const name of readdirSync(dir)) {
       const full = join(dir, name);
       const path = rel ? `${rel}/${name}` : name;
-      if (/[\r\n]/.test(path)) throw new Error(`a path contains a line break: ${JSON.stringify(path)}`);
       const st = lstatSync(full);
+      if (st.isFile() && IGNORED_FILES.has(name)) continue;
+      if (st.isDirectory() && IGNORED_FOLDERS.has(name)) continue;
+      const bad = nameRefusal(name);
+      if (bad) throw new Error(`the name ${JSON.stringify(path)} ${bad}`);
+      const folded = name.toLowerCase();
+      if (seen.has(folded)) throw new Error(`${JSON.stringify(path)} and ${JSON.stringify(seen.get(folded))} differ only in case`);
+      seen.set(folded, path);
       if (st.isSymbolicLink()) lines.push({ path, line: `L ${sha256(readlinkSync(full, { encoding: 'buffer' }))} ${path}\n` });
       else if (st.isDirectory()) walk(full, path);
       else if (st.isFile()) lines.push({ path, line: `F ${sha256(readFileSync(full))} ${path}\n` });
