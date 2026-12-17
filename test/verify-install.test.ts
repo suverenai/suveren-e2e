@@ -271,6 +271,7 @@ describe('a healthy, signed-in gateway', () => {
 
   it('the result file: one per run, in the documented format, its exit code the process\'s', async () => {
     for (const run of [full, readOnly]) {
+      expect(run.raw, show(run)).not.toBeNull();
       expect(run.file).toMatch(/[\\/]verify-install[\\/]verify-[^\\/]+\.json$/);
       const res = run.result!;
       expect(res.format).toBe('suveren-verify-install');
@@ -294,6 +295,7 @@ describe('a healthy, signed-in gateway', () => {
       ['a record\'s title and body', RECORD_MARKER],
     ];
     for (const run of [full, readOnly]) {
+      expect(run.raw, show(run)).not.toBeNull();
       for (const [what, value] of secrets) {
         expect(run.raw!.includes(value), `${what} is in ${run.file}`).toBe(false);
         expect(run.out.includes(value), `${what} is in the printed output`).toBe(false);
@@ -349,6 +351,7 @@ describe('a gateway set to Suveren\'s hosted server', () => {
   it('without --hosted the command does not run its server checks against it, says so, and does not exit 0 or 1', () => {
     const run = verifyInstall(stackC, ['--read-only']);
     expect([2, 3], show(run)).toContain(run.r.status);
+    expect(run.out).not.toMatch(/Unknown command/);
     expect(run.out).toContain('--hosted');
     if (run.result) {
       expect(['not-checked', 'failed'], show(run)).toContain(statusOf(run, 'R6'));
