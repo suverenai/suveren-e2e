@@ -377,6 +377,15 @@ runs two parallel legs and uploads logs per leg (`e2e-logs-device-keys-off-as-so
 gh workflow run e2e.yml -f as_ref=<branch> -f gateway_ref=<branch> -f device_keys=both
 ```
 
+A release check dispatches both workflows, and both must be checked by name: `e2e.yml` (Protocol conformance E2E) no
+longer includes the macOS Touch ID journeys, which run in `touchid.yml` (Touch ID journeys (macOS)):
+
+```
+gh workflow run touchid.yml -f as_ref=<branch> -f gateway_ref=<branch>
+```
+
+A green `e2e.yml` alone is not a green release check.
+
 The suite needs gateway 0.52.0 or newer: it hands the gateway its internal secret the way the installed gateway does.
 
 Defaults are `main`, `main` and `both` (device keys are on in production; older gateways still run with them off). Dispatches for different refs run side
