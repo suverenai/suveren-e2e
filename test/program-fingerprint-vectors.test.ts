@@ -10,7 +10,7 @@
  * gateway and the written rules. Needs no server; reads `docs/program-fingerprint-v1-vectors.json` of the gateway checkout.
  */
 import { describe, it, expect, afterAll } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -34,18 +34,34 @@ function caseSensitive(): boolean {
   return answer;
 }
 
+/** Every piece of `rel` is stored under exactly that name (a case-insensitive disk merges "A" and "a"). */
+function storedExactly(root: string, rel: string): boolean {
+  let dir = root;
+  for (const piece of rel.split('/')) {
+    if (!readdirSync(dir).includes(piece)) return false;
+    dir = join(dir, piece);
+  }
+  return true;
+}
+
+/** The vector as real files, folders and links; null when this disk cannot hold it. */
 function build(v: Vector): string | null {
   const root = join(work, v.name);
   mkdirSync(root);
   for (const e of v.entries) {
     const full = join(root, ...e.path.split('/'));
-    if (e.type === 'dir') { mkdirSync(full, { recursive: true }); continue; }
-    mkdirSync(dirname(full), { recursive: true });
-    if (existsSync(full)) return null; // the disk merged two names
-    if (e.type === 'file') writeFileSync(full, Buffer.from(e.contentBase64 ?? '', 'base64'));
+    const parent = dirname(full);
+    if (existsSync(parent) && !statSync(parent).isDirectory()) return null;
+    mkdirSync(parent, { recursive: true });
+    if (existsSync(full)) {
+      if (e.type === 'dir' && statSync(full).isDirectory() && storedExactly(root, e.path)) continue;
+      return null; // the disk merged two names
+    }
+    if (e.type === 'dir') mkdirSync(full, { recursive: true });
+    else if (e.type === 'file') writeFileSync(full, Buffer.from(e.contentBase64 ?? '', 'base64'));
     else symlinkSync(e.target!, full);
   }
-  return root;
+  return v.entries.every((e) => storedExactly(root, e.path)) ? root : null;
 }
 
 describe('program fingerprint v1: the gateway\'s published vectors', () => {
