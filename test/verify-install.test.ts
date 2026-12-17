@@ -17,13 +17,25 @@
  *  - a locked gateway: the vault item is "not checked", never passed;
  *  - the Authority Server stopped: its health item FAILED, exit 1, and no server item passes;
  *  - the Authority Server's signing key replaced after the gateway paired with it: the key item FAILED, exit 1;
- *  - the gateway stopped: the gateway item FAILED, exit 1, and nothing that needs the gateway passes;
+ *  - the gateway stopped: the gateway item FAILED, exit 1, and nothing that needs the gateway passes (the server address
+ *    from the settings file included);
+ *  - device keys on, the vault unlocked but no session with the server (the server was down at unlock): the connected
+ *    account item is not passed, with the server down and right after it is back;
+ *  - TLS, through a throwaway HTTPS front on the real server with a company CA (IT policy CaFile, the gateway started by the
+ *    bundle's own `start`): the certificate item passes over the company CA with a pin on file; after the server's
+ *    certificate changes it never claims a pin match, and with pin-tls on it FAILED; a certificate nobody trusts is FAILED
+ *    (not "does not answer"); NODE_TLS_REJECT_UNAUTHORIZED=0 in the command's shell is FAILED or refused, never passed;
+ *  - a server address that redirects to another host: a failure, never passed, and the other host is never contacted;
  *  - a gateway set to Suveren's hosted server, without --hosted: not run against it;
  *  - text from the server and the IT policy (a team name, a policy key) with terminal escape codes is printed cleaned;
  *  - run as root: refused (Linux with passwordless sudo, i.e. a CI runner; skipped elsewhere, loudly).
  *
- * Not covered here: the signed part (not built in this step), Windows "run as administrator", TLS trust and pinning
- * (R8, the server here is plain http on localhost), company connectors (R15) and the shipped connector file list (R17).
+ * Not covered here: the signed part (not built in this step), Windows "run as administrator", a company proxy
+ * (HTTPS_PROXY), company connectors (R15) and the shipped connector file list (R17).
+ *
+ * The device-keys case sets the computer up the way the person does (Connect on the server's page, in a real browser, the
+ * 6-digit code read from the server's console mailer). On an Apple silicon Mac it needs HAP_E2E_HELPER_APP (the unlock
+ * helper's debug build, as test/going-back.test.ts); without it that case is skipped, loudly.
  *
  * Item ids follow the spec's list (R1 … R17, S1 … S9). An id may carry a suffix ("R7-as-health"); the helper matches the
  * number only.
@@ -32,10 +44,14 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { execFileSync, spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { X509Certificate, createHash, randomBytes } from 'node:crypto';
+import { createServer as createHttpServer, request as httpRequest, type Server as HttpServer } from 'node:http';
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
+import { chromium, type Browser } from '@playwright/test';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import type { ChildProcess } from 'node:child_process';
 
 import { ProcessManager, waitForReaderKey } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
@@ -48,13 +64,22 @@ import {
 import { AS_IMAGE_MODE } from '../src/helpers/as-image.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
-// 18770–18779 belong to this file.
+// 18770–18789 belong to this file.
 const AS_PORT = e2ePort(18770);
 const AS_URL = `http://localhost:${AS_PORT}`;
 const A = { cp: e2ePort(18771), mcp: e2ePort(18772) }; // the healthy gateway
 const B = { cp: e2ePort(18773), mcp: e2ePort(18774) }; // a managed gateway: IT policy + a team whose name carries escape codes
 const C = { cp: e2ePort(18775), mcp: e2ePort(18776) }; // a gateway set to Suveren's hosted server
 const HOSTED_URL = 'https://suveren.ai';
+const AS2_PORT = e2ePort(18780); // a second server with device keys on
+const AS2_URL = `http://localhost:${AS2_PORT}`;
+const D = { cp: e2ePort(18781), mcp: e2ePort(18782) }; // a device-keys gateway
+const TLS_PORT = e2ePort(18783); // the company's TLS front on the real server
+const TLS_URL = `https://localhost:${TLS_PORT}`;
+const T = { cp: e2ePort(18784), mcp: e2ePort(18785) }; // a gateway behind the company CA, started by the bundle
+const REDIRECT_PORT = e2ePort(18786); // answers every request with a redirect to the decoy
+const DECOY_PORT = e2ePort(18787); // another host: forwards to the real server and counts what reaches it
+const R = { cp: e2ePort(18788), mcp: e2ePort(18789) }; // a gateway set to the redirecting address
 
 const CLI = join(GW_DIR, 'bundle', 'dist', 'bin', 'suveren-gateway.js');
 
@@ -414,6 +439,311 @@ describe.skipIf(!CAN_ROOT)('run as root', () => {
   }, 120_000);
 });
 
+// ─── HTTP as the gateway page does it (the device-keys and TLS cases) ─────────────────────────────────────────────
+
+interface Res { status: number; json: any; headers: Headers }
+async function http(base: string, method: string, path: string, o: { body?: unknown; headers?: Record<string, string> } = {}): Promise<Res> {
+  const res = await fetch(`${base}${path}`, {
+    method, headers: { 'content-type': 'application/json', ...(o.headers ?? {}) },
+    body: o.body === undefined ? undefined : JSON.stringify(o.body),
+  });
+  const text = await res.text();
+  let json: any = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = { raw: text.slice(0, 500) }; }
+  return { status: res.status, json, headers: res.headers };
+}
+const showRes = (r: Res) => `${r.status} ${JSON.stringify(r.json)}`;
+async function until<T>(what: string, fn: () => Promise<T | undefined | false>, ms = 60_000, every = 1_000): Promise<T> {
+  const end = Date.now() + ms;
+  let last: unknown;
+  while (Date.now() < end) {
+    try { const v = await fn(); if (v) return v as T; } catch (e) { last = e; }
+    await new Promise((r) => setTimeout(r, every));
+  }
+  throw new Error(`timed out waiting for ${what}${last ? `: ${String(last)}` : ''}`);
+}
+
+// ─── Device keys: unlocked, but no session with the server ───────────────────────────────────────────────────────
+
+const HELPER = process.env.HAP_E2E_HELPER_APP;
+const NEEDS_HELPER = process.platform === 'darwin' && process.arch === 'arm64' && !HELPER;
+const DEVICE_SKIP = AS_IMAGE_MODE || NEEDS_HELPER;
+if (DEVICE_SKIP) console.error(`[verify-install] the device-keys case is SKIPPED: ${AS_IMAGE_MODE ? 'E2E_AS_MODE=image (the Connect page and its console mailer are the source server\'s)' : 'on an Apple silicon Mac it needs HAP_E2E_HELPER_APP (the unlock helper\'s debug build)'}.`);
+
+describe.skipIf(DEVICE_SKIP)('device keys on: the vault unlocked, but no session with the server', () => {
+  const PASSWORD = 'correct horse battery staple 57';
+  const GW = `http://127.0.0.1:${D.cp}`; // 127.0.0.1: the gateway starts Connect only on a loopback IPv4 request
+  const AS2_KEY = ed25519Keypair();
+  const AS2_ENV = { SUVEREN_DEVICE_KEYS: 'on', SUVEREN_DASHBOARD_ORIGIN: AS2_URL, SUVEREN_ALLOW_HTTP_LOCAL_ORIGINS: '1', ...asKeyEnv(AS2_KEY) };
+  let as2Log = '';
+  let as2Db: string | null = null;
+  let stackD: Stack;
+  let browser: Browser | undefined;
+  let page: Record<string, string>;
+  const withPassword = <X extends object>(b: X): X => (HELPER ? b : { ...b, password: PASSWORD });
+
+  const startAs2 = async (env: Record<string, string> = {}) => {
+    const proc: ChildProcess = await pm.startSP(AS2_PORT, { name: 'as2', env: { ...AS2_ENV, ...env } });
+    proc.stdout?.on('data', (c: Buffer) => { as2Log += c.toString(); });
+  };
+  const sessionFrom = (r: Res): Record<string, string> => {
+    const cookie = /suveren_page_session=([^;]+)/.exec(r.headers.get('set-cookie') ?? '')?.[1];
+    expect(cookie, `no page-session cookie: ${showRes(r)}`).toBeTruthy();
+    expect(r.json?.sessionToken, `no session token: ${showRes(r)}`).toBeTruthy();
+    return { origin: GW, cookie: `suveren_page_session=${cookie}`, 'x-suveren-session': r.json.sessionToken };
+  };
+  const signedIn = async () => (await http(GW, 'GET', '/auth/device/status', { headers: page })).json?.signedIn === true;
+
+  beforeAll(async () => {
+    await startAs2();
+    as2Db = pm.asDatabaseUrl();
+    browser = await chromium.launch({ headless: true, args: ['--disable-blink-features=AutomationControlled'] });
+    const email = `verify-install-device-${randomBytes(4).toString('hex')}@test.local`;
+    const reg = await http(AS2_URL, 'POST', '/api/auth/register', { body: { name: 'Verify Install Device', email } });
+    expect([200, 201], showRes(reg)).toContain(reg.status);
+
+    stackD = makeStack('d', D, AS2_URL, {
+      SUVEREN_DEVICE_KEYS: 'on',
+      ...(HELPER ? { SUVEREN_HELPER_APP: HELPER, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' } : {}),
+    });
+    await startStack(stackD, 'd');
+
+    // The person's set-up: account key, unlock password, device keys through Connect on the server's own page.
+    const login = await http(GW, 'POST', '/auth/login', { headers: { 'x-api-key': reg.json.apiKey }, body: {} });
+    expect(login.status, showRes(login)).toBe(200);
+    const set = await http(GW, 'POST', '/auth/password/set', { headers: { origin: GW, 'x-api-key': reg.json.apiKey }, body: { password: PASSWORD } });
+    expect(set.status, showRes(set)).toBe(200);
+    page = sessionFrom(set);
+    const start = await http(GW, 'POST', '/auth/device/setup/start', { headers: page, body: withPassword({ label: 'verify-install computer', checkKey: true }) });
+    expect(start.status, showRes(start)).toBe(200);
+    const setupId = start.json.setupId as string;
+    const connect = await http(GW, 'POST', '/auth/device/setup/connect', { headers: page, body: { setupId } });
+    expect(connect.status, showRes(connect)).toBe(200);
+    const ctx = await browser.newContext();
+    const popup = await ctx.newPage();
+    try {
+      await popup.goto(connect.json.authorizeUrl as string);
+      await popup.getByLabel('Email address').fill(email);
+      await popup.getByRole('button', { name: 'Send the link' }).click();
+      const codeField = popup.getByLabel('Code from the email');
+      await codeField.waitFor({ timeout: 30_000 });
+      await codeField.fill(await until(`the Connect code mailed to ${email}`, async () => {
+        const at = as2Log.lastIndexOf(`To: ${email}`);
+        return at >= 0 ? /6-digit code[^:]*:\s*(\d{6})/.exec(as2Log.slice(at))?.[1] : undefined;
+      }, 30_000, 300));
+      await popup.getByRole('button', { name: 'Continue' }).click();
+      await popup.getByText('Connect this computer to your account?').waitFor({ timeout: 30_000 });
+      await popup.getByRole('button', { name: 'Connect', exact: true }).click();
+      await popup.waitForURL((u) => u.hostname === '127.0.0.1', { timeout: 30_000 });
+    } finally {
+      await ctx.close();
+    }
+    await until('Connect is ready', async () => {
+      const s = await http(GW, 'GET', `/auth/device/setup/connect/status?setupId=${encodeURIComponent(setupId)}`, { headers: page });
+      if (s.json?.state === 'failed' || s.json?.state === 'expired') throw new Error(`Connect ${showRes(s)}`);
+      return s.json?.state === 'ready';
+    }, 30_000, 500);
+    const fin = await http(GW, 'POST', '/auth/device/setup/finish', { headers: page, body: { setupId } });
+    expect(fin.status, showRes(fin)).toBe(200);
+    expect(fin.json.signedIn, showRes(fin)).toBe(true);
+    expect((await stackD.cp.health() as unknown as { deviceKeys?: boolean }).deviceKeys, 'the gateway reports device keys').toBe(true);
+
+    // Restart the gateway while the server is down, and unlock it with the password: the vault opens on this computer,
+    // the device sign-in cannot reach the server.
+    await stopStack(stackD, 'd');
+    await pm.stopProcess('as2', { confirmDownUrl: `${AS2_URL}/api/as/pubkey` });
+    await startStack(stackD, 'd');
+    const unlock = await http(GW, 'POST', '/auth/unlock', { headers: { origin: GW }, body: { password: PASSWORD } });
+    expect(unlock.status, showRes(unlock)).toBe(200);
+    page = sessionFrom(unlock);
+  }, 600_000);
+
+  afterAll(async () => { await browser?.close().catch(() => {}); }, 30_000);
+
+  it('the premise: unlocked, device keys on, not signed in with the server', async () => {
+    const h = await stackD.cp.health() as unknown as { vaultUnlocked: boolean; deviceKeys?: boolean };
+    expect(h.vaultUnlocked).toBe(true);
+    expect(h.deviceKeys).toBe(true);
+    expect(await signedIn(), 'the gateway has a server session').toBe(false);
+  });
+
+  it('with the server down: the connected account item is not passed', async () => {
+    const run = verifyInstall(stackD, ['--read-only']);
+    expect([1, 3], show(run)).toContain(run.r.status);
+    expect(statusOf(run, 'R11'), show(run)).not.toBe('passed');
+    expect(statusOf(run, 'R12'), show(run)).toBe('passed'); // the vault itself is open
+  }, 180_000);
+
+  it('right after the server is back, before the gateway signs in again: still not passed', async () => {
+    // The same server: its database and its key.
+    await startAs2(as2Db ? { SUVEREN_DB_URL: as2Db } : {});
+    expect(await signedIn(), 'the gateway signed in again before the check could run; the premise is gone').toBe(false);
+    const run = verifyInstall(stackD, ['--read-only']);
+    const stillOut = !(await signedIn());
+    expect(statusOf(run, 'R7'), show(run)).toBe('passed');
+    if (stillOut) expect(statusOf(run, 'R11'), show(run)).not.toBe('passed');
+    else console.error('[verify-install] the gateway signed in again during the run: R11 was not judged in this run.');
+    expect(stillOut, 'the gateway signed in again during the run; the premise did not hold for the whole run').toBe(true);
+  }, 180_000);
+});
+
+// ─── TLS: a company CA in front of the real server ───────────────────────────────────────────────────────────────
+
+const HAS_OPENSSL = spawnSync('openssl', ['version']).status === 0;
+if (!HAS_OPENSSL) console.error('[verify-install] the TLS cases are SKIPPED: openssl is not on PATH.');
+
+describe.skipIf(!HAS_OPENSSL || process.platform === 'win32')('TLS to the Authority Server', () => {
+  let work: string;
+  let front: HttpsServer;
+  let stackT: Stack;
+  let leafs: Record<'company' | 'company2' | 'other', { key: Buffer; cert: Buffer }>;
+  let tlsGateway = '';
+
+  const openssl = (args: string[]) => execFileSync('openssl', args, { cwd: work, stdio: 'pipe' });
+  function makeCa(name: string) {
+    openssl(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${name}-ca.key`, '-out', `${name}-ca.pem`, '-days', '2',
+      '-subj', `/CN=hap-e2e verify-install ${name} CA`, '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign,cRLSign']);
+    return { key: join(work, `${name}-ca.key`), cert: join(work, `${name}-ca.pem`) };
+  }
+  function makeLeaf(name: string, ca: { key: string; cert: string }) {
+    openssl(['req', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${name}.key`, '-out', `${name}.csr`, '-subj', '/CN=localhost']);
+    writeFileSync(join(work, `${name}.ext`), 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n');
+    openssl(['x509', '-req', '-in', `${name}.csr`, '-CA', ca.cert, '-CAkey', ca.key, '-CAcreateserial', '-out', `${name}.pem`, '-days', '2', '-extfile', `${name}.ext`]);
+    return { key: readFileSync(join(work, `${name}.key`)), cert: readFileSync(join(work, `${name}.pem`)) };
+  }
+  const useLeaf = (which: keyof typeof leafs) => front.setSecureContext(leafs[which]);
+  const cli = (args: string[]) => spawnSync(process.execPath, [CLI, ...args], { env: cliEnv(stackT), encoding: 'utf-8', timeout: 60_000 });
+  /** "matches the pinned fingerprint" and the like, said as a pass. */
+  const claimsPinMatch = (text: string) => /pin/i.test(text) && /\bmatch(es|ed)?\b/i.test(text) && !/(not|n't|no longer|differ)/i.test(text);
+
+  beforeAll(async () => {
+    work = fresh('hap-e2e-verify-tls-');
+    const company = makeCa('company');
+    const other = makeCa('other');
+    leafs = { company: makeLeaf('as', company), company2: makeLeaf('as2', company), other: makeLeaf('as-other', other) };
+    // The company's TLS in front of the real server: a plain forwarding front, nothing rewritten.
+    front = createHttpsServer(leafs.company, (req, res) => {
+      const up = httpRequest({ host: '127.0.0.1', port: AS_PORT, path: req.url, method: req.method, headers: { ...req.headers, host: `localhost:${AS_PORT}` } },
+        (ur) => { res.writeHead(ur.statusCode ?? 502, ur.headers); ur.pipe(res); });
+      up.on('error', (e) => { res.writeHead(502); res.end(String(e)); });
+      req.pipe(up);
+    });
+    await new Promise<void>((r) => front.listen(TLS_PORT, '127.0.0.1', () => r()));
+
+    // The gateway as IT installs it for a company server: the company CA in the IT policy, started by the bundle's own
+    // `start` (it re-executes itself with that CA), signed in once (that stores the certificate pin), pin-tls off.
+    stackT = makeStack('t', T, TLS_URL, {}, { CaFile: company.cert });
+    tlsGateway = 'tls-gw';
+    await pm.startManaged(tlsGateway, process.execPath, [CLI, 'start'], {
+      cwd: GW_DIR, env: cliEnv(stackT, { SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1' }), healthUrl: `http://localhost:${T.cp}/health`, timeoutMs: 60_000,
+    });
+    await pm.waitForHealth(`http://localhost:${T.mcp}/health`, 30_000);
+    await signIn(stackT, owner.apiKey);
+    expect(readPairingFile(stackT.opts.dataDir)?.publicKeyHex).toBe(PAIRED_KEY.publicKeyHex);
+  }, 300_000);
+
+  afterAll(async () => {
+    await pm.stopProcess(tlsGateway, { confirmDownUrl: `http://localhost:${T.cp}/health` }).catch(() => {});
+    front?.close();
+  }, 60_000);
+
+  it('over the company CA, with a pin on file and pin-tls off: server health and certificate pass', () => {
+    const run = verifyInstall(stackT, ['--read-only']);
+    expect(run.r.status, show(run)).toBe(3);
+    for (const id of ['R7', 'R8', 'R9', 'R10']) expect(statusOf(run, id), `${id}\n${show(run)}`).toBe('passed');
+  }, 180_000);
+
+  it('the server\'s certificate changed after pairing (same company CA), pin-tls off: trusted, but no pin match is claimed', () => {
+    useLeaf('company2');
+    try {
+      const run = verifyInstall(stackT, ['--read-only']);
+      const r8 = item(run, 'R8');
+      expect(r8.status === 'passed' && claimsPinMatch(r8.text), `R8 claims a pin match it did not check: ${r8.text}\n${show(run)}`).toBe(false);
+      expect(statusOf(run, 'R7'), show(run)).toBe('passed');
+    } finally { useLeaf('company'); }
+  }, 180_000);
+
+  it('the same with pin-tls on: the certificate item FAILED', () => {
+    // Enabling needs the fingerprint checked out of band: the genuine certificate's, the one this gateway paired with.
+    const spki = createHash('sha256').update(new X509Certificate(leafs.company.cert).publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
+    const on = cli(['config', 'set', 'pin-tls', 'on', '--expect-fingerprint', spki]);
+    expect(on.status, `${on.stdout}${on.stderr}`).toBe(0);
+    useLeaf('company2');
+    try {
+      const run = verifyInstall(stackT, ['--read-only']);
+      expect(run.r.status, show(run)).toBe(1);
+      expect(statusOf(run, 'R8'), show(run)).toBe('failed');
+      expect(statusOf(run, 'R10'), show(run)).not.toBe('passed');
+    } finally {
+      useLeaf('company');
+      const off = cli(['config', 'set', 'pin-tls', 'off']);
+      expect(off.status, `${off.stdout}${off.stderr}`).toBe(0);
+    }
+  }, 180_000);
+
+  it('a certificate nobody trusts: the certificate item FAILED (not "the server does not answer")', () => {
+    useLeaf('other');
+    try {
+      const run = verifyInstall(stackT, ['--read-only']);
+      expect(run.r.status, show(run)).toBe(1);
+      expect(statusOf(run, 'R8'), show(run)).toBe('failed');
+      for (const id of ['R7', 'R9', 'R10']) expect(statusOf(run, id), `${id}\n${show(run)}`).not.toBe('passed');
+    } finally { useLeaf('company'); }
+  }, 180_000);
+
+  for (const leaf of ['other', 'company'] as const) {
+    it(`NODE_TLS_REJECT_UNAUTHORIZED=0 in the person's shell (${leaf === 'other' ? 'a certificate nobody trusts' : 'the company certificate'}): FAILED or refused, never passed`, () => {
+      useLeaf(leaf);
+      try {
+        const run = verifyInstall(stackT, ['--read-only'], { NODE_TLS_REJECT_UNAUTHORIZED: '0' });
+        expect(run.out).not.toMatch(/Unknown command/);
+        expect([1, 2], show(run)).toContain(run.r.status);
+        if (run.r.status === 2) expect(run.out, 'a refusal names the setting').toContain('NODE_TLS_REJECT_UNAUTHORIZED');
+        if (run.r.status === 1) {
+          expect(statusOf(run, 'R8'), show(run)).toBe('failed');
+          expect(statusOf(run, 'R10'), show(run)).not.toBe('passed');
+        }
+      } finally { useLeaf('company'); }
+    }, 180_000);
+  }
+});
+
+// ─── A server address that redirects to another host ─────────────────────────────────────────────────────────────
+
+describe('a server address that redirects to another host', () => {
+  let redirect: HttpServer;
+  let decoy: HttpServer;
+  let decoyHits = 0;
+  let stackR: Stack;
+
+  beforeAll(async () => {
+    // The other host would pass every check: it forwards to the real server. What matters is that nobody goes there.
+    decoy = createHttpServer((req, res) => {
+      decoyHits++;
+      const up = httpRequest({ host: '127.0.0.1', port: AS_PORT, path: req.url, method: req.method, headers: { ...req.headers, host: `localhost:${AS_PORT}` } },
+        (ur) => { res.writeHead(ur.statusCode ?? 502, ur.headers); ur.pipe(res); });
+      up.on('error', (e) => { res.writeHead(502); res.end(String(e)); });
+      req.pipe(up);
+    });
+    redirect = createHttpServer((req, res) => { res.writeHead(307, { location: `http://127.0.0.1:${DECOY_PORT}${req.url ?? '/'}` }); res.end(); });
+    await new Promise<void>((r) => decoy.listen(DECOY_PORT, '127.0.0.1', () => r()));
+    await new Promise<void>((r) => redirect.listen(REDIRECT_PORT, '127.0.0.1', () => r()));
+    stackR = makeStack('r', R, `http://localhost:${REDIRECT_PORT}`);
+    await startStack(stackR, 'r');
+  }, 180_000);
+
+  afterAll(() => { redirect?.close(); decoy?.close(); });
+
+  it('the server checks fail, never pass, and the other host is not contacted by the command', () => {
+    const before = decoyHits;
+    const run = verifyInstall(stackR, ['--read-only']);
+    expect(run.r.status, show(run)).toBe(1);
+    expect(statusOf(run, 'R7'), show(run)).toBe('failed');
+    for (const id of ['R8', 'R9', 'R10']) expect(statusOf(run, id), `${id}\n${show(run)}`).not.toBe('passed');
+    expect(decoyHits - before, 'verify-install followed the redirect to another host').toBe(0);
+  }, 180_000);
+});
+
 describe('the Authority Server stopped', () => {
   it('its health item FAILED, exit 1, and no item about the server passes', async () => {
     await pm.stopProcess('as', { confirmDownUrl: `${AS_URL}/api/as/pubkey` });
@@ -450,6 +780,6 @@ describe('the gateway stopped', () => {
     const run = verifyInstall(stackA, ['--read-only']);
     expect(run.r.status, show(run)).toBe(1);
     expect(statusOf(run, 'R1'), show(run)).toBe('failed');
-    for (const id of ['R11', 'R12', 'R16']) expect(statusOf(run, id), `${id}\n${show(run)}`).not.toBe('passed');
+    for (const id of ['R5', 'R11', 'R12', 'R16']) expect(statusOf(run, id), `${id}\n${show(run)}`).not.toBe('passed');
   }, 180_000);
 });
