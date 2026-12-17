@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, openApprovalCard, selectQueueView, settleAfterSignIn } from './fixtures';
-import { ErpLocalStack, ERP_MANIFEST_PATH, P, TODAY_VIENNA, proposalIdOf, resultJson } from '../src/helpers/erp-local-stack.js';
+import { ErpLocalStack, ERP_MANIFEST_PATH, P, todayVienna, proposalIdOf, resultJson } from '../src/helpers/erp-local-stack.js';
 import { ViesStub } from '../src/helpers/vies-stub.js';
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
@@ -133,8 +133,11 @@ test.describe.serial('ERP Local in production — the approval card and Blocked 
 
   test('create_customer: summary, sealed values, passing checks, and the VIES answer in its own box outside the sealed values', async ({ page }) => {
     test.setTimeout(120_000);
+    // The VIES check runs between the call and the card: its date is the day in Vienna at one of these two moments.
+    const dayBefore = todayVienna();
     const proposal = proposalIdOf((await s.call('erp__create_customer', CUSTOMER)).text);
     const card = await openCard(page, s, /Kunde GmbH/);
+    const dayAfter = todayVienna();
     await expect(card.getByTestId('approval-summary').or(card).first())
       .toContainText('New customer Kunde GmbH, AT — VAT ID ATU11111111');
     for (const t of ['VAT ID', 'ATU11111111', 'Kundenweg 2', '4020 Linz']) await expect(card).toContainText(t);
@@ -144,7 +147,7 @@ test.describe.serial('ERP Local in production — the approval card and Blocked 
       await expect(line(checks, 'pass', label)).toHaveCount(1);
       await expect(line(checks, 'pass', label).locator('.check-mark')).toHaveText('✓');
     }
-    await expect(line(checks, 'pass', 'VAT ID confirmed by VIES')).toContainText(`checked ${TODAY_VIENNA}`);
+    await expect(line(checks, 'pass', 'VAT ID confirmed by VIES')).toContainText(new RegExp(`checked (${dayBefore}|${dayAfter})`));
 
     const box = card.getByTestId('system-box');
     await expect(box).toHaveCount(1);
@@ -188,7 +191,7 @@ test.describe.serial('ERP Local in production — the approval card and Blocked 
     test.setTimeout(180_000);
     expect(customerId, 'created in the first test').not.toBe('');
     const inv = await s.call('erp__create_invoice', {
-      customer_id: customerId, number: '2026-0001', document_date: TODAY_VIENNA, service_period: SERVICE_PERIOD,
+      customer_id: customerId, number: '2026-0001', document_date: todayVienna(), service_period: SERVICE_PERIOD,
       lines: [{ description: 'Beratung', qty: 1, unit_price: 100, vat_rate: 20 }], net_total: 100, currency: 'EUR',
     });
     expect((await s.approve(proposalIdOf(inv.text))).denied).toBe(false);
@@ -228,7 +231,7 @@ test.describe.serial('ERP Local in production — the approval card and Blocked 
     expect(itemDone.denied, itemDone.text).toBe(false);
     const item = resultJson(itemDone.text);
     const proposal = proposalIdOf((await s.call('erp__create_invoice', {
-      customer_id: customerId, number: '2026-0002', document_date: TODAY_VIENNA, service_period: SERVICE_PERIOD,
+      customer_id: customerId, number: '2026-0002', document_date: todayVienna(), service_period: SERVICE_PERIOD,
       lines: [{ item_id: item.id, description: 'Beratung (Sonderpreis)', qty: 3, unit: 'Std.', unit_price: 100, vat_rate: 20 }],
       net_total: 300, currency: 'EUR',
     })).text);
@@ -246,7 +249,7 @@ test.describe.serial('ERP Local in production — the approval card and Blocked 
   test('create_quote: the quote PDF as it will be issued', async ({ page }) => {
     test.setTimeout(120_000);
     const proposal = proposalIdOf((await s.call('erp__create_quote', {
-      customer_id: customerId, number: 'A-2026-001', document_date: TODAY_VIENNA,
+      customer_id: customerId, number: 'A-2026-001', document_date: todayVienna(),
       lines: [{ description: 'Workshop Prozessanalyse', qty: 2, unit: 'Tag', unit_price: 950, vat_rate: 20 }],
       value: 1900, discount_pct: 0, currency: 'EUR',
     })).text);
