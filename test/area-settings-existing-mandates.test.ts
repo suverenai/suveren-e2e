@@ -64,10 +64,14 @@ function sourceMentions(dir: string, needle: string): boolean {
 }
 const SHORT_TIMING = sourceMentions(GW_SRC, 'SUVEREN_GRANT_RECHECK_MS') && sourceMentions(GW_SRC, 'SUVEREN_GRANT_MAX_AGE_MS');
 const RECHECK_MS = SHORT_TIMING ? 2_000 : 5 * 60_000;
-const MAX_AGE_MS = SHORT_TIMING ? 6_000 : 15 * 60_000;
+const MAX_AGE_MS = SHORT_TIMING ? 20_000 : 15 * 60_000;
 const TIMING_ENV: Record<string, string> = { SUVEREN_GRANT_RECHECK_MS: String(RECHECK_MS), SUVEREN_GRANT_MAX_AGE_MS: String(MAX_AGE_MS) };
-/** How long reads may go on after a change: one re-check window plus slack for a busy machine. */
-const READ_DEADLINE_MS = RECHECK_MS + (SHORT_TIMING ? 20_000 : 60_000);
+/**
+ * How long reads may go on after a change: one re-check window plus slack for a busy machine. With short timing it stays
+ * well below the maximum mandate age, so only the re-check (not the age limit) can make a case pass.
+ */
+const READ_DEADLINE_MS = RECHECK_MS + (SHORT_TIMING ? 4_000 : 60_000);
+if (SHORT_TIMING && READ_DEADLINE_MS >= MAX_AGE_MS) throw new Error('the read deadline must stay below the maximum mandate age');
 const POLL_MS = SHORT_TIMING ? 1_000 : 10_000;
 if (!SHORT_TIMING) {
   console.warn('[area-settings] the gateway under test has no SUVEREN_GRANT_RECHECK_MS / SUVEREN_GRANT_MAX_AGE_MS: read cases wait the real five minutes; the server-unreachable read case is skipped.');
@@ -251,11 +255,11 @@ describe(`Team mandates on a running gateway (device keys ${KEYS_ON ? 'on' : 'of
     await s?.pm.killAll();
   }, 30_000);
 
-  it.skipIf(!SHORT_TIMING)('a mandate that is still valid keeps working across several re-checks', async () => {
+  it.skipIf(!SHORT_TIMING)('a mandate that is still valid keeps working across several re-checks, beyond the maximum mandate age', async () => {
     const id = await grant(s, 'healthy');
     const marker = `healthy-${randomUUID().slice(0, 8)}`;
     await writeAndReadWork(s, id, marker);
-    await sleep(RECHECK_MS * 3);
+    await sleep(MAX_AGE_MS + RECHECK_MS * 2);
     expect(await readSees(s, marker)).toBe(true);
     await sp_revoke(s, id); // leave no second mandate for the next cases
     await readsStopWithin(s, marker, READ_DEADLINE_MS);
