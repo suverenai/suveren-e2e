@@ -338,7 +338,8 @@ and one component of this one was not open source then.)
 ## What runs in CI
 
 `.github/workflows/e2e.yml` runs both suites on every push to `main`, on every
-PR, and nightly at 06:00 UTC. It checks out all six repos, installs each,
+PR, and nightly at 06:00 UTC (the macOS Touch ID journeys are their own workflow, `touchid.yml`, with the same
+triggers, so a missing macOS runner does not turn this run red). It checks out all six repos, installs each,
 builds `hap-records-mcp`, installs Chromium, then runs vitest followed by
 Playwright (sequentially — they compete for the same ports). The nightly also
 runs the self-hosted image legs (see *Running the suite against the self-hosted
