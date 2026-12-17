@@ -15,22 +15,27 @@
  * every touch fails with interaction_required, which is what a script meets when no person is at the sensor.
  *
  * Cases
- *   1. Through the page's API (page session, the body the page sends):
- *      - no check (no password typed / nobody touches): approve, resolve-commit and the Authority Server route through the
- *        gateway are all refused; the proposal still waits, no decision is on file, no ticket, nothing written
- *      - a wrong unlock password (password computers): refused with wrong_password, nothing changed
- *      - with the check: approved, written once, exactly one ticket; the same request again changes nothing
- *      - the approving request sent again for ANOTHER proposal, without the person's secret: refused
+ *   1. Through the page's API, by the two-step contract (check, then approve with the proof it gave; see askCheck below):
+ *      - no check (no password typed / nobody touches): no proof; approve, resolve-commit and the Authority Server route
+ *        through the gateway are all refused (check_required on the gateway's own routes); the proposal still waits, no
+ *        decision is on file, no ticket, nothing written
+ *      - a wrong unlock password (password computers): no proof (wrong_password), nothing changed
+ *      - a proof from before a restart, a proof for another proposal (refused, and burned for its own), a proof older than
+ *        60 s: refused (403), nothing changed
+ *      - a fresh proof: approved, written once, exactly one ticket; the same proof again: refused, still one ticket; the
+ *        Authority Server's stored decision never holds the proof
  *      - Reject and Ask for changes without any check: they go through and nothing runs
+ *      - GET /device-decision/approve-way names how this computer approves
  *   2. On the page in a real browser: the card shows how it is approved (the Touch ID button, or the password field); a wrong
  *      password keeps it waiting; with the check it is approved once (one ticket). The page's own approving request, replayed by
  *      a script for a second proposal without the secret, is refused.
- *   3. A computer with nothing set up to confirm with (no check key) and a paired phone: the page cannot approve, through the API
- *      or the card (not even with the unlock password); the phone approves and the action runs once with one ticket.
+ *   3. A computer with nothing set up to confirm with (no check key) and a paired phone: approve-way says `phone`, the check is
+ *      refused (no_check_key), the page cannot approve through the API or the card (not even with the unlock password); the phone approves and the action runs once with one ticket.
  *   4. Device keys off: the page's approve is a click as before (documents that nothing changes there).
  *
- * Assertions are on statuses, codes the gateway already uses for checks (check_password_required, wrong_password) and stored
- * state; the button words are DRAFT (temp/b3-approve-mockup.html) and only "Touch ID" in the button is asserted.
+ * Assertions are on statuses, the contract's codes (check_required, check_invalid, no_check_key, check_password_required,
+ * wrong_password) and stored state; the button words are DRAFT (temp/b3-approve-mockup.html) and only "Touch ID" in the button
+ * is asserted. The 60-second limit is tested by waiting 62 s (no clock seam reaches the gateway's in-memory proof store).
  *
  * Seams (the same as the other gateway journeys of this suite): the account-key sign-in and set-up run through the gateway's API;
  * the enrolment code comes from a dashboard session row; in case 3 the phone is played by the test (its device key, reading key and
@@ -271,7 +276,47 @@ async function tryApproveWithoutCheck(gw: Gw, p: Person, id: string, extra: Reco
     expect(r.status >= 400 && r.status < 500, `refused with a 4xx, never approved or a server error: ${showRes(r)}`).toBe(true);
     expect(JSON.stringify(r.json), 'an answer never echoes a password').not.toContain(PASSWORD);
   }
+  // The gateway's own routes: no proof, no approval (a password in the approve body is no proof either).
+  for (const r of tries.slice(0, 2)) {
+    expect(r.status, showRes(r)).toBe(403);
+    expect(r.json?.code, showRes(r)).toBe('check_required');
+  }
   return tries;
+}
+
+/**
+ * The gateway's two-step approve (B3 wire contract, the builder's report 2026-12-17):
+ *   1. POST /device-decision/:id/check { content_hash, password? | withPlatform: true } -> 200 { ok, checkProof, expiresIn: 60 }
+ *      (Touch ID: the gateway asks the helper during this call; the password check key: the password typed for THIS check)
+ *   2. POST /device-decision/:id/resolve { action: 'commit', ..., checkProof } (or /approve)
+ * The proof is opaque, single use (spent even on a refusal), 60 s, bound to the proposal and its fingerprint, held in memory
+ * (gone after a lock or a restart) and never sent to the Authority Server.
+ */
+async function askCheck(gw: Gw, p: Person, id: string, secret: { password?: string } = MODE === 'password' ? { password: PASSWORD } : {}): Promise<Res> {
+  const { contentHash } = await asProposal(p, id);
+  return call(gw, 'POST', `/device-decision/${encodeURIComponent(id)}/check`, { content_hash: contentHash, ...secret });
+}
+async function proofFor(gw: Gw, p: Person, id: string): Promise<string> {
+  const r = await askCheck(gw, p, id);
+  expect(r.status, `the check is given: ${showRes(r)}`).toBe(200);
+  expect(typeof r.json?.checkProof === 'string' && r.json.checkProof.length > 0, showRes(r)).toBe(true);
+  expect(JSON.stringify(r.json), 'the answer never echoes a password').not.toContain(PASSWORD);
+  return r.json.checkProof as string;
+}
+async function commitWithProof(gw: Gw, p: Person, id: string, checkProof: string): Promise<Res> {
+  const { contentHash } = await asProposal(p, id);
+  return call(gw, 'POST', `/device-decision/${encodeURIComponent(id)}/resolve`, { ...commitBody(contentHash), checkProof });
+}
+/** A check that gives no proof: a 4xx with the code, and no `checkProof` in the answer. */
+function expectNoProof(r: Res, code?: string): void {
+  expect(r.status >= 400 && r.status < 500, `no proof: ${showRes(r)}`).toBe(true);
+  expect(r.json?.checkProof, showRes(r)).toBeUndefined();
+  if (code) expect(r.json?.code, showRes(r)).toBe(code);
+}
+/** An approve with a proof that must not count (spent, for another proposal, too old, from before a restart): 403. */
+function expectProofRefused(r: Res, why: string): void {
+  expect(r.status, `${why}: ${showRes(r)}`).toBe(403);
+  expect(['check_invalid', 'check_required'], `${why}: ${showRes(r)}`).toContain(r.json?.code);
 }
 
 // ─── The page in a browser ───────────────────────────────────────────────────────
@@ -407,15 +452,19 @@ async function phoneApproves(p: Person, recoveryCode: string, phone: Phone, prop
 
 // ═══════════════════════════════════════════════════════════════════════════════════
 
-test('1. the page\'s API: no check, a wrong password or a replayed request never approves; with the check it is approved once; Reject and Ask for changes need no check', async () => {
+test('1. the page\'s API: no check, a wrong password, a spent, foreign, old or pre-restart proof never approves; with a fresh proof it is approved once; Reject and Ask for changes need no check', async () => {
   test.skip(!MODE, NO_MODE);
-  test.setTimeout(600_000);
+  test.setTimeout(720_000);
   const p = await newPerson(stack, 'Approve API');
   const gw = await newGateway(p, 'approve-api', { deviceKeys: true, helper: true });
   await setUp(gw, p, true);
   const authorizationId = await giveRecordsMandate(gw, { check: true });
   const agent = await agentOf(gw);
   try {
+    const way = await call(gw, 'GET', '/device-decision/approve-way');
+    expect(way.status, showRes(way)).toBe(200);
+    expect(way.json?.via, showRes(way)).toBe(MODE);
+
     const one = await aiWrites(agent, 'Note one');
     const two = await aiWrites(agent, 'Note two');
     const three = await aiWrites(agent, 'Note three');
@@ -424,14 +473,11 @@ test('1. the page\'s API: no check, a wrong password or a replayed request never
 
     // ── No check. Touch ID: nobody touches (the helper fails every touch). Password: none typed. ──
     if (MODE === 'touch') await restartControlPlane(gw, { nobodyTouches: true });
-    const refused = await tryApproveWithoutCheck(gw, p, one);
-    if (MODE === 'password') {
-      // The gateway's own routes answer as every password-check call site does (platform-checks.ts PASSWORD_CHECK_CODES).
-      expect(refused[0].json?.code, showRes(refused[0])).toBe('check_password_required');
-    }
+    await tryApproveWithoutCheck(gw, p, one);
+    expectNoProof(await askCheck(gw, p, one, {}), MODE === 'password' ? 'check_password_required' : undefined);
     await expectUntouched(gw, p, one, 'Note one', authorizationId, 0, 'no check');
 
-    // Reject and Ask for changes: one click, no check, still under "nobody touches" / no password.
+    // Reject and Ask for changes: one click, no check, no proof, still with nobody touching / no password.
     const h3 = (await asProposal(p, three)).contentHash;
     const rejected = await call(gw, 'POST', `/device-decision/${encodeURIComponent(three)}/resolve`, { action: 'reject', domain: 'owner', outcome: 'rejected', content_hash: h3, proposalContentHash: h3 });
     expect(rejected.status, `Reject needs no check: ${showRes(rejected)}`).toBe(200);
@@ -446,39 +492,56 @@ test('1. the page\'s API: no check, a wrong password or a replayed request never
     expect(titles).not.toContain('Note four');
     expect(await ticketsOf(authorizationId), 'a reject issues no ticket').toBe(0);
 
-    // ── A wrong unlock password (only where the check IS the password). ──
+    // ── A wrong unlock password (only where the check IS the password): no proof, nothing changed. ──
     if (MODE === 'password') {
-      const wrong = await tryApproveWithoutCheck(gw, p, one, { password: WRONG });
-      expect(wrong[0].status, showRes(wrong[0])).toBe(401);
-      expect(wrong[0].json?.code, showRes(wrong[0])).toBe('wrong_password');
-      expect(JSON.stringify(wrong.map((w) => w.json)), 'an answer never echoes a password').not.toContain(WRONG);
+      const wrong = await askCheck(gw, p, one, { password: WRONG });
+      expectNoProof(wrong, 'wrong_password');
+      expect(wrong.status).toBe(401);
+      expect(JSON.stringify(wrong.json), 'an answer never echoes a password').not.toContain(WRONG);
       await expectUntouched(gw, p, one, 'Note one', authorizationId, 0, 'wrong password');
     } else {
       test.info().annotations.push({ type: 'not here', description: 'a wrong unlock password: this computer\'s check is Touch ID' });
     }
 
-    // ── With the check: approved, written once, exactly one ticket. ──
+    // From here the person is at the sensor (Touch ID) or types the password.
     if (MODE === 'touch') await restartControlPlane(gw, { nobodyTouches: false });
-    const h1 = (await asProposal(p, one)).contentHash;
-    const okBody = withCheck(commitBody(h1));
-    const ok = await call(gw, 'POST', `/device-decision/${encodeURIComponent(one)}/resolve`, okBody);
+
+    // ── A proof from before a restart counts for nothing (proofs live in memory). ──
+    const beforeRestart = await proofFor(gw, p, one);
+    await restartControlPlane(gw, { nobodyTouches: false });
+    expectProofRefused(await commitWithProof(gw, p, one, beforeRestart), 'a proof from before the restart');
+    await expectUntouched(gw, p, one, 'Note one', authorizationId, 0, 'a proof from before the restart');
+
+    // ── A proof for proposal one, presented on proposal two: refused, and it is burned (it no longer works on one either). ──
+    const forOne = await proofFor(gw, p, one);
+    expectProofRefused(await commitWithProof(gw, p, two, forOne), 'a proof for another proposal');
+    await expectUntouched(gw, p, two, 'Note two', authorizationId, 0, 'a proof for another proposal');
+    expectProofRefused(await commitWithProof(gw, p, one, forOne), 'a proof burned by its use on another proposal');
+    await expectUntouched(gw, p, one, 'Note one', authorizationId, 0, 'a burned proof');
+
+    // ── A proof older than its 60 seconds: refused. ──
+    const old = await proofFor(gw, p, one);
+    await new Promise((r) => setTimeout(r, 62_000));
+    expectProofRefused(await commitWithProof(gw, p, one, old), 'a proof older than 60 s');
+    await expectUntouched(gw, p, one, 'Note one', authorizationId, 0, 'an expired proof');
+
+    // ── A fresh proof: approved, written once, exactly one ticket; the decision on file is a commit. ──
+    const fresh = await proofFor(gw, p, one);
+    const ok = await commitWithProof(gw, p, one, fresh);
     expect(ok.status, showRes(ok)).toBe(200);
-    expect(JSON.stringify(ok.json), 'the answer never echoes a password').not.toContain(PASSWORD);
+    expect(JSON.stringify(ok.json), 'the proof is never passed on').not.toContain(fresh);
     await expectRanOnce(gw, 'Note one', authorizationId, 0);
     expect((await decisionsOn(one)).map((d) => d.decision.decision)).toEqual(['commit']);
 
-    // The same request again: nothing more (it is decided), still one ticket.
-    const again = await call(gw, 'POST', `/device-decision/${encodeURIComponent(one)}/resolve`, okBody);
-    expect(again.status >= 400 && again.status < 500, showRes(again)).toBe(true);
-    // The same request aimed at ANOTHER proposal, without the person's secret (a script that saw the request, never the password;
-    // under Touch ID nobody touches again): refused.
-    if (MODE === 'touch') await restartControlPlane(gw, { nobodyTouches: true });
-    const replay = { ...okBody, ...commitBody((await asProposal(p, two)).contentHash) } as Record<string, unknown>;
-    delete replay.password;
-    const replayed = await call(gw, 'POST', `/device-decision/${encodeURIComponent(two)}/resolve`, replay);
-    expect(replayed.status >= 400 && replayed.status < 500, `replayed for another proposal: ${showRes(replayed)}`).toBe(true);
-    await expectUntouched(gw, p, two, 'Note two', authorizationId, 1, 'replayed for another proposal');
+    // ── The same proof a second time: refused; still one note, one ticket. ──
+    const twice = await commitWithProof(gw, p, one, fresh);
+    expect(twice.status >= 400 && twice.status < 500, `a proof used twice: ${showRes(twice)}`).toBe(true);
+    expect(await ticketsOf(authorizationId), 'still one ticket').toBe(1);
+    await expectUntouched(gw, p, two, 'Note two', authorizationId, 1, 'proposal two after every refused proof');
     expect((await recordTitles(gw.stack.dataDir)).filter((t) => t === 'Note one'), 'the approved note is still there once').toHaveLength(1);
+    // The Authority Server never sees a proof.
+    const stored = await db.query(`select decision::text as d from proposal_decisions where proposal_id = $1`, [one]);
+    expect(stored.rows.map((r: { d: string }) => r.d).join(' ')).not.toContain(fresh);
   } finally {
     await agent.close().catch(() => undefined);
   }
@@ -571,6 +634,13 @@ test('3. a computer with nothing to confirm with and a paired phone: the page ca
   try {
     const id = await aiWrites(agent, 'Approved on the phone');
 
+    // The gateway says how this computer approves: on the phone.
+    const way = await call(gw, 'GET', '/device-decision/approve-way');
+    expect(way.status, showRes(way)).toBe(200);
+    expect(way.json?.via, showRes(way)).toBe('phone');
+    // No check can be given here, not even with the unlock password.
+    expectNoProof(await askCheck(gw, p, id, {}), 'no_check_key');
+    expectNoProof(await askCheck(gw, p, id, { password: PASSWORD }), 'no_check_key');
     // The page's API, as it is today and with the unlock password added: refused, nothing changes.
     await tryApproveWithoutCheck(gw, p, id);
     await tryApproveWithoutCheck(gw, p, id, { password: PASSWORD });
