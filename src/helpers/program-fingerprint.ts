@@ -14,9 +14,12 @@
  *  - file modes and owners are left out; the manifest is a file like any other and is included;
  *  - left out, at any depth: files named exactly `.DS_Store`, `Thumbs.db`, `desktop.ini`, and every folder named exactly
  *    `__MACOSX` with all it holds (what a Mac, Windows Explorer or a zip adds; never loaded as code);
- *  - the folder is refused (no fingerprint) when any name: contains a line feed or carriage return; is not in Unicode
- *    normal form C; ends in a space or a dot; is a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or
- *    without an extension, any case); or equals another name in the same folder when case is ignored;
+ *  - the folder is refused (no fingerprint) when any name: is not valid UTF-8; contains a line feed or carriage return; is
+ *    not in Unicode normal form C; ends in a space or a dot; is a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9,
+ *    with or without an extension, any case); or equals another name in the same folder when case is ignored;
+ *  - the folder is refused when a link's target is absolute (starts with '/' or '\\', or a drive letter and ':') or has a
+ *    backslash anywhere: such a target is not the same on another computer (the gateway's rule 5 and its vectors
+ *    refused-link-absolute-target, refused-link-backslash-target, refused-name-not-utf8);
  *  - anything that is not a file, a folder or a link (a socket, a pipe, a device) is refused.
  *
  * The policy value (`ConnectorFingerprints`) is `<id>=<fingerprint>` per connector folder, joined by "; ".
@@ -40,11 +43,20 @@ export function nameRefusal(name: string): string | null {
   return null;
 }
 
+/** Why a link target refuses the folder, or null: an absolute target or one with a backslash means another thing elsewhere. */
+export function linkTargetRefusal(target: string): string | null {
+  if (/^([\\/]|[A-Za-z]:)/.test(target)) return 'points to an absolute path';
+  if (target.includes('\\')) return 'has a backslash in its target';
+  return null;
+}
+
 export function fingerprintV1(folder: string): string {
   const lines: Array<{ path: string; line: string }> = [];
   const walk = (dir: string, rel: string): void => {
     const seen = new Map<string, string>();
-    for (const name of readdirSync(dir)) {
+    for (const raw of readdirSync(dir, { encoding: 'buffer' })) {
+      const name = raw.toString('utf8');
+      if (!Buffer.from(name, 'utf8').equals(raw)) throw new Error(`a name in ${JSON.stringify(rel || '.')} is not valid UTF-8`);
       const full = join(dir, name);
       const path = rel ? `${rel}/${name}` : name;
       const st = lstatSync(full);
@@ -55,7 +67,12 @@ export function fingerprintV1(folder: string): string {
       const folded = name.toLowerCase();
       if (seen.has(folded)) throw new Error(`${JSON.stringify(path)} and ${JSON.stringify(seen.get(folded))} differ only in case`);
       seen.set(folded, path);
-      if (st.isSymbolicLink()) lines.push({ path, line: `L ${sha256(readlinkSync(full, { encoding: 'buffer' }))} ${path}\n` });
+      if (st.isSymbolicLink()) {
+        const target = readlinkSync(full, { encoding: 'buffer' });
+        const badTarget = linkTargetRefusal(target.toString('utf8'));
+        if (badTarget) throw new Error(`the link ${JSON.stringify(path)} ${badTarget}`);
+        lines.push({ path, line: `L ${sha256(target)} ${path}\n` });
+      }
       else if (st.isDirectory()) walk(full, path);
       else if (st.isFile()) lines.push({ path, line: `F ${sha256(readFileSync(full))} ${path}\n` });
       else throw new Error(`not a file, folder or link: ${path}`);
