@@ -131,13 +131,14 @@ function checkManifest(args: string[]): { status: number | null; stdout: string 
     });`, JSON.stringify(args)], { encoding: 'utf8' });
   return { status: r.status, stdout: `${r.stdout}${r.stderr}` };
 }
-/** `check-manifest` as root (`sudo suveren-gateway check-manifest --as-it ...`, what IT runs). */
-function checkManifestAsRoot(args: string[]): { status: number | null; stdout: string } {
+/** `check-manifest` as root (`sudo suveren-gateway check-manifest --as-it ...`, what IT runs). `stdout` holds both streams
+ * (as IT reads them on a terminal); `stderr` alone is where the gateway's policy reader writes its warning. */
+function checkManifestAsRoot(args: string[]): { status: number | null; stdout: string; stderr: string } {
   const r = spawnSync('sudo', ['-n', process.execPath, '-e', `
     import('${join(GW_DIR, 'apps', 'mcp-server', 'dist', 'check-manifest-cli.mjs')}').then(async (m) => {
       process.exitCode = await m.runCheckManifestCli(JSON.parse(process.argv[1]), { profilesDir: ${JSON.stringify(PROFILES_DIR)}, manifestsDir: ${JSON.stringify(join(GW_DIR, 'content', 'integrations'))} });
     });`, JSON.stringify(args)], { encoding: 'utf8' });
-  return { status: r.status, stdout: `${r.stdout}${r.stderr}` };
+  return { status: r.status, stdout: `${r.stdout}${r.stderr}`, stderr: r.stderr };
 }
 /** The ready-made policy value, as IT gets it: `check-manifest --fingerprints <ConnectorsDir>`. */
 function fingerprintsFromCheckManifest(): Record<string, string> {
@@ -251,7 +252,8 @@ describe.skipIf(!CAN_SUDO)('fingerprints recorded in IT\'s policy', () => {
 
   it('run as root (sudo ... check-manifest --as-it), IT\'s correctly protected policy file counts: the fingerprint is compared, not just printed', () => {
     const ok = checkManifestAsRoot(['--as-it', IT_DIR]);
-    expect(ok.stdout).not.toMatch(/does not count as IT's/);
+    // The policy reader's warning goes to stderr: none for a file that counts (the case where it does: below).
+    expect(ok.stderr).not.toMatch(/does not count as IT's/);
     expect(ok.stdout).toMatch(/acme-customers[\s\S]*matches/i);
     expect(ok.status, ok.stdout).toBe(0);
     // A program that differs from IT's recorded value is REFUSED, not "would load".
@@ -609,6 +611,10 @@ describe.skipIf(!CAN_SUDO)('only IT\'s machine-wide policy records a fingerprint
       const answer = await manifests();
       expect(company(answer)).toEqual([]);
       if (answer.companyConnectors) expect(answer.companyConnectors.folderReason).toMatch(/polic/i);
+      // IT running check-manifest is told, on stderr, that this file does not count, and which file.
+      const asIt = checkManifestAsRoot(['--as-it', IT_DIR]);
+      expect(asIt.stderr).toMatch(/does not count as IT's/);
+      expect(asIt.stderr).toContain(SYSTEM_POLICY);
     } finally {
       must('chown', 'root:root', SYSTEM_POLICY);
     }
