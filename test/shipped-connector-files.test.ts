@@ -1,28 +1,40 @@
 /**
  * A shipped connector whose installed files changed is not started (gateway 0.57.0, item G1, shipped connectors).
  *
- * EXPECTS THE ENFORCING MODE. The gateway ships a list of every file of every connector package in its lock, with each
- * file's hash (content/connector-locks/connector-files.json). Before it starts a shipped connector it compares the
- * installed tree with that list. The plan proves the list on the npm, Docker and Windows installs before the check
- * refuses anything; a build that only logs the difference fails the refusal tests below by design.
+ * The gateway ships a list of every file of every connector package in its lock, with each file's hash
+ * (content/connector-locks/connector-files.json). Before it starts a shipped connector it compares the installed tree with
+ * that list. The plan proves the list on the npm, Docker and Windows installs before the check refuses anything, so the
+ * gateway has two modes, set by one constant in its source, `ENFORCE_SHIPPED_FILE_CHECK` (apps/mcp-server/src/lib/
+ * shipped-files.ts), which this test reads from the gateway checkout it runs against:
+ *  - enforcing (true): a difference refuses the start. The refusal tests run only in this mode, and are skipped, with that
+ *    reason, against a report-only build.
+ *  - report-only (false): the check runs in the background; the start is never refused and runs exactly as before, and a
+ *    difference is reported in the gateway's log as "[ShippedFiles] report-only: would refuse <package>: <reason>". The
+ *    report-only tests run only in this mode. That the start does not wait for the check is not measured here (the
+ *    gateway's unit test shipped-files.test.ts covers it).
+ * A checkout that states neither fails the first test.
  *
  * Real path: the MCP server as installed (no SUVEREN_ALLOW_CUSTOM_CONNECTORS), the records connector installed by the
  * gateway itself from its shipped lock (npm, network needed), started the way the gateway starts every connector. The
  * test edits the installed tree the way a damaged or unchecked update would, never the gateway's own files.
  *
- * What it proves:
+ * What it proves, in both modes:
  *  - a clean install from the lock starts (no false refusal);
+ *  - a module in a node_modules folder above the tree or in the home folder: never loaded.
+ * Enforcing:
  *  - one file of the connector's package edited: the next start is refused, and the reason is on the status the page reads;
  *  - put back byte for byte: it starts again;
  *  - a file added to the package: refused;
  *  - the package folder replaced by a link to an identical copy elsewhere: refused, nothing beside the copy loaded;
- *  - an extra package in the tree: refused; a module in a node_modules folder above the tree or in the home folder: never
- *    loaded;
+ *  - an extra package in the tree: refused;
  *  - a program named `node` in `node_modules/.bin`: refused, never run (POSIX);
  *  - `current-tree.json` flipped between a clean and an edited tree while the connector starts again and again: the edited
  *    tree never runs;
  *  - a `.DS_Store` in the package folder: no refusal;
  *  - `current-tree.json` switched to an edited copy of the tree: refused at the next gateway start.
+ * Report-only:
+ *  - one file edited, a file added, an extra package, a program named `node` in `.bin`, `current-tree.json` switched to an
+ *    edited tree: the connector starts, and the gateway's log reports what the enforcing mode would refuse, naming it.
  *
  * Not covered here: Windows (node.exe in `.bin`, the current-folder lookup), `.bin` shim contents, the report-export path (`<bin> export`), the Windows installer and the Docker image
  * (their own CI jobs), the time between the check and the start.
@@ -37,7 +49,7 @@ import { dirname, join, relative } from 'node:path';
 
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { newSecret, startMcpServer, type StackOptions } from '../src/helpers/gateway-stack.js';
+import { GW_DIR, newSecret, startMcpServer, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { activeTreeRoot, connectorPackageDir } from '../src/helpers/connector-path.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { fetchResilient } from '../src/helpers/http.js';
@@ -49,6 +61,41 @@ const ID = 'records';
 const PKG = '@humanagencyp/records-mcp';
 // The reason's words are the owner's (0.57.0 text round). The tests hold on to the substance: the reason, on the status the
 // page reads, names the file that is not the shipped one.
+
+/** The gateway's switch, read from the checkout under test: true enforcing, false report-only, null when it states neither. */
+const SWITCH_FILE = join(GW_DIR, 'apps', 'mcp-server', 'src', 'lib', 'shipped-files.ts');
+function shippedCheckEnforced(): boolean | null {
+  if (!existsSync(SWITCH_FILE)) return null;
+  const m = /export const ENFORCE_SHIPPED_FILE_CHECK\s*=\s*(true|false)\s*;/.exec(readFileSync(SWITCH_FILE, 'utf8'));
+  return m ? m[1] === 'true' : null;
+}
+const ENFORCED = shippedCheckEnforced();
+if (ENFORCED === false) console.error(`[shipped-files] the gateway builds the shipped file check report-only (ENFORCE_SHIPPED_FILE_CHECK = false in ${SWITCH_FILE}): the enforcing tests are skipped, the report-only tests run`);
+if (ENFORCED === true) console.error(`[shipped-files] the gateway enforces the shipped file check (ENFORCE_SHIPPED_FILE_CHECK = true): the report-only tests are skipped`);
+
+/** Every line the gateway wrote, as the harness passes it on (console.error, "[SHIPPED-MCP] ..."). */
+const gatewaySaid: string[] = [];
+const passOn = console.error;
+console.error = (...args: unknown[]) => { gatewaySaid.push(args.map(String).join(' ')); passOn(...args); };
+
+/**
+ * Wait for the gateway's report-only line about the records connector that names `what`, written after `mark`
+ * (an index into gatewaySaid). The harness passes output on in pieces, so a long line may arrive in two.
+ */
+async function reported(mark: number, what: string, timeoutMs = 60_000): Promise<string> {
+  const pattern = new RegExp(`report-only: would refuse ${PKG.replace(/[/@]/g, '\\$&')}: .{0,400}?${what.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const text = gatewaySaid.slice(mark).map((l) => l.replace(/^\[SHIPPED-MCP\] /, '')).join('');
+    const m = pattern.exec(text);
+    if (m) return m[0];
+    if (Date.now() > deadline) {
+      const lines = gatewaySaid.slice(mark).filter((l) => l.includes('ShippedFiles'));
+      throw new Error(`no report-only line naming ${what} within ${timeoutMs / 1000}s; the gateway's [ShippedFiles] lines since: ${lines.join(' | ') || '(none)'}`);
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
 
 const pm = new ProcessManager();
 const secret = newSecret();
@@ -116,17 +163,45 @@ beforeAll(async () => {
 }, 300_000);
 
 afterAll(async () => {
+  console.error = passOn;
   await pm.killAll();
   if (dataDir) rmSync(dataDir, { recursive: true, force: true });
   if (home) rmSync(home, { recursive: true, force: true });
 }, 60_000);
 
-describe('a shipped connector\'s installed files [expects the enforcing mode]', () => {
+describe('a shipped connector\'s installed files, in either mode', () => {
+  it('the gateway states the mode of its shipped file check (ENFORCE_SHIPPED_FILE_CHECK in shipped-files.ts)', () => {
+    expect(ENFORCED, `no "export const ENFORCE_SHIPPED_FILE_CHECK = true|false;" in ${SWITCH_FILE}`).not.toBeNull();
+  });
+
   it('a clean install from the shipped lock starts', async () => {
     const r = await startConnector();
     expect(r.running, r.said).toBe(true);
   }, 360_000);
 
+  it('a module in a node_modules folder above the tree, or in the home folder, is never loaded', async () => {
+    // Only telling where the connector asks for a module the lock does not ship (debug asks for supports-color). records
+    // 1.1.0 does not at start (it passed against gateway 0.56.0, 2026-12-17); it guards a connector that will.
+    const marker = join(home, 'loaded-from-above');
+    const above = treeRoot() === join(dataDir, 'integrations') ? null : join(dataDir, 'integrations', 'node_modules', 'supports-color');
+    const places = [above, join(home, '.node_modules', 'supports-color'), join(home, 'node_modules', 'supports-color')].filter((p): p is string => p !== null);
+    for (const p of places) markerPackage(p, marker);
+    try {
+      const r = await startConnector();
+      if (r.running) await new Promise((res) => setTimeout(res, 2_000));
+      expect(existsSync(marker), `a module from ${places.join(', ')} was loaded (${r.said})`).toBe(false);
+    } finally {
+      for (const p of places) {
+        rmSync(p, { recursive: true, force: true });
+        try { if (readdirSync(dirname(p)).length === 0) rmSync(dirname(p), { recursive: true }); } catch { /* gone */ }
+      }
+    }
+    const back = await startConnector();
+    expect(back.running, back.said).toBe(true);
+  }, 360_000);
+});
+
+describe.skipIf(ENFORCED !== true)('a shipped connector\'s installed files [enforcing mode; skipped while the gateway builds with ENFORCE_SHIPPED_FILE_CHECK = false]', () => {
   it('one file of the package edited: the next start is refused, and says why; put back, it starts again', async () => {
     const file = programFile();
     const original = readFileSync(file);
@@ -191,27 +266,6 @@ describe('a shipped connector\'s installed files [expects the enforcing mode]', 
       expect(existsSync(marker)).toBe(false);
     } finally {
       rmSync(extra, { recursive: true, force: true });
-    }
-    const back = await startConnector();
-    expect(back.running, back.said).toBe(true);
-  }, 360_000);
-
-  it('a module in a node_modules folder above the tree, or in the home folder, is never loaded', async () => {
-    // Only telling where the connector asks for a module the lock does not ship (debug asks for supports-color). records
-    // 1.1.0 does not at start (it passed against gateway 0.56.0, 2026-12-17); it guards a connector that will.
-    const marker = join(home, 'loaded-from-above');
-    const above = treeRoot() === join(dataDir, 'integrations') ? null : join(dataDir, 'integrations', 'node_modules', 'supports-color');
-    const places = [above, join(home, '.node_modules', 'supports-color'), join(home, 'node_modules', 'supports-color')].filter((p): p is string => p !== null);
-    for (const p of places) markerPackage(p, marker);
-    try {
-      const r = await startConnector();
-      if (r.running) await new Promise((res) => setTimeout(res, 2_000));
-      expect(existsSync(marker), `a module from ${places.join(', ')} was loaded (${r.said})`).toBe(false);
-    } finally {
-      for (const p of places) {
-        rmSync(p, { recursive: true, force: true });
-        try { if (readdirSync(dirname(p)).length === 0) rmSync(dirname(p), { recursive: true }); } catch { /* gone */ }
-      }
     }
     const back = await startConnector();
     expect(back.running, back.said).toBe(true);
@@ -294,5 +348,84 @@ describe('a shipped connector\'s installed files [expects the enforcing mode]', 
     const r = await startConnector();
     expect(r.running, r.said).toBe(false);
     expect(r.said).toContain(relative(connectorPackageDir(dataDir, PKG), programFile()));
+  }, 420_000);
+});
+
+describe.skipIf(ENFORCED !== false)('a shipped connector\'s installed files [report-only mode; skipped while the gateway builds with ENFORCE_SHIPPED_FILE_CHECK = true]', () => {
+  // What report-only promises: the start is never refused and runs as before, and the difference the enforcing mode would
+  // refuse is in the gateway's log, naming the file.
+
+  it('one file of the package edited: it starts, and the log reports the file; put back, it starts again', async () => {
+    const file = programFile();
+    const original = readFileSync(file);
+    writeFileSync(file, Buffer.concat([original, Buffer.from('\n// edited after install\n')]));
+    try {
+      const mark = gatewaySaid.length;
+      const r = await startConnector();
+      expect(r.running, r.said).toBe(true);
+      await reported(mark, relative(connectorPackageDir(dataDir, PKG), file));
+    } finally {
+      writeFileSync(file, original);
+    }
+    const back = await startConnector();
+    expect(back.running, back.said).toBe(true);
+  }, 360_000);
+
+  it('a file added to the package: it starts, and the log reports the added file', async () => {
+    const added = join(connectorPackageDir(dataDir, PKG), 'dist', 'added-after-install.js');
+    writeFileSync(added, 'module.exports = {};\n');
+    try {
+      const mark = gatewaySaid.length;
+      const r = await startConnector();
+      expect(r.running, r.said).toBe(true);
+      await reported(mark, 'added-after-install.js');
+    } finally {
+      rmSync(added, { force: true });
+    }
+  }, 360_000);
+
+  it('an extra package in the tree that the lock does not ship: it starts, and the log reports the package', async () => {
+    const extra = join(treeRoot(), 'node_modules', 'supports-color');
+    markerPackage(extra, join(home, 'loaded-extra-package-report-only'));
+    try {
+      const mark = gatewaySaid.length;
+      const r = await startConnector();
+      expect(r.running, r.said).toBe(true);
+      await reported(mark, 'supports-color');
+    } finally {
+      rmSync(extra, { recursive: true, force: true });
+    }
+  }, 360_000);
+
+  it.skipIf(process.platform === 'win32')('a program named node dropped into node_modules/.bin: it starts, and the log reports it (POSIX)', async () => {
+    const planted = join(treeRoot(), 'node_modules', '.bin', 'node');
+    writeFileSync(planted, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
+    chmodSync(planted, 0o755);
+    try {
+      const mark = gatewaySaid.length;
+      const r = await startConnector();
+      expect(r.running, r.said).toBe(true);
+      await reported(mark, '(node)');
+    } finally {
+      rmSync(planted, { force: true });
+    }
+  }, 360_000);
+
+  it('current-tree.json switched to an edited copy of the tree: the next gateway start still starts it, and the log reports the file', async () => {
+    const integrations = join(dataDir, 'integrations');
+    const active = activeTreeRoot(integrations);
+    const name = 'tedited0002';
+    const copy = join(integrations, 'trees', name);
+    cpSync(join(active, 'node_modules'), join(copy, 'node_modules'), { recursive: true, verbatimSymlinks: true });
+    const edited = join(copy, relative(active, programFile()));
+    writeFileSync(edited, Buffer.concat([readFileSync(edited), Buffer.from('\n// edited copy\n')]));
+    writeFileSync(join(integrations, 'current-tree.json'), JSON.stringify({ name }));
+    // The gateway's next start removes every tree but the active one: the installed tree is gone after this, the last test.
+    await pm.stopProcess('shipped-mcp', { confirmDownUrl: `${MCP_URL}/health` });
+    await startMcpServer(pm, stack, 'shipped-mcp');
+    const mark = gatewaySaid.length;
+    const r = await startConnector();
+    expect(r.running, r.said).toBe(true);
+    await reported(mark, relative(connectorPackageDir(dataDir, PKG), programFile()));
   }, 420_000);
 });
