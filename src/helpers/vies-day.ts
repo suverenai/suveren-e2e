@@ -1,18 +1,16 @@
 /**
  * The day the gateway's card shows for a VIES check ("checked <day>").
  *
- * The connector stamps the check with its OWN clock, not the VIES answer's requestDate:
- * hap-erp-mcp src/live/local/vies.ts writes `checked_at: at.toISOString()` (a UTC time).
- * The manifest shows it as `{…vies.checked_at|date}`, and the gateway's `|date`
- * (suveren-gateway apps/mcp-server/src/lib/checks.ts, fix/check-date-local) prints that
- * time's day in the time zone of the computer the gateway runs on: the person's own day.
+ * The connector (hap-erp-mcp 0.10.1+, src/live/local/tools/customers.ts `onBusinessDay`) records the check as a
+ * calendar DATE in the company file's `timezone`, default Europe/Vienna, not as a UTC instant. The gateway's `|date`
+ * shows a bare date as written. So the expected day is the day of the moment the connector checked (the VIES stub
+ * logs it) in the company's time zone, never the test process's own zone: the CI runner is UTC and a check at
+ * 23:44 UTC is already the next day in Vienna (CI run 50184337828).
  *
- * The suite starts the gateway on this computer, so the expected day is the local day of
- * the moment the connector checked, in this process's time zone (TZ) — never the UTC day,
- * which in Vienna is still yesterday from 00:00 to 01:00 (02:00 in summer).
+ * The suite's company file (COMPANY in erp-local-stack.ts) sets no timezone, so the default applies.
  */
-export function viesCheckedDay(checkedAt: Date | number): string {
-  const d = new Date(checkedAt);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+export const COMPANY_DEFAULT_TIMEZONE = 'Europe/Vienna';
+
+export function viesCheckedDay(checkedAt: Date | number, timeZone: string = COMPANY_DEFAULT_TIMEZONE): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(checkedAt));
 }
