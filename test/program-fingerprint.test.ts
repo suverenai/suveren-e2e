@@ -251,7 +251,7 @@ describe.skipIf(!CAN_SUDO)('fingerprints recorded in IT\'s policy', () => {
 
   it('run as root (sudo ... check-manifest --as-it), IT\'s correctly protected policy file counts: the fingerprint is compared, not just printed', () => {
     const ok = checkManifestAsRoot(['--as-it', IT_DIR]);
-    expect(ok.stdout).not.toMatch(/not protected like IT/);
+    expect(ok.stdout).not.toMatch(/does not count as IT's/);
     expect(ok.stdout).toMatch(/acme-customers[\s\S]*matches/i);
     expect(ok.status, ok.stdout).toBe(0);
     // A program that differs from IT's recorded value is REFUSED, not "would load".
