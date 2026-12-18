@@ -79,8 +79,9 @@ const CAN_SUDO = process.platform === 'linux' && typeof process.getuid === 'func
 if (!CAN_SUDO) console.error('[program-fingerprint] SKIPPED: needs Linux, a non-root user with passwordless sudo, and no system policy file already in /etc/suveren (a CI runner).');
 
 // The refusal sentences are the owner's to word (0.57.0 text round). The tests hold on to what each one must name.
-/** A connector whose folder no longer has the recorded fingerprint, or has none recorded. */
-const FINGERPRINT = /fingerprint/i;
+/** A connector whose folder no longer has the recorded fingerprint (owner-decided wording, F-02 option A: "its files are not
+ * the ones IT recorded. Run check-manifest; if the change is intended, record the new value."). */
+const FINGERPRINT = /its files are not the ones IT recorded/;
 /** A connector with no fingerprint recorded (spec: "IT's policy records no fingerprint for {id}. Run check-manifest and record it."). */
 const NO_FINGERPRINT = /no fingerprint/i;
 /** A policy value that cannot be read: names the key. */
