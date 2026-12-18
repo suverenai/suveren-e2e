@@ -280,6 +280,8 @@ describe.skipIf(!CAN_SUDO)('IT\'s policy file that does not count as IT\'s, with
     const inner = await internalAnswer();
     expect(company(inner)).toEqual([]);
     expect(inner.companyConnectors ?? null).toBeNull();
+    // The page's notice is the MCP server's own statement, passed through: the control plane reads nothing for it.
+    expect(inner.policyFileNotice).toEqual(notice);
 
     await expectPageNotice(SYSTEM_POLICY, notice.reason, 'not-root');
 
