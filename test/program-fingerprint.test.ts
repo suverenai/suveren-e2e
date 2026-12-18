@@ -20,14 +20,16 @@
  *  - a file added, removed or renamed is refused the same way; an empty folder added changes nothing;
  *  - no fingerprint for a connector: refused; a policy value that cannot be read: every company connector refused, the
  *    gateway still starts;
- *  - a node_modules folder in ConnectorsDir or above it: the whole folder is refused;
+ *  - a node_modules folder in ConnectorsDir: the whole folder is refused; one above it too, unless only root can change it
+ *    (then it is IT's, as npm's global folder of a system install is);
  *  - an optional module the program asks for is never taken from the person's home ($HOME/.node_modules,
  *    $HOME/.node_libraries): the connector is refused, or runs without it;
  *  - .DS_Store, Thumbs.db, desktop.ini and __MACOSX (a Mac, Windows Explorer, a zip) do not stop an unchanged connector;
  *    a name that is only similar (.DS_Store.bak) counts;
  *  - a name not in normal form C, two names differing only in case, a trailing dot or space, a Windows device name: the
  *    connector is refused, and check-manifest prints no fingerprint for it;
- *  - a connectors folder next to npm's global node_modules folder is refused, and the reason names that folder;
+ *  - a connectors folder next to npm's global node_modules folder: loads when root owns that folder, refused (the reason
+ *    names it) when the gateway's user does;
  *  - a fingerprint from a place the person can write (SUVEREN_POLICY_FILE) is ignored, and a system policy file owned by
  *    the gateway's user counts for no company connector;
  *  - going back to 0.56.0 with the key set: 0.56.0 starts and runs the company connector without the check (as the IT
@@ -206,7 +208,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await pm.killAll();
   if (CAN_SUDO) {
-    sudo('rm', '-rf', IT_DIR); sudo('rm', '-rf', IT_PROFILES); sudo('rm', '-rf', '/etc/suveren/node_modules');
+    sudo('rm', '-rf', IT_DIR); sudo('rm', '-rf', IT_PROFILES); sudo('rm', '-rf', '/etc/suveren/node_modules'); sudo('rm', '-rf', '/opt/suveren-e2e-lib');
     removeSystemPolicy(); sudo('rmdir', '/etc/suveren');
   }
   if (dataDir) rmSync(dataDir, { recursive: true, force: true });
@@ -445,43 +447,107 @@ describe.skipIf(!CAN_SUDO)('no fingerprint, or one that cannot be read', () => {
 });
 
 describe.skipIf(!CAN_SUDO)('code from outside the connector\'s folder', () => {
-  for (const where of [IT_DIR, '/etc/suveren']) {
-    it(`a node_modules folder in ${where}: the whole folder is refused, and says why`, async () => {
-      must('mkdir', '-p', `${where}/node_modules/acme-helper`);
-      writeAsRoot(`${where}/node_modules/acme-helper/index.js`, 'module.exports = {};\n');
-      try {
-        await restartWith(policyWith(policyValue(recorded)));
-        const answer = await manifests();
-        expect(company(answer)).toEqual([]);
-        expect(answer.companyConnectors?.folderReason).toMatch(/node_modules/);
-        expect((await switchOn('acme-customers')).running).toBe(false);
-      } finally {
-        must('rm', '-rf', `${where}/node_modules`);
-      }
-    }, 180_000);
-  }
+  // Node loads a module a program asks for from a node_modules folder in every folder above it. The gateway's rule
+  // (company-connectors.ts, nodeModulesOnPathReason): one in the connectors folder itself always refuses the folder; one
+  // in a folder above refuses it when it is not IT's: not owned by root, or changeable by the gateway's user. One that only
+  // root can change (npm's global folder of a system install) is IT's, like the connectors folder itself.
+  const plant = (where: string) => {
+    must('mkdir', '-p', `${where}/node_modules/acme-helper`);
+    writeAsRoot(`${where}/node_modules/acme-helper/index.js`, 'module.exports = {};\n');
+  };
+  const expectRefusedNaming = async (folder: string) => {
+    const answer = await manifests();
+    expect(company(answer)).toEqual([]);
+    expect(answer.companyConnectors?.folderReason).toMatch(/node_modules/);
+    expect(answer.companyConnectors?.folderReason).toContain(folder);
+    expect((await switchOn('acme-customers')).running).toBe(false);
+  };
+
+  it(`a node_modules folder in ${IT_DIR} itself, even one only root can change: the whole folder is refused, and says why`, async () => {
+    plant(IT_DIR);
+    try {
+      await restartWith(policyWith(policyValue(recorded)));
+      await expectRefusedNaming(`${IT_DIR}/node_modules`);
+    } finally {
+      must('rm', '-rf', `${IT_DIR}/node_modules`);
+    }
+  }, 180_000);
+
+  it('a node_modules folder above it (/etc/suveren) owned by the gateway\'s user: the whole folder is refused, and says why', async () => {
+    plant('/etc/suveren');
+    must('chown', '-R', String(process.getuid!()), '/etc/suveren/node_modules');
+    try {
+      await restartWith(policyWith(policyValue(recorded)));
+      await expectRefusedNaming('/etc/suveren/node_modules');
+    } finally {
+      must('rm', '-rf', '/etc/suveren/node_modules');
+    }
+  }, 180_000);
+
+  it('a node_modules folder above it owned by root that the gateway\'s user can add to: the whole folder is refused', async () => {
+    plant('/etc/suveren');
+    must('chmod', '1777', '/etc/suveren/node_modules');
+    try {
+      await restartWith(policyWith(policyValue(recorded)));
+      await expectRefusedNaming('/etc/suveren/node_modules');
+    } finally {
+      must('rm', '-rf', '/etc/suveren/node_modules');
+    }
+  }, 180_000);
+
+  it('a node_modules folder above it that only root can change is IT\'s: the connectors load and run', async () => {
+    plant('/etc/suveren');
+    try {
+      await restartWith(policyWith(policyValue(recorded)));
+      const answer = await manifests();
+      expect(answer.companyConnectors?.folderReason ?? null).toBeNull();
+      expect(company(answer)).toEqual(['acme-customers', 'acme-home-probe']);
+      const on = await switchOn('acme-customers');
+      expect(on.running, on.text).toBe(true);
+    } finally {
+      must('rm', '-rf', '/etc/suveren/node_modules');
+    }
+  }, 180_000);
 });
 
-describe.skipIf(!CAN_SUDO)('a connectors folder in a usual system place', () => {
-  it('next to npm\'s global node_modules folder: refused, and the reason names that folder', async () => {
-    // IT picks a folder beside npm's global packages (e.g. /usr/local/lib/suveren/connectors next to /usr/local/lib/node_modules):
-    // Node looks there for every module the program asks for.
-    // A fixed system place, not `npm root -g`: a CI runner's own Node lives in a folder the runner's user owns.
-    const globalModules = '/usr/local/lib/node_modules';
-    const created = !existsSync(globalModules);
-    if (created) must('mkdir', '-p', globalModules);
-    const dir = '/usr/local/lib/suveren-e2e-connectors';
-    must('rm', '-rf', dir); must('mkdir', '-p', dir);
+describe.skipIf(!CAN_SUDO)('a connectors folder next to npm\'s global node_modules folder', () => {
+  // IT picks a folder beside npm's global packages (e.g. /usr/local/lib/suveren/connectors next to /usr/local/lib/node_modules):
+  // Node looks there for every module the program asks for. Who owns that folder decides (see above). A place of the test's
+  // own with the same layout, not /usr/local/lib itself: a CI runner's npm folder belongs to the runner's user, a system
+  // install's to root, and the test must not change either.
+  const lib = '/opt/suveren-e2e-lib';
+  const globalModules = `${lib}/node_modules`;
+  const dir = `${lib}/connectors`;
+  const layout = () => {
+    must('rm', '-rf', lib); must('mkdir', '-p', `${globalModules}/some-global-tool`, dir);
+    writeAsRoot(`${globalModules}/some-global-tool/index.js`, 'module.exports = {};\n');
     must('cp', '-R', ACME, `${dir}/acme-customers`);
-    must('chown', '-R', 'root:root', dir); must('chmod', '-R', 'go-w', dir); must('chmod', '-R', 'a+rX', dir);
+    must('chown', '-R', 'root:root', lib); must('chmod', '-R', 'go-w', lib); must('chmod', '-R', 'a+rX', lib);
+  };
+  const policy = () => ({ ConnectorsDir: dir, ConnectorFingerprints: policyValue({ 'acme-customers': recorded['acme-customers'] }) });
+
+  it('owned by root, as a system install leaves it: the connectors folder beside it loads', async () => {
+    layout();
     try {
-      await restartWith({ ConnectorsDir: dir, ConnectorFingerprints: policyValue({ 'acme-customers': recorded['acme-customers'] }) });
+      await restartWith(policy());
+      const answer = await manifests();
+      expect(answer.companyConnectors?.folderReason ?? null).toBeNull();
+      expect(company(answer)).toEqual(['acme-customers']);
+    } finally {
+      must('rm', '-rf', lib);
+    }
+  }, 180_000);
+
+  it('owned by the gateway\'s user (npm installed by that user): refused, and the reason names that folder', async () => {
+    layout();
+    must('chown', '-R', String(process.getuid!()), globalModules);
+    try {
+      await restartWith(policy());
       const answer = await manifests();
       expect(company(answer)).toEqual([]);
       expect(answer.companyConnectors?.folderReason).toContain(globalModules);
     } finally {
-      must('rm', '-rf', dir);
-      if (created) sudo('rmdir', globalModules);
+      must('rm', '-rf', lib);
     }
   }, 180_000);
 });
