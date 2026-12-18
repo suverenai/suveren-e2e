@@ -217,7 +217,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await pm.killAll();
   if (CAN_SUDO) {
-    sudo('rm', '-rf', IT_DIR); sudo('rm', '-rf', IT_PROFILES); sudo('rm', '-rf', '/etc/suveren/node_modules'); sudo('rm', '-rf', '/opt/suveren-e2e-lib');
+    sudo('rm', '-rf', IT_DIR); sudo('rm', '-rf', IT_PROFILES); sudo('rm', '-rf', '/etc/suveren/node_modules'); sudo('rm', '-rf', '/suveren-e2e-lib');
     removeSystemPolicy(); sudo('rmdir', '/etc/suveren');
   }
   if (dataDir) rmSync(dataDir, { recursive: true, force: true });
@@ -542,11 +542,22 @@ describe.skipIf(!CAN_SUDO)('a connectors folder next to npm\'s global node_modul
   // Node looks there for every module the program asks for. Who owns that folder decides (see above). A place of the test's
   // own with the same layout, not /usr/local/lib itself: a CI runner's npm folder belongs to the runner's user, a system
   // install's to root, and the test must not change either.
-  const lib = '/opt/suveren-e2e-lib';
+  // Directly under `/`, made root-only here: a CI runner's /opt can be writable by the runner's user (the gateway then rightly says it
+  // can change /opt), and the test must not change that. The chain is / (root's) and this folder (root 755), nothing the user can change.
+  const lib = '/suveren-e2e-lib';
+  it('says who can change the folders above the layout (for the log)', () => {
+    for (const p of ['/', '/opt']) {
+      const st = spawnSync('stat', ['-c', '%U:%G %a', p], { encoding: 'utf8' });
+      const acl = spawnSync('getfacl', ['-p', p], { encoding: 'utf8' });
+      const w = spawnSync('test', ['-w', p]);
+      console.error(`[program-fingerprint] ${p}: ${st.stdout.trim()}; this user can write: ${w.status === 0}; acl: ${acl.error ? 'getfacl not installed' : acl.stdout.replace(/\n/g, ' | ')}`);
+    }
+  });
   const globalModules = `${lib}/node_modules`;
   const dir = `${lib}/connectors`;
   const layout = () => {
     must('rm', '-rf', lib); must('mkdir', '-p', `${globalModules}/some-global-tool`, dir);
+    must('chown', 'root:root', lib); must('chmod', '755', lib);
     writeAsRoot(`${globalModules}/some-global-tool/index.js`, 'module.exports = {};\n');
     must('cp', '-R', ACME, `${dir}/acme-customers`);
     must('chown', '-R', 'root:root', lib); must('chmod', '-R', 'go-w', lib); must('chmod', '-R', 'a+rX', lib);
