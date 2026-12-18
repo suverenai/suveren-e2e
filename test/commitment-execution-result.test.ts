@@ -234,8 +234,8 @@ describe.skipIf(!available)('Commitment execution result retention (review mode,
 
     const first = await call('check-pending-commitments', { proposal_id: proposalId });
     expect(first.isError).toBe(true);
-    expect(first.text).toContain('refused to run it');
-    expect(first.text).toContain('nothing was done');
+    expect(first.text).toContain('answered with an error');
+    expect(first.text).toContain('Whether the action ran is unknown');
     // Names BOTH revisions — the actual (1) and the one declared (2).
     expect(first.text).toContain(`is at revision ${currentRevision}`);
     expect(first.text).toContain(`revision ${wrongRevision}`);
@@ -257,7 +257,7 @@ describe.skipIf(!available)('Commitment execution result retention (review mode,
     // silently flip to "executed" or drop the reason.
     const second = await call('check-pending-commitments', { proposal_id: proposalId });
     expect(second.isError).toBe(true);
-    expect(second.text).toContain('refused to run it');
+    expect(second.text).toContain('answered with an error');
     expect(second.text).toContain(`is at revision ${currentRevision}`);
     expect(second.text).toContain(`revision ${wrongRevision}`);
 

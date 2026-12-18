@@ -215,7 +215,7 @@ describe.skipIf(!available)('AU3 for the CRM: the approval card shows the contac
     expect(r.ok).toBe(true);
 
     const result = await call('check-pending-commitments', { proposal_id: proposalId });
-    expect(result.text).toMatch(/refused to run it — nothing was done/);
+    expect(result.text).toMatch(/answered with an error\. Whether the action ran is unknown/);
 
     const got = await call('crm__get_contact', { id: contactId });
     expect(got.json).toMatchObject({ archived: false, revision: 2 });

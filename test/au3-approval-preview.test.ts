@@ -291,7 +291,7 @@ describe.skipIf(!available)('AU3/AU4: the approval preview is read from the syst
 
     const result = await call('check-pending-commitments', { proposal_id: proposalId });
     expect(result.text).not.toContain('committed and executed');
-    expect(result.text).toMatch(/refused to run it — nothing was done/);
+    expect(result.text).toMatch(/answered with an error\. Whether the action ran is unknown/);
 
     const quote = await call('erp__get_quote', { id: quoteId });
     expect(quote.json.status).toBe('draft');
