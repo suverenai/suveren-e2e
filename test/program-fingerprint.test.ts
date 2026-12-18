@@ -131,6 +131,14 @@ function checkManifest(args: string[]): { status: number | null; stdout: string 
     });`, JSON.stringify(args)], { encoding: 'utf8' });
   return { status: r.status, stdout: `${r.stdout}${r.stderr}` };
 }
+/** `check-manifest` as root (`sudo suveren-gateway check-manifest --as-it ...`, what IT runs). */
+function checkManifestAsRoot(args: string[]): { status: number | null; stdout: string } {
+  const r = spawnSync('sudo', ['-n', process.execPath, '-e', `
+    import('${join(GW_DIR, 'apps', 'mcp-server', 'dist', 'check-manifest-cli.mjs')}').then(async (m) => {
+      process.exitCode = await m.runCheckManifestCli(JSON.parse(process.argv[1]), { profilesDir: ${JSON.stringify(PROFILES_DIR)}, manifestsDir: ${JSON.stringify(join(GW_DIR, 'content', 'integrations'))} });
+    });`, JSON.stringify(args)], { encoding: 'utf8' });
+  return { status: r.status, stdout: `${r.stdout}${r.stderr}` };
+}
 /** The ready-made policy value, as IT gets it: `check-manifest --fingerprints <ConnectorsDir>`. */
 function fingerprintsFromCheckManifest(): Record<string, string> {
   const r = checkManifest(['--fingerprints', IT_DIR]);
@@ -239,6 +247,22 @@ describe.skipIf(!CAN_SUDO)('fingerprints recorded in IT\'s policy', () => {
     expect(line, r.stdout).toBeDefined();
     expect(r.stdout).toContain(recorded['acme-customers']);
     expect(r.stdout).toMatch(/matches/i);
+  });
+
+  it('run as root (sudo ... check-manifest --as-it), IT\'s correctly protected policy file counts: the fingerprint is compared, not just printed', () => {
+    const ok = checkManifestAsRoot(['--as-it', IT_DIR]);
+    expect(ok.stdout).not.toMatch(/not protected like IT/);
+    expect(ok.stdout).toMatch(/acme-customers[\s\S]*matches/i);
+    expect(ok.status, ok.stdout).toBe(0);
+    // A program that differs from IT's recorded value is REFUSED, not "would load".
+    writeAsRoot(`${ACME}/added-after-recording.js`, 'export {};\n');
+    try {
+      const differs = checkManifestAsRoot(['--as-it', IT_DIR]);
+      expect(differs.stdout).toMatch(/REFUSED\s+acme-customers/);
+      expect(differs.status, differs.stdout).toBe(1);
+    } finally {
+      must('rm', '-f', `${ACME}/added-after-recording.js`);
+    }
   });
 
   it('an optional module is never taken from the person\'s home folder: the connector is refused, or runs without it', async () => {
