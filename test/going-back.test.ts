@@ -303,6 +303,10 @@ async function approveOnPage(page: Page, id: string): Promise<void> {
     if (!(await card.isVisible().catch(() => false)) && (await row.isVisible({ timeout: 3_000 }).catch(() => false))) await row.click({ timeout: 5_000 }).catch(() => undefined);
   }
   await card.waitFor({ state: 'visible', timeout: 30_000 });
+  // Since B3 an approval on the page needs this computer's check: where the check is the unlock password the card asks for it
+  // (a Touch ID computer is asked by the helper, which the debug build answers without a prompt). An older release has no field.
+  const field = card.locator('input[type="password"]');
+  if (await field.isVisible({ timeout: 3_000 }).catch(() => false)) await field.fill(PASSWORD);
   // click() waits until the button is visible, stable and enabled.
   await card.getByTestId('btn-approve').click({ timeout: 30_000 });
 }
