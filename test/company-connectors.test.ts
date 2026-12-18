@@ -17,6 +17,9 @@
  *  - an edited integrations.json entry is put back to the manifest;
  *  - a folder the gateway's user can write, and a computer without a policy, load nothing.
  *
+ * IT's policy records each connector's program fingerprint (ConnectorFingerprints); what the fingerprint itself does is
+ * test/program-fingerprint.test.ts.
+ *
  * Not covered here: a real change of gateway version, the Windows installer, and Windows access lists (see README).
  *
  * Runs on Linux with passwordless sudo (a CI runner) and nowhere else. The folder must be owned by root, with root-owned
@@ -41,6 +44,7 @@ import { ControlPlaneClient, GW_DIR, PROFILES_DIR, newSecret, startControlPlane,
 import { computeBoundsHash, computeScopeHash, hashExecutionContext, hashGateContent } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fingerprintsOf, policyValue } from '../src/helpers/program-fingerprint.js';
 
 // 18750–18759 belong to this file.
 const AS_PORT = e2ePort(18750);
@@ -152,7 +156,10 @@ beforeAll(async () => {
   // IT's folder: outside the gateway's install folder and outside its data folder, owned by root, under root-owned parents.
   if (CAN_SUDO) {
     installItFolder();
-    writeSystemPolicy({ ConnectorsDir: connectorsDir });
+    // Each connector's program fingerprint, as IT records it (gateway 0.57.0 starts no company connector without one;
+    // older gateways ignore the key). Computed here from algorithm v1; test/program-fingerprint.test.ts checks that
+    // check-manifest prints the same value.
+    writeSystemPolicy({ ConnectorsDir: connectorsDir, ConnectorFingerprints: policyValue(fingerprintsOf(IT_DIR)) });
   }
   dataDir = realpathSync(mkdtempSync(join(tmpdir(), 'hap-e2e-company-')));
   await startGateway();
