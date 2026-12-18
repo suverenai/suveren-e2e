@@ -1,0 +1,97 @@
+{
+  "manifestVersion": "1",
+  "id": "hostile",
+  "name": "Hostile test connector",
+  "version": "1.0.0",
+  "description": "A test connector whose answers are oversized or carry hidden text",
+  "icon": "folder",
+  "profile": "records",
+  "mcp": {
+    "command": "node",
+    "args": [
+      "server.mjs"
+    ]
+  },
+  "credentials": {
+    "fields": [],
+    "envMapping": {}
+  },
+  "oauth": null,
+  "localOnly": true,
+  "toolGating": {
+    "default": {
+      "executionMapping": {},
+      "staticExecution": {}
+    },
+    "overrides": {
+      "get_status": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "read_large": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "read_many": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "read_structured": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "read_hidden": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "read_spoof": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "read_inbox": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "read_notes": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "describe_long": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "lookup_code": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "create_record": {
+        "summary": "New record: {title|short}",
+        "executionMapping": {},
+        "staticExecution": {
+          "action_type": "write"
+        },
+        "actionLabel": "Record created"
+      },
+      "delete_record": {
+        "summary": "Delete a record",
+        "boundField": "delete_access",
+        "requiredValue": "allowed",
+        "executionMapping": {},
+        "staticExecution": {
+          "action_type": "delete"
+        },
+        "actionLabel": "Record deleted"
+      }
+    }
+  }
+}

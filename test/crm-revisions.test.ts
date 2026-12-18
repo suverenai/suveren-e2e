@@ -219,7 +219,7 @@ describe('CRM revisions on the real stack', () => {
     // …and the gateway reports it as refused, not as executed (gateway #88): asking later
     // consults the execution journal, not the AS's "executed" set at ticket issuance.
     expect(outcome).not.toMatch(/EXECUTED/);
-    expect(outcome).toMatch(/refused to run it — nothing was done/);
+    expect(outcome).toMatch(/answered with an error\. Whether the action ran is unknown/);
   }, 90_000);
 
   it('archiving with the current revision works — activities and deals survive', async () => {

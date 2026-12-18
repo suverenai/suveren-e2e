@@ -256,7 +256,7 @@ describe.skipIf(!available)('ERP quote revisions: an approval binds one exact ve
     const result = await call('check-pending-commitments', { proposal_id: proposalId });
     expect(result.denied).toBe(true);
     expect(result.text).not.toContain('committed and executed');
-    expect(result.text).toMatch(/refused to run it — nothing was done/);
+    expect(result.text).toMatch(/answered with an error\. Whether the action ran is unknown/);
     expect(result.text).toMatch(/revision/);
     expect(result.text).toContain('is at revision 2');
     expect(result.text).toContain('this request is for revision 1');
