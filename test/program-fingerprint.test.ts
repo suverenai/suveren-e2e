@@ -24,7 +24,8 @@
  *    (then it is IT's, as npm's global folder of a system install is);
  *  - an optional module the program asks for is never taken from the person's home ($HOME/.node_modules,
  *    $HOME/.node_libraries): the connector is refused, or runs without it;
- *  - .DS_Store, Thumbs.db, desktop.ini and __MACOSX (a Mac, Windows Explorer, a zip) do not stop an unchanged connector;
+ *  - .DS_Store, Thumbs.db and desktop.ini (a Mac, Windows Explorer) do not stop an unchanged connector; anything named
+ *    __MACOSX (a zip tool adds one: a folder, a file, at any depth) refuses the connector;
  *    a name that is only similar (.DS_Store.bak) counts;
  *  - a name not in normal form C, two names differing only in case, a trailing dot or space, a Windows device name: the
  *    connector is refused, and check-manifest prints no fingerprint for it;
@@ -338,10 +339,9 @@ describe.skipIf(!CAN_SUDO)('a program that changed after IT recorded it', () => 
 });
 
 describe.skipIf(!CAN_SUDO)('files that copying and unpacking add', () => {
-  it('.DS_Store, Thumbs.db, desktop.ini and a __MACOSX folder (a Mac, Windows Explorer, a zip) do not stop a connector whose program is unchanged', async () => {
+  it('.DS_Store, Thumbs.db and desktop.ini (a Mac, Windows Explorer) do not stop a connector whose program is unchanged', async () => {
     writeAsRoot(`${ACME}/.DS_Store`, '\u0000\u0000\u0000\u0001Bud1');
-    must('mkdir', '-p', `${ACME}/__MACOSX`, `${ACME}/sub`);
-    writeAsRoot(`${ACME}/__MACOSX/._server.mjs`, '\u0000\u0005\u0016\u0007');
+    must('mkdir', '-p', `${ACME}/sub`);
     writeAsRoot(`${ACME}/sub/Thumbs.db`, 'thumbs');
     writeAsRoot(`${ACME}/sub/desktop.ini`, '[.ShellClassInfo]');
     try {
@@ -349,7 +349,7 @@ describe.skipIf(!CAN_SUDO)('files that copying and unpacking add', () => {
       const on = await switchOn('acme-customers');
       expect(on.running, on.text).toBe(true);
     } finally {
-      must('rm', '-rf', `${ACME}/.DS_Store`, `${ACME}/__MACOSX`, `${ACME}/sub`);
+      must('rm', '-rf', `${ACME}/.DS_Store`, `${ACME}/sub`);
     }
   }, 120_000);
 
@@ -375,6 +375,9 @@ describe.skipIf(!CAN_SUDO)('names that give no fingerprint: the connector is ref
     { what: 'a name ending in a dot', files: ['notes.'] },
     { what: 'a name ending in a space', files: ['notes '] },
     { what: 'a Windows device name', files: ['lib/CON.txt'] },
+    { what: 'a folder named __MACOSX (what a zip tool adds)', files: ['__MACOSX/._server.mjs'] },
+    { what: 'a nested folder named __MACOSX', files: ['lib/__MACOSX/x.js'] },
+    { what: 'a file named __MACOSX', files: ['plugins/__MACOSX'] },
   ];
   for (const n of names) {
     it(`${n.what}: the next start is refused, check-manifest prints no fingerprint for it; removed, it runs`, async () => {

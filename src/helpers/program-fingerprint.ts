@@ -12,8 +12,10 @@
  *  - the lines are sorted by the UTF-8 bytes of the path, and joined as they are (each ends with '\n');
  *  - the fingerprint is `v1:sha256:<lower-case hex of sha256 over the joined lines>`;
  *  - file modes and owners are left out; the manifest is a file like any other and is included;
- *  - left out, at any depth: files named exactly `.DS_Store`, `Thumbs.db`, `desktop.ini`, and every folder named exactly
- *    `__MACOSX` with all it holds (what a Mac, Windows Explorer or a zip adds; never loaded as code);
+ *  - left out, at any depth: files named exactly `.DS_Store`, `Thumbs.db`, `desktop.ini` (what a Mac or Windows Explorer
+ *    adds). Nothing else is left out: an entry named exactly `__MACOSX` (a folder, a file or a link, at any depth) refuses
+ *    the whole folder, because a program that loads what it finds in a folder would load it, and the fingerprint would
+ *    not cover it;
  *  - the folder is refused (no fingerprint) when any name: is not valid UTF-8; contains a line feed or carriage return; is
  *    not in Unicode normal form C; ends in a space or a dot; is a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9,
  *    with or without an extension, any case); or equals another name in the same folder when case is ignored;
@@ -31,7 +33,6 @@ import { join } from 'node:path';
 const sha256 = (data: Buffer | string): string => createHash('sha256').update(data).digest('hex');
 
 const IGNORED_FILES = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
-const IGNORED_FOLDERS = new Set(['__MACOSX']);
 const DEVICE = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$/i;
 
 /** Why this name refuses the folder, or null. */
@@ -61,7 +62,7 @@ export function fingerprintV1(folder: string): string {
       const path = rel ? `${rel}/${name}` : name;
       const st = lstatSync(full);
       if (st.isFile() && IGNORED_FILES.has(name)) continue;
-      if (st.isDirectory() && IGNORED_FOLDERS.has(name)) continue;
+      if (name === '__MACOSX') throw new Error(`the name ${JSON.stringify(path)} is named __MACOSX, which a zip tool adds when it unpacks; remove it`);
       const bad = nameRefusal(name);
       if (bad) throw new Error(`the name ${JSON.stringify(path)} ${bad}`);
       const folded = name.toLowerCase();
