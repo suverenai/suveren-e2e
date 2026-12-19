@@ -4,7 +4,11 @@
 //
 //   node server.mjs --log <file>          the full set of tools; every tools/call name is appended to <file>
 //   node server.mjs --tools <n>           only <n> plain read tools, tool_000 \u2026 (the tool-count case)
-import { appendFileSync } from 'node:fs';
+//
+// mollie-create-payment-shape.json is the inputSchema of Mollie's CreatePayment as mcp.mollie.com served it on 2026-12-19
+// (the largest schema of any connector measured: 759 nodes, 20 levels deep, an enum of 31 values), with every description
+// and title replaced by filler of the same length.
+import { appendFileSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const argv = process.argv.slice(2);
@@ -76,6 +80,16 @@ function fullSet() {
     run: () => text(`{"id":"r-new","saved":true}\n${'w'.repeat(5 * MB)}`) });
   add('delete_record', { description: 'Deletes a record.', properties: { id: prop('Record id') }, required: ['id'],
     run: ({ id }) => text(JSON.stringify({ deleted: id })) });
+  // Schemas. `schema` replaces the plain object schema built from `properties`.
+  const mollie = JSON.parse(readFileSync(new URL('./mollie-create-payment-shape.json', import.meta.url), 'utf8'));
+  const wrap = (s, levels) => { let n = s; for (let i = 0; i < levels; i++) n = { type: 'object', properties: { inner: n } }; return n; };
+  add('schema_mollie', { description: 'Takes the largest real schema measured.', schema: mollie, run: () => text('ok') });
+  // Four times Mollie's schema in size (four copies) and in depth (one copy 30 wrappers = 60 levels further down).
+  add('schema_mollie_4x', { description: 'Takes four times the largest real schema.',
+    schema: { type: 'object', properties: { a: mollie, b: mollie, c: mollie, d: wrap(mollie, 30) } }, run: () => text('ok') });
+  // Far over any limit: 1 MB of schema, and 1,000 levels deep.
+  add('schema_huge', { description: 'Takes a huge schema.', properties: { a: { type: 'string', description: 'h'.repeat(MB) } }, run: () => text('RAN') });
+  add('schema_deep', { description: 'Takes a deep schema.', schema: wrap({ type: 'string' }, 1_000), run: () => text('RAN') });
   // Not in the manifest: the control for how an undescribed tool is treated.
   add('read_undescribed', { description: 'Reads a note.', properties: {}, run: () => text('RAN') });
   // Names that every JavaScript object carries. The manifest describes none of them.
@@ -101,7 +115,7 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     send({ id, result: { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'hostile', version: '1.0.0' } } });
   } else if (method === 'tools/list') {
     send({ id, result: { tools: [...tools.entries()].map(([name, t]) => ({
-      name, description: t.description, inputSchema: { type: 'object', properties: t.properties, required: t.required ?? [] } })) } });
+      name, description: t.description, inputSchema: t.schema ?? { type: 'object', properties: t.properties, required: t.required ?? [] } })) } });
   } else if (method === 'tools/call') {
     if (logFile) appendFileSync(logFile, `${params.name}\n`);
     const tool = tools.get(params.name);
