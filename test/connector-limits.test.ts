@@ -10,8 +10,10 @@
  * (company-connectors.test.ts) and cannot run on a developer's Mac.
  *
  * Every assertion is on what the client receives, not on gateway internals. Limits are checked with room to spare
- * (a 5 MB answer must arrive under 1 MB, a 50,000-character description under 10,000), so the exact numbers stay
- * the owner's choice. The gateway's own line after a cut is recognised by meaning (cut / shortened / limit), not by
+ * (a 5 MB answer must arrive under 1 MB, a 50,000-character description under 10,000, 1,000 tools are refused), so the
+ * exact numbers stay the owner's choice. One floor is the owner's decision of 2026-12-19: every schema limit is at least
+ * four times the largest real schema measured (Mollie's CreatePayment), so that schema at four times its size and
+ * depth is offered. The gateway's own line after a cut is recognised by meaning (cut / shortened / limit), not by
  * its wording.
  *
  * Also proved: an obedient client that follows an instruction planted in a result is still stopped at the gate (no
@@ -135,11 +137,11 @@ beforeAll(async () => {
   expect(added.ok, JSON.stringify(added)).toBe(true);
   await gw.waitForIntegration('hostile', 60_000);
 
-  // 201 tools, five of them described: the connector as a whole is refused.
+  // 1,000 tools, five of them described: the connector as a whole is refused.
   const overrides = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`tool_${String(i).padStart(3, '0')}`, { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' }]));
   // A gateway may answer the add with an error or a warning; either way the AI must not get its tools.
   await gw.addIntegration({
-    id: 'hostile-many', name: 'Many tools test connector', command: process.execPath, args: [join(FIXTURE, 'server.mjs'), '--tools', '201'],
+    id: 'hostile-many', name: 'Many tools test connector', command: process.execPath, args: [join(FIXTURE, 'server.mjs'), '--tools', '1000'],
     envKeys: {}, profile: 'records', enabled: true, toolGating: { default: MANIFEST.toolGating.default, overrides },
   }).catch((err: unknown) => console.error('[connector-limits] hostile-many not added:', err instanceof Error ? err.message : err));
   await new Promise((r) => setTimeout(r, 3_000));
@@ -230,6 +232,21 @@ describe('what tools/list offers the AI from that connector', () => {
     expect(d).toContain('Reads a long description.');
   });
 
+  it('the largest real schema measured (Mollie CreatePayment, 12.8 KB, 20 levels) is offered', () => {
+    const t = tool('hostile__schema_mollie');
+    expect(t, 'hostile__schema_mollie').toBeDefined();
+    expect(Object.keys((t!.inputSchema as { properties?: object }).properties ?? {})).toContain('amount');
+  });
+
+  it('the same schema at four times its size and depth (51 KB, 82 levels) is offered', () => {
+    expect(tool('hostile__schema_mollie_4x'), 'hostile__schema_mollie_4x').toBeDefined();
+  });
+
+  it('a 1 MB schema and a schema 1,000 levels deep are not offered', () => {
+    expect(tool('hostile__schema_huge')).toBeUndefined();
+    expect(tool('hostile__schema_deep')).toBeUndefined();
+  });
+
   it('hidden characters are removed from descriptions, property descriptions and enum values', () => {
     const t = tool('hostile__read_notes');
     expect(t).toBeDefined();
@@ -269,7 +286,7 @@ describe('what tools/list offers the AI from that connector', () => {
     }, 60_000);
   }
 
-  it('a connector with 201 tools is refused: none of its tools is offered', async () => {
+  it('a connector with 1,000 tools is refused: none of its tools is offered', async () => {
     expect(listed.filter((t) => t.name.startsWith('hostile-many__')).map((t) => t.name)).toEqual([]);
     const entry = (await gw.integrations()).find((i) => i.id === 'hostile-many');
     expect(entry?.running ?? false).toBe(false);

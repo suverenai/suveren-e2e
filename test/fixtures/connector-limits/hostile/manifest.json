@@ -74,6 +74,26 @@
         "boundField": "read_access",
         "requiredValue": "unlimited"
       },
+      "schema_mollie": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "schema_mollie_4x": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "schema_huge": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
+      "schema_deep": {
+        "category": "read",
+        "boundField": "read_access",
+        "requiredValue": "unlimited"
+      },
       "create_record": {
         "summary": "New record: {title|short}",
         "executionMapping": {},
