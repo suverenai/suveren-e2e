@@ -34,6 +34,8 @@ import { ProcessManager } from '../../src/helpers/process-manager';
 import { GW_DIR, PROFILES_DIR, RECORDS_INTEGRATION, newSecret, recordTitles, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
 import { GatewayClient } from '../../src/helpers/gateway-client';
 import { e2ePort } from '../../src/helpers/ports';
+import { buildEntry, entryHash, rootKeyFromRecoveryCode, signEntry, verifyChain, type ChainEntry } from '@humanagencyp/hap-core/device-keys';
+import { assertion, newPhone, type Phone } from '../../src/helpers/phone-passkey';
 import { codeOf, connectDb, enrolmentCode, http, newPerson, show, stackFromEnv, until, type PhoneStack, type Person } from '../../src/helpers/phone-app';
 
 const helper = process.env.HAP_E2E_HELPER_APP;
@@ -113,13 +115,31 @@ async function call(gw: Gw, method: 'GET' | 'POST', path: string, body?: unknown
 /** The password goes in the body where the check key is the password; a Touch ID computer needs none. */
 const withCheck = <T extends object>(body: T): T & { password?: string } => (MODE === 'password' ? { ...body, password: PASSWORD } : body);
 
-async function setUp(gw: Gw, p: Person): Promise<string> {
+async function setUp(gw: Gw, p: Person): Promise<{ rootDid: string; recoveryCode: string }> {
   const start = await call(gw, 'POST', '/auth/device/setup/start', withCheck({ label: 'Office computer', checkKey: true }));
   expect(start.status, showRes(start)).toBe(200);
   const fin = await call(gw, 'POST', '/auth/device/setup/finish', { setupId: start.json.setupId, enrolmentCode: await enrolmentCode(stack, db, p) });
   expect(fin.status, showRes(fin)).toBe(200);
   expect(fin.json.signedIn, showRes(fin)).toBe(true);
-  return start.json.rootDid as string;
+  return { rootDid: start.json.rootDid as string, recoveryCode: start.json.recoveryCode as string };
+}
+
+/** A second device joins the person's chain by a root-signed `add` (seam, as approve-needs-check.spec.ts does for a phone): root, the phone's own signature, its passkey check. */
+async function admitSecondDevice(p: Person, recoveryCode: string, phone: Phone): Promise<void> {
+  const root = await rootKeyFromRecoveryCode(recoveryCode);
+  const entries = (await db.query(`select entry from device_chain_entries where user_id = $1 order by seq`, [p.userId])).rows.map((x: { entry: ChainEntry }) => x.entry);
+  const state = await verifyChain({ expectedRootDid: root.did, entries });
+  const e = buildEntry({ root_did: root.did, seq: state.head.seq + 1, prev: state.head.hash, op: 'add', created_at: Math.floor(Date.now() / 1000), signer: 'root', device: phone.record });
+  const h = await entryHash(e);
+  e.sigs = [await signEntry(e, 'root', root.privateSeed), await signEntry(e, phone.record.key_id, phone.seed)];
+  e.checks = [{ by: phone.record.key_id, check: await assertion(phone, h) }];
+  await verifyChain({ expectedRootDid: root.did, entries: [...entries, e] });
+  const d = e.device!;
+  await db.query(`insert into device_chain_entries (user_id, seq, entry_hash, entry, stored_at) values ($1, $2, $3, $4::jsonb, $5)`, [p.userId, e.seq, h, JSON.stringify(e), Math.floor(Date.now() / 1000)]);
+  await db.query(
+    `insert into devices (key_id, user_id, sign_pub, read_pub, kind, label, "check", added_seq, removed_seq) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, null)`,
+    [d.key_id, p.userId, d.sign_pub, d.read_pub, d.kind, d.label, d.check ? JSON.stringify(d.check) : null, e.seq],
+  );
 }
 
 // ─── The page in a browser ───────────────────────────────────────────────────────
@@ -149,6 +169,16 @@ async function openCard(page: Page, id: string) {
   }
   await expect(card).toBeVisible({ timeout: 30_000 });
   return card;
+}
+/** After a page load: the unlock screen shows (a moment later), the password opens it; if the page is open already nothing is done. */
+async function unlockIfAsked(page: Page, path: string): Promise<void> {
+  const field = page.locator('#unlock-password');
+  if (await field.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false)) {
+    await field.fill(PASSWORD);
+    await field.press('Enter');
+    await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });   // the unlock lands on the dashboard
+    await goInPage(page, path);
+  }
 }
 const shotter = (page: Page, who: string, info: { outputPath: (n: string) => string; attach: (n: string, o: { path: string; contentType: string }) => Promise<void> }) => async (name: string) => {
   const path = SHOTS ? join(SHOTS, `${who}-${name}.png`) : info.outputPath(`${who}-${name}.png`);
@@ -217,7 +247,7 @@ test('an existing team: the admin starts the list, a colleague is added, the col
   const gwA = await newGateway(alice, 'ta-alice');
   const gwB = await newGateway(bob, 'ta-bob');
   const gwC = await newGateway(carol, 'ta-carol');
-  await setUp(gwA, alice);
+  const aliceSetup = await setUp(gwA, alice);
   await setUp(gwB, bob);
   await setUp(gwC, carol);
 
@@ -270,6 +300,21 @@ test('an existing team: the admin starts the list, a colleague is added, the col
     // ── 2. The admin starts the list on the Team page ────────────────────────────────
     await openPage(pageA, gwA);
     await goInPage(pageA, '/team');
+    // P1: with ONE device that can sign the page explains the one next step (add a second device) and offers no button; the gateway refuses too.
+    await expect(pageA.getByTestId('list-need-device')).toBeVisible({ timeout: 30_000 });
+    await expect(pageA.getByTestId('list-need-device-text')).toBeVisible();
+    await expect(pageA.getByTestId('list-start-sign')).toHaveCount(0);
+    await shotA('0-needs-a-second-device');
+    const early = await call(gwA, 'POST', `/api/team-join/admin/${teamId}/start`, withCheck({}));
+    expect(early.status, showRes(early)).toBe(409);
+    expect(early.json?.code, showRes(early)).toBe('second_device_needed');
+    expect((await db.query(`select count(*)::int as n from team_member_lists where team_id = $1`, [teamId])).rows[0].n, 'nothing was signed').toBe(0);
+    // a second device (a phone) joins the chain: the same page now offers the start
+    await admitSecondDevice(alice, aliceSetup.recoveryCode, await newPhone(stack.appUrl));
+    const afterAdd = await call(gwA, 'GET', `/api/team-join/admin/${teamId}`);
+    expect(afterAdd.json?.signingDevices, `the gateway counts the new device: ${showRes(afterAdd).slice(0, 300)}`).toBe(2);
+    await pageA.goto(`${gwA.url}/team`);
+    await unlockIfAsked(pageA, '/team');
     await expect(pageA.getByTestId('list-start')).toBeVisible({ timeout: 30_000 });
     await expect(pageA.getByTestId('list-start-name'), 'the name the list will carry is shown before it is signed').toContainText(alice.name);
     await expect(pageA.getByText(/You are now acting in team context/), 'the toast does not stay over the start step').toHaveCount(0, { timeout: 10_000 });
@@ -446,10 +491,7 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       expect(start.json?.code, showRes(start)).toBe('list_exists');
       expect((await db.query(`select count(*)::int as n from team_member_lists where team_id = $1`, [teamId])).rows[0].n, 'nothing was signed').toBe(0);
       await pageA.goto(`${gwA.url}/team`);
-      if (await pageA.locator('#unlock-password').isVisible({ timeout: 3_000 }).catch(() => false)) {
-        await pageA.locator('#unlock-password').fill(PASSWORD);
-        await pageA.locator('#unlock-password').press('Enter');
-      }
+      await unlockIfAsked(pageA, '/team');
       await expect(pageA.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
       await pageA.waitForTimeout(2_000);
       await expect(pageA.getByTestId('list-start'), 'the page offers no second start').toHaveCount(0);
