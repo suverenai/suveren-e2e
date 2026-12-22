@@ -317,13 +317,15 @@ test('a colleague removed from the signed member list no longer counts at the ow
       const second = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice after removal', content: 'x', tags: tagsOf(14) });
       const secondId = /Proposal ID: (\S+?)\./.exec(second.text)?.[1];
       expect(secondId, second.text).toBeTruthy();
+      // a fresh load of the page starts with what waits now (the first card stays open on the old view)
+      await pageB.goto(`${gwB.url}/approvals`);
       await pageB.locator('#unlock-password, .page-title').first().waitFor({ timeout: 30_000 });
       if (await pageB.locator('#unlock-password').isVisible().catch(() => false)) {
         await pageB.locator('#unlock-password').fill(PASSWORD);
         await pageB.locator('#unlock-password').press('Enter');
         await expect(pageB.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
       }
-      await goInPage(pageB, '/approvals');
+      await pageB.waitForTimeout(2_000);
       const card2 = await openCard(pageB, secondId!);
       await giveCheck(card2);
       await card2.getByTestId('btn-approve').click();
