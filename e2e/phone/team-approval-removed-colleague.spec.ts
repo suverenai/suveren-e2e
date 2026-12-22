@@ -317,11 +317,9 @@ test('a colleague removed from the signed member list no longer counts at the ow
       await expect(card2.getByTestId('btn-reject')).toBeEnabled({ timeout: 30_000 });
       await giveCheck(card2);
       await card2.getByTestId('btn-approve').click();
-      await until('the Authority Server holds the colleague\'s device decision', async () => {
-        const p = await http(stack.asUrl, 'GET', `/api/proposals/${secondId}`, { apiKey: alice.apiKey });
-        const d = (p.json?.proposal ?? p.json)?.deviceDecisions;
-        return Array.isArray(d) && d.length > 0 ? true : undefined;
-      }, 60_000, 1_000);
+      await until('the Authority Server holds the colleague\'s device decision', async () => (
+        (await db.query(`select count(*)::int as n from proposal_decisions where proposal_id = $1 and user_id = $2`, [secondId, bob.userId])).rows[0].n > 0 ? true : undefined
+      ), 60_000, 1_000);
       expect(await recordTitles(gwA.dataDir), 'the owner\'s MCP server was down: nothing ran yet').not.toContain('Invoice after removal');
 
       // 4. THEN the admin removes the colleague (signed list version 3), and the Authority Server is made not to enforce it
