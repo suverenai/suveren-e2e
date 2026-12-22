@@ -327,8 +327,10 @@ describe.skipIf(!POSIX_USER)('a company connector under an existing profile', ()
   it('the AI is told which connectors are not available, in one sentence, and not why', async () => {
     const answer = (await (mcpClient ?? await connect()).callTool({ name: 'list-authorizations', arguments: {} })).content as Array<{ text?: string }>;
     const text = answer.map((c) => c.text ?? '').join('\n');
-    // Two connectors are refused (mislabelled, future version): one sentence names both ids, in folder order.
-    expect(text).toContain("acme-future-version, acme-mislabelled are not available. The company's IT has to fix them");
+    // Two connectors are refused (mislabelled, future version): each is named by its folder's name, in folder order, with the
+    // approved sentence (gateway 0.57.1, #351: connector-fingerprint-texts.ts AI_SWITCHED_OFF_ANY), never the reason.
+    const off = (id: string) => `${id} is switched off by the company's IT. Tell the person that IT has to fix it. Neither the person nor you can change this.`;
+    expect(text).toContain(`${off('acme-future-version')}\n${off('acme-mislabelled')}`);
     expect(text).not.toContain('acme-no-version');
     expect(text).not.toContain('marked as read');
     expect(text).not.toContain('manifestVersion');
