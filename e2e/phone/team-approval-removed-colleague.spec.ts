@@ -234,6 +234,12 @@ test('a colleague removed from the signed member list no longer counts at the ow
     await giveCheck(pageA.getByTestId('list-start'));
     await pageA.getByTestId('list-start-sign').click();
     await expect(pageA.getByTestId('list-start-result')).toBeVisible({ timeout: 60_000 });
+    // As in the S1 spec: the gateway reads and verifies the list once (here through a give that must still be refused).
+    const stillRefused = await call(gwA, 'POST', '/api/mandate/prepare', {
+      profile: 'charge', limits: { read_access: 'unlimited', amount_max: 20, amount_daily_max: 100, amount_monthly_max: 500, charge_daily_max: 5, manage_daily_max: 0 },
+      scope: { currency: 'EUR' }, intent: 'Pay the supplier invoices of the team.', mode: 'automatic', ttlSeconds: 3600, title: 'Supplier payments', team: teamId,
+    });
+    expect(stillRefused.json.blocked?.code, showRes(stillRefused)).toBe('approver_not_in_team_list');
     await openPage(pageB, gwB);
     await goInPage(pageB, '/team');
     const member = pageB.getByTestId('list-member');
