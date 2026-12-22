@@ -5,16 +5,15 @@
  * connector, real browsers). Here the admin and the owner are one person; the colleague is on the signed member list and named in
  * the owner's mandate. Then:
  *   1. The colleague approves the owner's AI action on their own gateway page; the action runs (the baseline).
- *   2. The admin removes the colleague with a signed member list (version 3, one touch / the unlock password).
- *   3. The Authority Server is made to NOT enforce the removal (its membership row of the colleague is switched back on), as a
- *      hacked or lazy server would: only the owner's gateway can stop what happens next.
- *   4. The AI proposes a second action above the cap; the colleague, whose own gateway has not yet seen the removal, approves it
- *      with a valid device key; the Authority Server counts the decision.
- *   5. The owner's gateway refuses to run it: the colleague is not on the member list it has verified now. Nothing ran, no ticket
- *      was asked for.
+ *   2. The AI proposes a second action above the cap; the owner's MCP server is stopped so nothing can run it.
+ *   3. The colleague approves it on their own gateway page with a valid device key; the Authority Server holds the decision.
+ *   4. THEN the admin removes the colleague with a signed member list (version 3), and the Authority Server is made to NOT enforce
+ *      the removal (its membership row of the colleague is switched back on), as a hacked or lazy server would.
+ *   5. THEN the owner's MCP server starts again, meets the committed proposal and refuses to run it: the colleague is not on the
+ *      member list it has verified now. Nothing ran, no ticket was asked for.
+ *      (Order: decision on file, then removal, then run.)
  *
- * Not covered: the colleague's own gateway after its 5 and 15 minute windows (S2); a phone; a removal while the colleague's
- * decision is already on file and the owner's gateway is busy (the gateway counts at run time, the unit tests cover that order).
+ * Not covered: the colleague's own gateway after its 5 and 15 minute windows (S2); a phone;
  */
 import { test, expect, type Page } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -297,27 +296,15 @@ test('a colleague removed from the signed member list no longer counts at the ow
       await card1.getByTestId('btn-approve').click();
       await until('the colleague\'s approval ran the first action', async () => ((await recordTitles(gwA.dataDir)).includes('Invoice before removal') ? true : undefined), 120_000, 1_000);
 
-      // 2. The colleague's gateway verifies the list once more (so it still honours it for 5 minutes), then the admin removes them.
-      const bobTrust = await call(gwB, 'GET', '/api/mandate/team-trust?refresh=1');
-      expect(bobTrust.json, showRes(bobTrust)).toMatchObject({ state: 'verified' });
-      const bobDidOnList = (await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1')).json?.members?.find((m: { name: string }) => m.name === bob.name)?.did as string | undefined;
-      expect(bobDidOnList, 'the colleague is on the verified list').toBeTruthy();
-      const removed = await call(gwA, 'POST', `/api/team-changes/${teamId}/remove`, withCheck({ did: bobDidOnList }));
-      expect(removed.status, showRes(removed)).toBe(200);
-      expect((await db.query(`select version from team_member_lists where team_id = $1 order by version`, [teamId])).rows.map((r: { version: number }) => r.version)).toEqual([1, 2, 3]);
-
-      // 3. An Authority Server that does not enforce the removal: the colleague's membership row is switched back on.
-      await db.query(`update group_members set status = 'active', disabled_at = null, disabled_by = null where group_id = $1 and user_id = $2`, [teamId, bob.userId]);
-      // the owner's gateway has verified the removal now (its own refresh, as after 5 minutes)
-      const ownerTrust = await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1');
-      expect(JSON.stringify(ownerTrust.json?.members ?? []), 'the owner\'s gateway no longer lists the colleague').not.toContain(bob.name);
-
-      // 4. A second action; the colleague, whose gateway has not noticed yet, approves with a valid device key; the AS counts it.
+      // 2. A second action waits. The owner's MCP server is stopped, so nothing can run it while the order below happens.
       const ticketsBefore = (await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n as number;
       const second = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice after removal', content: 'x', tags: tagsOf(14) });
       const secondId = /Proposal ID: (\S+?)\./.exec(second.text)?.[1];
       expect(secondId, second.text).toBeTruthy();
-      // a fresh load of the page starts with what waits now (the first card stays open on the old view)
+      await agent.close().catch(() => undefined);
+      await pm.stopProcess('p4-alice-mcp');
+
+      // 3. The colleague, still on the list, approves it with a valid device key; the Authority Server holds the decision.
       await pageB.goto(`${gwB.url}/approvals`);
       await pageB.locator('#unlock-password, .page-title').first().waitFor({ timeout: 30_000 });
       if (await pageB.locator('#unlock-password').isVisible().catch(() => false)) {
@@ -327,24 +314,43 @@ test('a colleague removed from the signed member list no longer counts at the ow
       }
       await pageB.waitForTimeout(2_000);
       const card2 = await openCard(pageB, secondId!);
+      await expect(card2.getByTestId('btn-reject')).toBeEnabled({ timeout: 30_000 });
       await giveCheck(card2);
       await card2.getByTestId('btn-approve').click();
-      const stored = await until('the Authority Server holds the colleague\'s device decision', async () => {
+      await until('the Authority Server holds the colleague\'s device decision', async () => {
         const p = await http(stack.asUrl, 'GET', `/api/proposals/${secondId}`, { apiKey: alice.apiKey });
         const d = (p.json?.proposal ?? p.json)?.deviceDecisions;
         return Array.isArray(d) && d.length > 0 ? true : undefined;
       }, 60_000, 1_000);
-      expect(stored).toBe(true);
+      expect(await recordTitles(gwA.dataDir), 'the owner\'s MCP server was down: nothing ran yet').not.toContain('Invoice after removal');
 
-      // 5. The owner's gateway does not run it: say why, ask for no ticket, run nothing.
-      const reason = await until('the owner\'s gateway names the removed colleague as the reason', async () => {
-        const s = await callTool(agent, 'check-pending-commitments', { proposal_id: secondId });
-        return /member list/i.test(s.text) ? s.text : undefined;
-      }, 90_000, 2_000);
-      expect(reason).toMatch(/member list/i);
-      await new Promise((r) => setTimeout(r, 5_000));
-      expect(await recordTitles(gwA.dataDir), 'the removed colleague\'s approval did not run the action').not.toContain('Invoice after removal');
-      expect((await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n, 'no ticket was asked for').toBe(ticketsBefore);
+      // 4. THEN the admin removes the colleague (signed list version 3), and the Authority Server is made not to enforce it
+      // (the colleague's membership row is switched back on): only the owner's gateway can stop what happens next.
+      const bobDidOnList = (await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1')).json?.members?.find((m: { name: string }) => m.name === bob.name)?.did as string | undefined;
+      expect(bobDidOnList, 'the colleague is on the verified list').toBeTruthy();
+      const removed = await call(gwA, 'POST', `/api/team-changes/${teamId}/remove`, withCheck({ did: bobDidOnList }));
+      expect(removed.status, showRes(removed)).toBe(200);
+      expect((await db.query(`select version from team_member_lists where team_id = $1 order by version`, [teamId])).rows.map((r: { version: number }) => r.version)).toEqual([1, 2, 3]);
+      await db.query(`update group_members set status = 'active', disabled_at = null, disabled_by = null where group_id = $1 and user_id = $2`, [teamId, bob.userId]);
+      const ownerTrust = await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1');
+      expect(JSON.stringify(ownerTrust.json?.members ?? []), 'the owner\'s gateway no longer lists the colleague').not.toContain(bob.name);
+
+      // 5. THEN the owner's MCP server runs again and meets the committed proposal: it does not run it, says why, asks for no ticket.
+      await startMcpServer(pm, gwA.stack, 'p4-alice-mcp-2');
+      const agent2 = new Client({ name: 'team-approval-p4-ai-2', version: '1.0.0' }, { capabilities: {} });
+      await agent2.connect(new SSEClientTransport(new URL(`${gwA.mcpUrl}/sse`)));
+      try {
+        const reason = await until('the owner\'s gateway names the member list as the reason', async () => {
+          const s = await callTool(agent2, 'check-pending-commitments', { proposal_id: secondId });
+          return /member list/i.test(s.text) ? s.text : undefined;
+        }, 120_000, 3_000);
+        expect(reason).toMatch(/member list/i);
+        await new Promise((r) => setTimeout(r, 5_000));
+        expect(await recordTitles(gwA.dataDir), 'the removed colleague\'s approval did not run the action').not.toContain('Invoice after removal');
+        expect((await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n, 'no ticket was asked for').toBe(ticketsBefore);
+      } finally {
+        await agent2.close().catch(() => undefined);
+      }
     } finally {
       await agent.close().catch(() => undefined);
     }
