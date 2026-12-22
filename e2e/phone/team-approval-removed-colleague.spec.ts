@@ -259,7 +259,8 @@ test('a colleague removed from the signed member list no longer counts at the ow
     await row.getByTestId('join-check').click();
     await expect(row.getByTestId('join-matched')).toBeVisible({ timeout: 30_000 });
     await expect(row.getByTestId('join-sign')).toBeEnabled({ timeout: 30_000 });
-    await giveCheck(row);
+    // the admin's unlock-password field sits above the compare card, not inside it (the S1 spec's giveCheck(row) does not find it)
+    await giveCheck(pageA.getByTestId('join-requests'));
     await row.getByTestId('join-sign').click();
     await expect(pageA.getByTestId('join-result').first()).toBeVisible({ timeout: 60_000 });
     expect((await db.query(`select version from team_member_lists where team_id = $1 order by version`, [teamId])).rows.map((r: { version: number }) => r.version)).toEqual([1, 2]);
