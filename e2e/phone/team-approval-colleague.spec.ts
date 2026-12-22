@@ -371,7 +371,8 @@ test('an existing team: the admin starts the list, a colleague is added, the col
     await expect(row.getByTestId('join-anchor')).toContainText(/compared your identity code/, { timeout: 30_000 });
     await expect(row.getByTestId('join-sign')).toBeEnabled({ timeout: 30_000 });
     await shotA('4-colleague-code-matched');
-    await giveCheck(row);
+    // (the password field of the add step sits above the compare card, with the id of the person being added)
+    if (MODE === 'password') await pageA.locator(`#join-admin-password-${bob.userId}`).fill(PASSWORD);
     await row.getByTestId('join-sign').click();
     await expect(pageA.getByTestId('join-result').first()).toBeVisible({ timeout: 60_000 });
     await shotA('5-colleague-added');
