@@ -1,0 +1,435 @@
+/**
+ * Approval by a colleague, end to end (team approval S1): TWO real gateways (control plane + MCP server, each its own data
+ * folder and device chain), the real Authority Server (device keys on) and the real records connector, driven through real
+ * browsers on the gateway pages.
+ *
+ * The team is an EXISTING one: the Authority Server holds the members as an older server made them (an invite, a confirmation),
+ * with no signed member list. Then:
+ *   1. No list: the owner's mandate naming a colleague is refused with its own words (team_list_missing), nothing is signed.
+ *   2. The admin starts the list on the Team page (version 1: the admin alone) with one touch / the unlock password.
+ *   3. The colleague's Team page shows the compare step; the colleague types the admin's identity code and signs the anchor.
+ *   4. The admin's Team page lists the colleague under "not on the list yet", types the colleague's code, adds them (version 2).
+ *   5. A person in the team but NOT on the list (a third account) is refused as an approver (approver_not_in_team_list).
+ *   6. The owner gives a payment mandate whose team cap puts the colleague in the approver set (review_above_cap); the AI's
+ *      action above the cap WAITS (no ticket); the colleague opens the card on THEIR gateway page and approves with their
+ *      device key; the Authority Server counts the signed decision and issues the ticket; the owner's gateway runs the tool once.
+ *   7. The owner, who proposed the action, cannot approve it as an approver of the same mandate (the Authority Server refuses).
+ *
+ * The payment-shaped gate is the REAL records connector declared under the `charge` profile by the test (a create_record call
+ * with an amount): no payment service is reachable from a test, and a per-transaction bound is what an above-cap approval needs.
+ * Seams, as the rest of this suite's gateway journeys: the account-key sign-in and the set-up run through the gateway's API;
+ * the enrolment code is a dashboard session row; the mandate is prepared and signed through the page's own routes; the second
+ * person's identity code is read from their page by the test (two people reading codes to each other in person).
+ *
+ * Not covered: a phone; Windows Hello; the colleague's refusal after removal (S2).
+ */
+import { test, expect, type Page } from '@playwright/test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import type pg from 'pg';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ProcessManager } from '../../src/helpers/process-manager';
+import { GW_DIR, PROFILES_DIR, RECORDS_INTEGRATION, newSecret, recordTitles, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
+import { GatewayClient } from '../../src/helpers/gateway-client';
+import { e2ePort } from '../../src/helpers/ports';
+import { connectDb, enrolmentCode, http, newPerson, show, stackFromEnv, until, type PhoneStack, type Person } from '../../src/helpers/phone-app';
+
+const helper = process.env.HAP_E2E_HELPER_APP;
+const unavailable = process.env.HAP_E2E_PHONE_UNAVAILABLE ?? process.env.HAP_E2E_PHONE_GW_UNAVAILABLE;
+const HAS_PASSWORD_CHECK = existsSync(join(GW_DIR, 'apps', 'control-plane', 'src', 'lib', 'password-check.ts'));
+const NO_TOUCH_ID_HERE = process.platform !== 'darwin' || process.arch !== 'arm64';
+/** How this computer's check is given: Touch ID (the debug helper), the unlock password (no Touch ID here), or neither can run here. */
+const MODE: 'touch' | 'password' | null = helper ? 'touch' : HAS_PASSWORD_CHECK && NO_TOUCH_ID_HERE ? 'password' : null;
+
+test.skip(!!unavailable, `chain gateway not available: ${unavailable}`);
+test.skip(!MODE, 'a check key is needed: the password check key (a computer without Touch ID: Linux CI) or the debug unlock helper (HAP_E2E_HELPER_APP)');
+test.skip(({ browserName }) => browserName !== 'chromium', 'the gateway page is the same in every browser');
+// The gateway page refuses sign-in and approvals in a browser that says it is automated.
+test.use({ launchOptions: { args: ['--disable-blink-features=AutomationControlled'] } });
+test.describe.configure({ mode: 'serial' });
+
+const PASSWORD = 'correct horse battery staple 42';
+// Outside the machine's lanes and the other phone-suite gateways (19680/81, 19690+, 19940-46, 19950+, 19970+).
+const BASE_PORT = e2ePort(19985);
+const SHOTS = process.env.HAP_E2E_SHOTS_DIR;
+
+let stack: PhoneStack;
+let db: pg.Client;
+const pm = new ProcessManager();
+const dirs: string[] = [];
+let nextPort = BASE_PORT;
+
+test.beforeAll(async () => {
+  if (unavailable || !MODE) return;
+  stack = stackFromEnv();
+  db = await connectDb(stack);
+});
+test.afterAll(async () => {
+  await db?.end().catch(() => undefined);
+  await pm.killAll();
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+// ─── A gateway of its own ─────────────────────────────────────────────────────────
+
+interface Res { status: number; json: any }
+interface Gw { name: string; url: string; mcpUrl: string; stack: StackOptions; headers: Record<string, string>; dataDir: string }
+const showRes = (r: Res): string => `${r.status} ${JSON.stringify(r.json)}`;
+
+async function newGateway(p: Person, name: string): Promise<Gw> {
+  const dataDir = mkdtempSync(join(tmpdir(), `hap-e2e-colleague-${name}-`));
+  dirs.push(dataDir);
+  const ports = { cp: nextPort++, mcp: nextPort++ };
+  const so: StackOptions = {
+    dataDir, ports, secret: newSecret(), asUrl: stack.asUrl,
+    extraEnv: {
+      SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_APP_ORIGIN: stack.appUrl, SUVEREN_DEVICE_KEYS: 'on',
+      ...(helper ? { SUVEREN_HELPER_APP: helper, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' } : {}),
+    },
+  };
+  await startControlPlane(pm, so, `${name}-cp`);
+  await startMcpServer(pm, so, `${name}-mcp`);
+  const url = `http://localhost:${ports.cp}`;
+  const login = await fetch(`${url}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': p.apiKey }, body: '{}' });
+  expect(login.status, await login.clone().text()).toBe(200);
+  const set = await fetch(`${url}/auth/password/set`, { method: 'POST', headers: { 'content-type': 'application/json', origin: url, 'x-api-key': p.apiKey }, body: JSON.stringify({ password: PASSWORD }) });
+  const body = (await set.json()) as { sessionToken?: string };
+  expect(set.status, JSON.stringify(body)).toBe(200);
+  const cookie = /suveren_page_session=([^;]+)/.exec(set.headers.get('set-cookie') ?? '')?.[1];
+  expect(cookie, 'no page-session cookie').toBeTruthy();
+  return { name, url, mcpUrl: `http://localhost:${ports.mcp}`, stack: so, dataDir, headers: { 'content-type': 'application/json', origin: url, cookie: `suveren_page_session=${cookie}`, 'x-suveren-session': body.sessionToken! } };
+}
+
+async function call(gw: Gw, method: 'GET' | 'POST', path: string, body?: unknown): Promise<Res> {
+  const res = await fetch(`${gw.url}${path}`, { method, headers: gw.headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await res.text();
+  let json: any = null;
+  try { json = text ? JSON.parse(text) : null; } catch { json = { raw: text.slice(0, 500) }; }
+  return { status: res.status, json };
+}
+
+/** The password goes in the body where the check key is the password; a Touch ID computer needs none. */
+const withCheck = <T extends object>(body: T): T & { password?: string } => (MODE === 'password' ? { ...body, password: PASSWORD } : body);
+
+async function setUp(gw: Gw, p: Person): Promise<string> {
+  const start = await call(gw, 'POST', '/auth/device/setup/start', withCheck({ label: 'Office computer', checkKey: true }));
+  expect(start.status, showRes(start)).toBe(200);
+  const fin = await call(gw, 'POST', '/auth/device/setup/finish', { setupId: start.json.setupId, enrolmentCode: await enrolmentCode(stack, db, p) });
+  expect(fin.status, showRes(fin)).toBe(200);
+  expect(fin.json.signedIn, showRes(fin)).toBe(true);
+  return start.json.rootDid as string;
+}
+
+// ─── The page in a browser ───────────────────────────────────────────────────────
+
+async function goInPage(page: Page, path: string): Promise<void> {
+  await page.evaluate((to) => { window.history.pushState({}, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }, path);
+}
+async function openPage(page: Page, gw: Gw): Promise<void> {
+  await page.goto(gw.url);
+  await page.locator('#unlock-password').fill(PASSWORD);
+  await page.locator('#unlock-password').press('Enter');
+  await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
+}
+/** The card of one proposal, opened from the approvals list (the panel may slide over the list; the hidden copy is skipped). */
+async function openCard(page: Page, id: string) {
+  const card = page.locator(`[data-testid="approval-card"][data-proposal-id="${id}"]`).filter({ visible: true });
+  for (let k = 0; k < 20 && !(await card.isVisible({ timeout: 2_000 }).catch(() => false)); k++) {
+    const next = page.getByTestId('approval-next');
+    if (await next.isVisible().catch(() => false)) {
+      if (await next.isEnabled().catch(() => false)) { await next.click({ timeout: 5_000 }).catch(() => undefined); continue; }
+      await page.getByTestId('approval-later').click({ timeout: 5_000 }).catch(() => undefined);
+    }
+    await goInPage(page, '/approvals');
+    await page.waitForTimeout(1_500);
+    const row = page.locator(`[data-testid="approval-row"][data-proposal-id="${id}"] button`).first();
+    if (!(await card.isVisible().catch(() => false)) && (await row.isVisible({ timeout: 3_000 }).catch(() => false))) await row.click({ timeout: 5_000 }).catch(() => undefined);
+  }
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  return card;
+}
+const shotter = (page: Page, who: string, info: { outputPath: (n: string) => string; attach: (n: string, o: { path: string; contentType: string }) => Promise<void> }) => async (name: string) => {
+  const path = SHOTS ? join(SHOTS, `${who}-${name}.png`) : info.outputPath(`${who}-${name}.png`);
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path, fullPage: true });
+  await info.attach(`${who}-${name}`, { path, contentType: 'image/png' });
+};
+/** Where the check is given on this computer: the unlock password typed in `scope`, or nothing (Touch ID asks by itself). */
+async function giveCheck(scope: Page | ReturnType<Page['locator']>): Promise<void> {
+  if (MODE !== 'password') return;
+  const field = scope.locator('input[type="password"]').first();
+  await expect(field, 'the unlock password is asked for where Touch ID would be').toBeVisible({ timeout: 15_000 });
+  await field.fill(PASSWORD);
+}
+const digits = (s: string | null): string => (s ?? '').replace(/\D/g, '');
+/** The identity code the page shows for its own person (read by the test as two people would read it to each other). */
+async function ownCode(scope: Page | ReturnType<Page['locator']>): Promise<string> {
+  const el = scope.getByTestId('join-code-own').first();
+  await expect(el).toBeVisible({ timeout: 30_000 });
+  return digits(await el.textContent());
+}
+
+// ─── The AI ───────────────────────────────────────────────────────────────────────
+
+/** The real records connector, declared by the test under the `charge` profile: create_record with an amount is a "charge". */
+const PAYMENTS_INTEGRATION = {
+  ...RECORDS_INTEGRATION, id: 'payments', name: 'Payments (the records connector, declared under the charge profile)', profile: 'charge',
+  toolGating: {
+    default: { executionMapping: {}, staticExecution: { action_type: 'unclassified' } },
+    overrides: {
+      // the connector has no amount: the NUMBER OF TAGS of a record stands for it (the length of the list), a stand-in only for the shape
+      create_record: { executionMapping: { tags: { field: 'amount', transform: 'length' } }, staticExecution: { action_type: 'charge', currency: 'EUR' } },
+      list_records: { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' },
+      get_record: { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' },
+      search_records: { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' },
+      export_records: { category: 'disabled' },
+    },
+  },
+};
+
+/** A list of `n` tags: the stand-in for an amount of `n` (see PAYMENTS_INTEGRATION). */
+const tagsOf = (n: number): string[] => Array.from({ length: n }, (_, i) => `t${i}`);
+
+async function callTool(agent: Client, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  const r = await agent.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
+  const content = (r.content ?? []) as Array<{ type: string; text?: string }>;
+  return { text: content.map((x) => x.text ?? '').join('\n'), isError: r.isError === true };
+}
+
+function newestProfileId(area: string): string {
+  const dir = join(PROFILES_DIR, area);
+  const versions = readdirSync(dir).filter((f) => f.endsWith('.profile.json')).map((f) => f.replace('.profile.json', ''));
+  versions.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return JSON.parse(readFileSync(join(dir, `${versions.at(-1)!}.profile.json`), 'utf8')).id as string;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════
+
+test('an existing team: the admin starts the list, a colleague is added, the colleague approves the owner\'s AI on their own gateway page', async ({ browser }, testInfo) => {
+  test.setTimeout(Number(process.env.HAP_E2E_COLLEAGUE_TIMEOUT ?? 600_000));
+  const t0 = Date.now();
+  const T = (label: string) => console.error(`[T +${Math.round((Date.now() - t0) / 1000)}s] ${label}`);
+  const alice = await newPerson(stack, 'Anna Admin');
+  const bob = await newPerson(stack, 'Ben Colleague');
+  const carol = await newPerson(stack, 'Cora Outsider');
+  const gwA = await newGateway(alice, 'ta-alice');
+  const gwB = await newGateway(bob, 'ta-bob');
+  const gwC = await newGateway(carol, 'ta-carol');
+  await setUp(gwA, alice);
+  await setUp(gwB, bob);
+  await setUp(gwC, carol);
+
+  T('people and gateways ready');
+  // The existing team, the way an older server made it: an invite and the admin's confirmation. No signed list.
+  const made = await http(stack.asUrl, 'POST', '/api/groups', { apiKey: alice.apiKey, body: { name: `Muster ${Date.now()}` } });
+  expect(made.status, show(made)).toBe(201);
+  const teamId = made.json.group.id as string;
+  for (const p of [bob, carol]) {
+    const join = await http(stack.asUrl, 'POST', '/api/groups/join', { apiKey: p.apiKey, body: { inviteCode: made.json.inviteCode } });
+    expect(join.status, show(join)).toBe(202);
+    const ok = await http(stack.asUrl, 'POST', `/api/groups/${teamId}/requests/${p.userId}`, { apiKey: alice.apiKey, body: { action: 'confirm' } });
+    expect(ok.status, show(ok)).toBe(200);
+  }
+  // Each gateway page asks its MCP server to learn the new workspace after a team change (the page's own /resync-gates call);
+  // this test made the team through the Authority Server's API, so it makes that call itself.
+  for (const g of [gwA, gwB, gwC]) {
+    const re = await call(g, 'POST', '/resync-gates');
+    expect(re.status, showRes(re)).toBe(200);
+  }
+  const charge = newestProfileId('charge');
+  const setTeam = async (approvers: string[]) => {
+    const r = await http(stack.asUrl, 'PUT', `/api/groups/${teamId}/profile-config/${encodeURIComponent(charge)}`, {
+      apiKey: alice.apiKey, body: { grantors: [alice.userId], approvers, approvals: 1, caps: { amount_max: { value: 5, kind: 'approval' } } },
+    });
+    expect(r.status, show(r)).toBe(200);
+  };
+  await setTeam([bob.userId]);
+
+  const REQUEST = {
+    profile: 'charge', limits: { read_access: 'unlimited', amount_max: 20, amount_daily_max: 100, amount_monthly_max: 500, charge_daily_max: 5, manage_daily_max: 0 },
+    scope: { currency: 'EUR' }, intent: 'Pay the supplier invoices of the team.', mode: 'automatic', ttlSeconds: 3600, title: 'Supplier payments', team: teamId,
+  };
+
+  // ── 1. No list: its own refusal, nothing signed ────────────────────────────────────
+  const prepared = await call(gwA, 'POST', '/api/mandate/prepare', REQUEST);
+  expect(prepared.status, showRes(prepared)).toBe(200);
+  expect(prepared.json.blocked?.code, showRes(prepared).slice(-300)).toBe('team_list_missing');
+  const refused = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REQUEST, planHash: prepared.json.planHash }));
+  expect(refused.status, showRes(refused)).toBe(422);
+  expect(refused.json.grantCode, showRes(refused)).toBe('team_list_missing');
+  expect((await db.query(`select count(*)::int as n from mandate_grants where user_id = $1`, [alice.userId])).rows[0].n, 'nothing was signed').toBe(0);
+
+  T('1 no list refused');
+  const pageA = await (await browser.newContext()).newPage();
+  const pageB = await (await browser.newContext()).newPage();
+  const shotA = shotter(pageA, 'admin', testInfo);
+  const shotB = shotter(pageB, 'colleague', testInfo);
+  try {
+    // ── 2. The admin starts the list on the Team page ────────────────────────────────
+    await openPage(pageA, gwA);
+    await goInPage(pageA, '/team');
+    await expect(pageA.getByTestId('list-start')).toBeVisible({ timeout: 30_000 });
+    await shotA('1-start-the-list');
+    await giveCheck(pageA.getByTestId('list-start'));
+    await pageA.getByTestId('list-start-sign').click();
+    await expect(pageA.getByTestId('list-start-result')).toBeVisible({ timeout: 60_000 });
+    await expect(pageA.getByTestId('list-start')).toHaveCount(0);
+    await shotA('2-list-started');
+    const heads = await db.query(`select version from team_member_lists where team_id = $1 order by version`, [teamId]);
+    expect(heads.rows.map((r: { version: number }) => r.version)).toEqual([1]);
+
+    T('2 list started');
+    // Still refused: the list exists, the colleague is not on it.
+    const stillRefused = await call(gwA, 'POST', '/api/mandate/prepare', REQUEST);
+    expect(stillRefused.json.blocked?.code, showRes(stillRefused)).toBe('approver_not_in_team_list');
+
+    // ── 3. The colleague's page: compare the admin's code, sign the anchor ──────────
+    await openPage(pageB, gwB);
+    await goInPage(pageB, '/team');
+    const member = pageB.getByTestId('list-member');
+    await expect(member).toBeVisible({ timeout: 60_000 });
+    const bobsCode = await ownCode(member);
+    // the admin's own code, read from the admin's page (the compare card of the colleague opens it)
+    await expect(pageA.getByTestId('list-existing-title')).toBeVisible({ timeout: 60_000 });
+    await shotA('3-colleagues-not-on-the-list');
+    await pageA.getByTestId('join-existing').filter({ hasText: bob.name }).getByTestId('join-open').click();
+    // once opened, the row is the compare card of that person
+    const row = pageA.getByTestId('join-compare').filter({ hasText: bob.name });
+    const annasCode = await ownCode(row);
+    expect(annasCode).toHaveLength(24);
+    await shotB('1-compare-step');
+    // a wrong code first: counted, nothing matched
+    await member.getByTestId('join-typed').fill('0000 0000 0000 0000 0000 0000');
+    await member.getByTestId('join-check').click();
+    await expect(member.getByTestId('join-wrong')).toBeVisible();
+    await member.getByTestId('join-typed').fill(annasCode);
+    await member.getByTestId('join-check').click();
+    await expect(member.getByTestId('join-matched')).toBeVisible({ timeout: 30_000 });
+    await giveCheck(member);
+    await shotB('2-admin-code-matched');
+    await member.getByTestId('join-sign').click();
+    await expect(member.getByTestId('join-result')).toBeVisible({ timeout: 60_000 });
+    await shotB('3-waiting-for-the-admin');
+    const anchors = await db.query(`select user_id from team_anchors where team_id = $1`, [teamId]);
+    expect(anchors.rows.map((r: { user_id: string }) => r.user_id)).toContain(bob.userId);
+
+    T('3 colleague anchored');
+    // ── 4. The admin compares the colleague's code and adds them (version 2) ─────────
+    await row.getByTestId('join-typed').fill(bobsCode);
+    await row.getByTestId('join-check').click();
+    await expect(row.getByTestId('join-matched')).toBeVisible({ timeout: 30_000 });
+    // the gateway verified the colleague's anchor against their own devices before the button opens
+    await expect(row.getByTestId('join-anchor')).toContainText(/compared your identity code/, { timeout: 30_000 });
+    await expect(row.getByTestId('join-sign')).toBeEnabled({ timeout: 30_000 });
+    await shotA('4-colleague-code-matched');
+    await giveCheck(row);
+    await row.getByTestId('join-sign').click();
+    await expect(pageA.getByTestId('join-result').first()).toBeVisible({ timeout: 60_000 });
+    await shotA('5-colleague-added');
+    const heads2 = await db.query(`select version from team_member_lists where team_id = $1 order by version`, [teamId]);
+    expect(heads2.rows.map((r: { version: number }) => r.version)).toEqual([1, 2]);
+    // the colleague's page learns it from the gateway and says so
+    await expect(pageB.getByTestId('list-member-result')).toBeVisible({ timeout: 90_000 });
+    await shotB('4-on-the-list');
+
+    T('4 colleague added');
+    // ── 5. A person in the team but not on the list is refused as an approver ────────
+    await setTeam([bob.userId, carol.userId]);
+    const outsider = await call(gwA, 'POST', '/api/mandate/prepare', REQUEST);
+    expect(outsider.json.blocked?.code, showRes(outsider)).toBe('approver_not_in_team_list');
+    expect(JSON.stringify(outsider.json.blocked?.approvers), 'it names the one who is not on the list').toContain(carol.userId);
+    expect(JSON.stringify(outsider.json.blocked?.approvers), 'and not the one who is').not.toContain(bob.userId);
+    await setTeam([bob.userId]);
+
+    T('5 outsider refused');
+    // ── 6. The owner gives the mandate; the AI's action above the cap waits; the colleague approves ──
+    const ok = await call(gwA, 'POST', '/api/mandate/prepare', REQUEST);
+    expect(ok.status, showRes(ok)).toBe(200);
+    expect(ok.json.blocked, showRes(ok)).toBeFalsy();
+    const signed = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REQUEST, planHash: ok.json.planHash }));
+    expect(signed.status, showRes(signed)).toBe(200);
+    const authorizationId = signed.json.authorizationId as string;
+
+    T('6 mandate given');
+    const internal = new GatewayClient(gwA.mcpUrl, gwA.stack.secret);
+    await internal.addIntegration(PAYMENTS_INTEGRATION as Parameters<GatewayClient['addIntegration']>[0]);
+    await internal.waitForIntegration('payments');
+    const agent = new Client({ name: 'team-approval-ai', version: '1.0.0' }, { capabilities: {} });
+    await agent.connect(new SSEClientTransport(new URL(`${gwA.mcpUrl}/sse`)));
+    try {
+      await until('the payment mandate is live for the AI', async () => (/charge@/.test((await callTool(agent, 'list-authorizations', {})).text) ? true : undefined), 60_000, 1_000);
+      // within the cap: no approval
+      const small = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Small invoice', content: 'x', tags: tagsOf(3) });
+      expect(small.isError, small.text).toBe(false);
+      expect(small.text).not.toMatch(/Proposal ID/);
+      // above the cap: waits
+      const big = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Big invoice', content: 'x', tags: tagsOf(12) });
+      const proposalId = /Proposal ID: (\S+?)\./.exec(big.text)?.[1];
+      expect(proposalId, big.text).toBeTruthy();
+      expect(await recordTitles(gwA.dataDir)).not.toContain('Big invoice');
+      const ticketsBefore = (await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n as number;
+
+      T('6 ai small + big proposed');
+      // the colleague approves on THEIR gateway page
+      await goInPage(pageB, '/approvals');
+      const card = await openCard(pageB, proposalId!);
+      await expect(card.getByTestId('btn-reject')).toBeEnabled({ timeout: 30_000 });
+      await shotB('5-the-card-of-the-owners-action');
+      await giveCheck(card);
+      await card.getByTestId('btn-approve').click();
+      await until('the colleague\'s decision was counted and the action ran', async () => ((await recordTitles(gwA.dataDir)).includes('Big invoice') ? true : undefined), 120_000, 1_000);
+      await shotB('6-approved');
+      const ticketsAfter = (await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n as number;
+      expect(ticketsAfter, 'one more ticket, issued after the approval').toBe(ticketsBefore + 1);
+      expect((await recordTitles(gwA.dataDir)).filter((t) => t === 'Big invoice'), 'it ran once').toHaveLength(1);
+      const status = await callTool(agent, 'check-pending-commitments', { proposal_id: proposalId });
+      expect(status.text).not.toMatch(/awaiting|pending approval/i);
+
+      T('6 colleague approved and ran');
+      // ── 7. The owner cannot approve her own action as a colleague ───────────────────
+      await setTeam([alice.userId, bob.userId]);
+      const own = await call(gwA, 'POST', '/api/mandate/prepare', { ...REQUEST, title: 'Supplier payments (two approvers)' });
+      expect(own.json.blocked, `the owner may name herself next to a colleague: ${showRes(own)}`).toBeFalsy();
+      const own2 = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REQUEST, title: 'Supplier payments (two approvers)', planHash: own.json.planHash }));
+      expect(own2.status, showRes(own2)).toBe(200);
+      await until('the second mandate is live', async () => ((await callTool(agent, 'list-authorizations', {})).text.match(/charge@/g)?.length ?? 0) >= 2 ? true : undefined, 60_000, 1_000);
+      const again = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Second big invoice', content: 'x', tags: tagsOf(15) });
+      const second = /Proposal ID: (\S+?)\./.exec(again.text)?.[1];
+      expect(second, again.text).toBeTruthy();
+      T('7 second mandate live and proposal');
+      // The owner's own gateway page does not offer her own action to her as an approver; the Authority Server, asked directly in her
+      // name, refuses her decision (the proposer never counts); nothing ran.
+      const mineList = await call(gwA, 'GET', '/api/proposals?approver=me');
+      expect(JSON.stringify(mineList.json), 'the proposer is not offered her own action').not.toContain(second!);
+      await goInPage(pageA, '/approvals');
+      await pageA.waitForTimeout(2_000);
+      await expect(pageA.locator(`[data-testid="approval-row"][data-proposal-id="${second}"]`)).toHaveCount(0);
+      await shotA('6-owner-own-action-not-offered');
+      const asked = await http(stack.asUrl, 'POST', `/api/proposals/${second}/approve`, { apiKey: alice.apiKey, body: { domain: 'owner' } });
+      expect(asked.status, `the proposer's own approval is refused: ${show(asked)}`).toBeGreaterThanOrEqual(400);
+      expect(asked.status).toBeLessThan(500);
+      expect(await recordTitles(gwA.dataDir), 'the proposer\'s own approval never ran the action').not.toContain('Second big invoice');
+      // the colleague still can
+      await goInPage(pageB, '/approvals');
+      const seen = await call(gwB, 'GET', '/api/proposals?approver=me');
+      T(`bob's list: ${JSON.stringify((seen.json?.proposals ?? seen.json ?? []).map?.((x: { id: string; status?: string }) => `${x.id}:${x.status}`))} wants ${second}`);
+      // The earlier card stays open on the colleague's page showing its result; a fresh load of the page starts with what waits now.
+      await pageB.goto(`${gwB.url}/approvals`);
+      if (await pageB.locator('#unlock-password').isVisible({ timeout: 3_000 }).catch(() => false)) {
+        await pageB.locator('#unlock-password').fill(PASSWORD);
+        await pageB.locator('#unlock-password').press('Enter');
+      }
+      const card2 = await openCard(pageB, second!);
+      await giveCheck(card2);
+      await card2.getByTestId('btn-approve').click();
+      await until('the second action ran after the colleague approved', async () => ((await recordTitles(gwA.dataDir)).includes('Second big invoice') ? true : undefined), 120_000, 1_000);
+    } finally {
+      await agent.close().catch(() => undefined);
+    }
+  } finally {
+    await pageA.context().close().catch(() => undefined);
+    await pageB.context().close().catch(() => undefined);
+  }
+});
