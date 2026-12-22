@@ -36,6 +36,7 @@ import { GatewayClient } from '../../src/helpers/gateway-client';
 import { e2ePort } from '../../src/helpers/ports';
 import { buildEntry, entryHash, rootKeyFromRecoveryCode, signEntry, verifyChain, type ChainEntry } from '@humanagencyp/hap-core/device-keys';
 import { assertion, newPhone, type Phone } from '../../src/helpers/phone-passkey';
+import { waitForPanelStill } from '../../src/helpers/gateway-ui';
 import { codeOf, connectDb, enrolmentCode, http, newPerson, show, stackFromEnv, until, type PhoneStack, type Person } from '../../src/helpers/phone-app';
 
 const helper = process.env.HAP_E2E_HELPER_APP;
@@ -153,27 +154,41 @@ async function openPage(page: Page, gw: Gw): Promise<void> {
   await page.locator('#unlock-password').press('Enter');
   await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
 }
-/** The card of one proposal, opened from the approvals list (the panel may slide over the list; the hidden copy is skipped). */
+/**
+ * The card of one proposal, opened from the approvals list and STILL THERE: the panel opens by itself on a page load and slides away
+ * when the route changes, so a card seen once may be gone a moment later (it was: the click on "Approve" waited for a card that had
+ * left). Only a card that is there twice, with the panel standing still in between, is returned.
+ */
 async function openCard(page: Page, id: string) {
   const card = page.locator(`[data-testid="approval-card"][data-proposal-id="${id}"]`).filter({ visible: true });
-  for (let k = 0; k < 20 && !(await card.isVisible({ timeout: 2_000 }).catch(() => false)); k++) {
-    const next = page.getByTestId('approval-next');
-    if (await next.isVisible().catch(() => false)) {
-      if (await next.isEnabled().catch(() => false)) { await next.click({ timeout: 5_000 }).catch(() => undefined); continue; }
-      await page.getByTestId('approval-later').click({ timeout: 5_000 }).catch(() => undefined);
+  const end = Date.now() + 90_000;
+  let lastNav = 0;
+  while (Date.now() < end) {
+    await waitForPanelStill(page);
+    if (await card.isVisible().catch(() => false)) {
+      await page.waitForTimeout(800);
+      await waitForPanelStill(page);
+      if (await card.isVisible().catch(() => false)) return card;
+      continue;
     }
-    await goInPage(page, '/approvals');
-    await page.waitForTimeout(1_500);
-    const row = page.locator(`[data-testid="approval-row"][data-proposal-id="${id}"] button`).first();
-    if (!(await card.isVisible().catch(() => false)) && (await row.isVisible({ timeout: 3_000 }).catch(() => false))) await row.click({ timeout: 5_000 }).catch(() => undefined);
+    const head = page.locator(`[data-testid="approval-row"][data-proposal-id="${id}"] .appr-item-head`);
+    const strip = page.getByTestId('approval-strip-open');
+    const next = page.getByTestId('approval-next');
+    if (await head.count()) await head.first().click({ timeout: 5_000 }).catch(() => undefined);
+    else if (await strip.isVisible().catch(() => false)) await strip.click({ timeout: 5_000 }).catch(() => undefined);
+    else if ((await next.isVisible().catch(() => false)) && (await next.isEnabled().catch(() => false))) await next.click({ timeout: 5_000 }).catch(() => undefined);
+    else if (Date.now() - lastNav > 10_000) { lastNav = Date.now(); await goInPage(page, '/approvals'); }   // not on every turn: the list loads while we wait
+    await page.waitForTimeout(700);
   }
-  await expect(card).toBeVisible({ timeout: 30_000 });
-  return card;
+  throw new Error(`the card of ${id} did not stay on the page`);
 }
 /** After a page load: the unlock screen shows (a moment later), the password opens it; if the page is open already nothing is done. */
 async function unlockIfAsked(page: Page, path: string): Promise<void> {
   const field = page.locator('#unlock-password');
-  if (await field.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false)) {
+  // Whichever shows first decides: the unlock screen (a moment after the load) or the page itself. Never a fixed wait, never a check
+  // that does not wait (that one raced the unlock screen and left the page on it).
+  await Promise.race([field.waitFor({ state: 'visible', timeout: 30_000 }), page.locator('.page-title').first().waitFor({ state: 'visible', timeout: 30_000 })]).catch(() => undefined);
+  if (await field.isVisible()) {
     await field.fill(PASSWORD);
     await field.press('Enter');
     await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });   // the unlock lands on the dashboard
@@ -468,10 +483,7 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       T(`bob's list: ${JSON.stringify((seen.json?.proposals ?? seen.json ?? []).map?.((x: { id: string; status?: string }) => `${x.id}:${x.status}`))} wants ${second}`);
       // The earlier card stays open on the colleague's page showing its result; a fresh load of the page starts with what waits now.
       await pageB.goto(`${gwB.url}/approvals`);
-      if (await pageB.locator('#unlock-password').isVisible({ timeout: 3_000 }).catch(() => false)) {
-        await pageB.locator('#unlock-password').fill(PASSWORD);
-        await pageB.locator('#unlock-password').press('Enter');
-      }
+      await unlockIfAsked(pageB, '/approvals');
       const card2 = await openCard(pageB, second!);
       await giveCheck(card2);
       await card2.getByTestId('btn-approve').click();
