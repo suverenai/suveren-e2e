@@ -338,10 +338,12 @@ test('a colleague removed from the signed member list no longer counts at the ow
       const agent2 = new Client({ name: 'team-approval-p4-ai-2', version: '1.0.0' }, { capabilities: {} });
       await agent2.connect(new SSEClientTransport(new URL(`${gwA.mcpUrl}/sse`)));
       try {
+        let lastText = '';
         const reason = await until('the owner\'s gateway names the member list as the reason', async () => {
           const s = await callTool(agent2, 'check-pending-commitments', { proposal_id: secondId });
+          if (s.text !== lastText) { lastText = s.text; console.error(`[P4] check-pending-commitments says: ${s.text.slice(0, 600)}`); }
           return /member list/i.test(s.text) ? s.text : undefined;
-        }, 120_000, 3_000);
+        }, 120_000, 3_000).catch((e) => { throw new Error(`${(e as Error).message}; last answer: ${lastText.slice(0, 600)}`); });
         expect(reason).toMatch(/member list/i);
         await new Promise((r) => setTimeout(r, 5_000));
         expect(await recordTitles(gwA.dataDir), 'the removed colleague\'s approval did not run the action').not.toContain('Invoice after removal');
