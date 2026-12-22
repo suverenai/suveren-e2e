@@ -59,8 +59,8 @@ const CAN_SUDO = process.platform === 'linux' && typeof process.getuid === 'func
   && sudo('true').status === 0 && spawnSync('test', ['-e', ETC]).status !== 0;
 if (!CAN_SUDO) console.error('[policy-untrusted-notice] SKIPPED: needs Linux, a non-root user with passwordless sudo, and no /etc/suveren already there (a CI runner).');
 
-/** The sentence the AI gets (gateway: unavailableCompanyConnectorsNotice). */
-const AI_SENTENCE = "The company's own connectors are not available. The company's IT has to fix that; nothing the person can do here helps.";
+/** The sentence the AI gets (gateway: unavailableCompanyConnectorsNotice; since 0.57.1, #351: AI_ALL_SWITCHED_OFF). */
+const AI_SENTENCE = "The company's own connectors are switched off by the company's IT. Tell the person that IT has to fix it.";
 /** The page's words, decided by the owner (gateway apps/ui/src/lib/policy-notice-texts.ts, text round 0.57, N-11 option A). */
 const PAGE = {
   heading: 'Not loaded',
