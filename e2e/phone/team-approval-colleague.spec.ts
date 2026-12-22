@@ -271,6 +271,8 @@ test('an existing team: the admin starts the list, a colleague is added, the col
     await openPage(pageA, gwA);
     await goInPage(pageA, '/team');
     await expect(pageA.getByTestId('list-start')).toBeVisible({ timeout: 30_000 });
+    await expect(pageA.getByTestId('list-start-name'), 'the name the list will carry is shown before it is signed').toContainText(alice.name);
+    await expect(pageA.getByText(/You are now acting in team context/), 'the toast does not stay over the start step').toHaveCount(0, { timeout: 10_000 });
     await shotA('1-start-the-list');
     await giveCheck(pageA.getByTestId('list-start'));
     await pageA.getByTestId('list-start-sign').click();
