@@ -34,6 +34,8 @@ import { join } from 'node:path';
 import { ProcessManager } from '../../src/helpers/process-manager';
 import { GW_DIR, PROFILES_DIR, RECORDS_INTEGRATION, newSecret, recordTitles, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
 import { GatewayClient } from '../../src/helpers/gateway-client';
+import { buildEntry, entryHash, rootKeyFromRecoveryCode, signEntry, verifyChain, type ChainEntry } from '@humanagencyp/hap-core/device-keys';
+import { assertion, newPhone, type Phone } from '../../src/helpers/phone-passkey';
 import { e2ePort } from '../../src/helpers/ports';
 import { codeOf, connectDb, enrolmentCode, http, newPerson, show, stackFromEnv, until, type PhoneStack, type Person } from '../../src/helpers/phone-app';
 
@@ -114,13 +116,31 @@ async function call(gw: Gw, method: 'GET' | 'POST', path: string, body?: unknown
 /** The password goes in the body where the check key is the password; a Touch ID computer needs none. */
 const withCheck = <T extends object>(body: T): T & { password?: string } => (MODE === 'password' ? { ...body, password: PASSWORD } : body);
 
-async function setUp(gw: Gw, p: Person): Promise<string> {
+async function setUp(gw: Gw, p: Person): Promise<{ rootDid: string; recoveryCode: string }> {
   const start = await call(gw, 'POST', '/auth/device/setup/start', withCheck({ label: 'Office computer', checkKey: true }));
   expect(start.status, showRes(start)).toBe(200);
   const fin = await call(gw, 'POST', '/auth/device/setup/finish', { setupId: start.json.setupId, enrolmentCode: await enrolmentCode(stack, db, p) });
   expect(fin.status, showRes(fin)).toBe(200);
   expect(fin.json.signedIn, showRes(fin)).toBe(true);
-  return start.json.rootDid as string;
+  return { rootDid: start.json.rootDid as string, recoveryCode: start.json.recoveryCode as string };
+}
+
+/** A second device joins the person's chain by a root-signed `add` (a seam, as the colleague spec does): the admin keeps two devices that can sign before she starts the list. */
+async function admitSecondDevice(p: Person, recoveryCode: string, phone: Phone): Promise<void> {
+  const root = await rootKeyFromRecoveryCode(recoveryCode);
+  const entries = (await db.query(`select entry from device_chain_entries where user_id = $1 order by seq`, [p.userId])).rows.map((x: { entry: ChainEntry }) => x.entry);
+  const state = await verifyChain({ expectedRootDid: root.did, entries });
+  const e = buildEntry({ root_did: root.did, seq: state.head.seq + 1, prev: state.head.hash, op: 'add', created_at: Math.floor(Date.now() / 1000), signer: 'root', device: phone.record });
+  const h = await entryHash(e);
+  e.sigs = [await signEntry(e, 'root', root.privateSeed), await signEntry(e, phone.record.key_id, phone.seed)];
+  e.checks = [{ by: phone.record.key_id, check: await assertion(phone, h) }];
+  await verifyChain({ expectedRootDid: root.did, entries: [...entries, e] });
+  const d = e.device!;
+  await db.query(`insert into device_chain_entries (user_id, seq, entry_hash, entry, stored_at) values ($1, $2, $3, $4::jsonb, $5)`, [p.userId, e.seq, h, JSON.stringify(e), Math.floor(Date.now() / 1000)]);
+  await db.query(
+    `insert into devices (key_id, user_id, sign_pub, read_pub, kind, label, "check", added_seq, removed_seq) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, null)`,
+    [d.key_id, p.userId, d.sign_pub, d.read_pub, d.kind, d.label, d.check ? JSON.stringify(d.check) : null, e.seq],
+  );
 }
 
 // ─── The page in a browser ───────────────────────────────────────────────────────
@@ -242,7 +262,7 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
   const gwA = await newGateway(alice, 'tl-alice');
   const gwB = await newGateway(bob, 'tl-bob');
   const gwC = await newGateway(carol, 'tl-carol');
-  await setUp(gwA, alice);
+  const aliceSetup = await setUp(gwA, alice);
   await setUp(gwB, bob);
   await setUp(gwC, carol);
 
@@ -258,6 +278,7 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(ok.status, show(ok)).toBe(200);
   }
   for (const g of [gwA, gwB, gwC]) expect((await call(g, 'POST', '/resync-gates')).status).toBe(200);
+  await admitSecondDevice(alice, aliceSetup.recoveryCode, await newPhone(stack.appUrl));
   const started = await call(gwA, 'POST', `/api/team-join/admin/${teamId}/start`, withCheck({}));
   expect(started.status, showRes(started)).toBe(200);
   expect(await addToList(gwA, gwB, teamId, bob)).toBe(2);
@@ -537,7 +558,7 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(adminView.status, showRes(adminView)).toBe(200);
     expect((adminView.json.existing as Array<{ userId: string }>).map((e) => e.userId), 'the admin sees Ben as a member the list does not name').toContain(bob.userId);
     // Ben compared this admin's code a few minutes ago (his gateway remembers a match for 30 minutes): then the page goes straight to the touch.
-    if (await member.getByTestId('join-typed').isVisible({ timeout: 3_000 }).catch(() => false)) {
+    if (await member.getByTestId('join-typed').waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false)) {
       await member.getByTestId('join-typed').fill(adminView.json.yourCode as string);
       await member.getByTestId('join-check').click();
     }
