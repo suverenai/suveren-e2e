@@ -451,7 +451,7 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     // The owner gives the mandate again, naming the people who are in the team now (the Authority Server's eligible approvers leave out Ben).
     const ended = await call(gwA, 'POST', '/api/mandate/revoke', withCheck({ authorizationId }));
     expect(ended.status, showRes(ended)).toBeLessThan(300);
-    await setTeam([bob.userId, carol.userId]);
+    await setTeam([carol.userId]);   // Ben is out: the settings no longer accept him (below)
     const REQUEST2 = { ...REQUEST, title: 'Supplier payments (given again)' };
     const prep2 = await call(gwA, 'POST', '/api/mandate/prepare', REQUEST2);
     expect(prep2.status, showRes(prep2)).toBe(200);
@@ -514,16 +514,13 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(await receipts(), 'no ticket on a leaver\'s decision').toBe(ticketsBefore2);
     expect((await proposalRow(p2b)).status).not.toBe('executed');
 
-    // A mandate naming Cora is not signed: the Authority Server's eligible approvers leave out a person who left (it was the gap of the first version).
-    await setTeam([carol.userId]);
-    const title3 = 'Supplier payments (Cora)';
-    const named = await call(gwA, 'POST', '/api/mandate/prepare', { ...REQUEST, title: title3 });
-    T(`3 prepare naming Cora after her leave: ${showRes(named).slice(0, 240)}`);
-    if (!named.json?.blocked) {
-      const signAttempt = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REQUEST, title: title3, planHash: named.json.planHash }));
-      T(`3 sign naming Cora after her leave: ${showRes(signAttempt).slice(0, 300)}`);
-      expect(signAttempt.status, `no mandate is signed that names someone who left: ${showRes(signAttempt).slice(0, 300)}`).toBeGreaterThanOrEqual(400);
-    }
+    // The team's settings no longer accept someone who left as an approver, so no mandate can name her.
+    const putCora = await http(stack.asUrl, 'PUT', `/api/groups/${teamId}/profile-config/${encodeURIComponent(charge)}`, {
+      apiKey: alice.apiKey, body: { grantors: [alice.userId], approvers: [carol.userId], approvals: 1, caps: { amount_max: { value: 5, kind: 'approval' } } },
+    });
+    expect(putCora.status, show(putCora)).toBe(400);
+    expect(putCora.json?.code, show(putCora)).toBe('APPROVER_NOT_MEMBER');
+    await setTeam([alice.userId]);
     // Cora's own decision on an action that still waited for her is refused by the Authority Server.
     const prop3 = await http(stack.asUrl, 'GET', `/api/proposals/${p3}`, { apiKey: alice.apiKey });
     const fp3 = (prop3.json?.proposal?.contentHash ?? prop3.json?.contentHash) as string | undefined;
@@ -551,9 +548,10 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
 
     T('3 leave checked');
     // ── 4. RE-ADDING Ben ──────────────────────────────────────────────────────────────
-    await setTeam([bob.userId]);
-    const stillOut = await call(gwA, 'POST', '/api/mandate/prepare', { ...REQUEST, title: 'Supplier payments (Ben again)' });
-    expect(stillOut.json.blocked?.code, `Ben is out until a new list names him: ${showRes(stillOut).slice(0, 300)}`).toBeTruthy();
+    const putBen = await http(stack.asUrl, 'PUT', `/api/groups/${teamId}/profile-config/${encodeURIComponent(charge)}`, {
+      apiKey: alice.apiKey, body: { grantors: [alice.userId], approvers: [bob.userId], approvals: 1, caps: { amount_max: { value: 5, kind: 'approval' } } },
+    });
+    expect(putBen.status, `Ben cannot be named an approver while he is out: ${show(putBen)}`).toBe(400);
     // The admin cannot reactivate Ben in the dashboard: that would undo a signed removal without a signature.
     const react = await http(stack.asUrl, 'POST', `/api/groups/${teamId}/members/${bob.userId}/reactivate`, { apiKey: alice.apiKey });
     expect(react.status, show(react)).toBe(409);
@@ -591,6 +589,7 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(added2.status, showRes(added2)).toBe(200);
     expect(memberStatusOf(await db.query(`select status from group_members where group_id = $1 and user_id = $2`, [teamId, bob.userId])), 'the signed list made him a member again').toBe('active');
     expect(await versions(), 'Ben is back only through a new list the admin signed').toEqual([1, 2, 3, 4, 5, 6]);
+    await setTeam([bob.userId]);
     const again = await call(gwA, 'POST', '/api/mandate/prepare', { ...REQUEST, title: 'Supplier payments (Ben again)' });
     expect(again.json.blocked, `Ben is an approver again: ${showRes(again).slice(0, 300)}`).toBeFalsy();
     T('4 re-added');
