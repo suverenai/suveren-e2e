@@ -11,11 +11,11 @@
  *      and no ticket is issued (the Authority Server no longer counts Ben at the ticket); the Authority Server refuses Ben's later decision;
  *      a new action above the cap is refused at filing (the mandate still names Ben; the owner gives it again).
  *   3. LEAVE. Cora does the same with her own signed leave on her Team page (no touch, no admin). Her approval does not run the action either.
- *      Inside the refresh window the owner's gateway still lists her (and the Authority Server still signs a mandate that names her: reported
- *      as a gap); after the gateway's own refresh her leave counts before the admin signed anything. The admin's gateway offers "Cora left"
+ *      No mandate naming her is signed (the Authority Server's eligible approvers leave out a person who left); after the owner's gateway
+ *      refreshes, her leave counts before the admin signed anything. The admin's gateway offers "Cora left"
  *      and signs the removal.
- *   4. RE-ADD. The admin reactivates Ben in the dashboard (allowed once the list no longer names him): that restores the Authority Server's
- *      membership but NOT trust. Ben's own gateway, after its refresh, says he is not on the list; he signs a NEW anchor (the old one is
+ *   4. RE-ADD. The admin cannot reactivate Ben in the dashboard (409 LIST_REQUIRED: it would undo a signed removal without a signature). Ben asks
+ *      to join again; membership comes back only through a list the admin signs, and trust with it. Ben's own gateway, after its refresh, says he is not on the list; he signs a NEW anchor (the old one is
  *      spent); the admin signs a new list; only then is he an approver again.
  *
  * Seams: the owner's MCP server is stopped and started (the AI cannot run an approved action while it is down); after the restart the owner
@@ -246,6 +246,7 @@ async function addToList(gwAdmin: Gw, gwMember: Gw, teamId: string, member: Pers
   return added.json.version as number;
 }
 
+const memberStatusOf = (r: { rows: Array<{ status: string | null }> }): string => r.rows[0]?.status ?? 'active';
 const proposalIdOf = (text: string): string => {
   const id = /Proposal ID: (\S+?)\./.exec(text)?.[1];
   expect(id, text).toBeTruthy();
@@ -304,7 +305,7 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
   expect(prepared.json.blocked, showRes(prepared)).toBeFalsy();
   const signed = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REQUEST, planHash: prepared.json.planHash }));
   expect(signed.status, showRes(signed)).toBe(200);
-  const authorizationId = signed.json.authorizationId as string;
+  let authorizationId = signed.json.authorizationId as string;
   const internal = new GatewayClient(gwA.mcpUrl, gwA.stack.secret);
   await internal.addIntegration(PAYMENTS_INTEGRATION as Parameters<GatewayClient['addIntegration']>[0]);
   await internal.waitForIntegration('payments');
@@ -348,18 +349,29 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     page.on('response', async (r) => { if (r.status() >= 400 && !/profile-config/.test(r.url())) console.error(`[HTTP ${r.status()}] ${r.url().replace(/^https?:\/\/[^/]+/, '')} ${(await r.text().catch(() => '')).slice(0, 300)}`); });
     // The card is drawn again whenever the list refreshes: find it again and press once the button is on.
     let pressed = false;
+    let cardMissing = false;
     for (let attempt = 0; attempt < 6 && !pressed; attempt++) {
       try {
+        // After the first try (a card of an earlier action may stay open on the page, showing its result): a fresh load of the page.
+        if (attempt > 0 && cardMissing) {
+          await page.goto(`${new URL(page.url()).origin}/approvals`);
+          const field = page.locator('#unlock-password');
+          if (await field.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false)) {
+            await field.fill(PASSWORD);
+            await field.press('Enter');
+            await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 60_000 });
+          }
+        }
         await goInPage(page, '/approvals');
         const card = await openCard(page, proposalId);
         await giveCheck(card);   // in password mode the button is on only once the unlock password is typed
         await expect(card.getByTestId('btn-approve')).toBeEnabled({ timeout: 20_000 });
         await card.getByTestId('btn-approve').click({ timeout: 10_000 });
         pressed = true;
-      } catch (e) { console.error(`[approve attempt ${attempt}] ${String(e).slice(0, 160)}`); }
+      } catch (e) { cardMissing = /approval-card/.test(String(e)); console.error(`[approve attempt ${attempt}] ${String(e).slice(0, 160)}`); }
     }
     expect(pressed, 'the approve button was pressed').toBe(true);
-    await until(`proposal ${proposalId} is approved at the Authority Server`, async () => ((await proposalRow(proposalId)).status === 'committed' ? true : undefined), 90_000, 1_000);
+    await until(`proposal ${proposalId} is approved at the Authority Server`, async () => (['committed', 'executed'].includes((await proposalRow(proposalId)).status) ? true : undefined), 90_000, 1_000);
   };
 
   try {
@@ -389,8 +401,6 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     const p1 = proposalIdOf(big1.text);
     const big1b = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice two', content: 'x', tags: tagsOf(13) });
     const p2 = proposalIdOf(big1b.text);
-    const big1c = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice three', content: 'x', tags: tagsOf(15) });
-    const p3 = proposalIdOf(big1c.text);
     // Each colleague's gateway verifies the team's list itself before it decides (the Team page does the same when it is opened).
     for (const g of [gwB, gwC]) expect((await call(g, 'GET', '/api/mandate/team-trust?refresh=1')).json.state).toBe('verified');
     await ownerMcpDown();
@@ -416,14 +426,14 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(benNow.disabled_by, 'removed by the admin').toBe(alice.userId);
 
     await ownerMcpUp();
-    // The approved action does not run: the Authority Server no longer counts Ben's decision at the ticket (and the owner's gateway
-    // checks the list again before it runs; whichever stops it, nothing ran and no ticket was issued).
+    // The approved action does not run: the Authority Server no longer counts Ben's decision at the ticket. It does NOT close the action for
+    // good: Cora can still decide it, so the proposal falls back to waiting (Ben's approval taken back) and nothing ran.
     await new Promise((r) => setTimeout(r, 20_000));
     expect(await recordTitles(gwA.dataDir), 'the action approved by a removed colleague did not run').not.toContain('Invoice one');
     expect(await receipts(), 'no ticket was issued on the removed colleague\'s decision').toBe(ticketsBefore);
     const after = await proposalRow(p1);
-    T(`2 after restart: proposal ${after.status} ${JSON.stringify(after.execution_result)?.slice(0, 200)}`);
-    expect(after.status, 'the proposal never reached "executed"').not.toBe('executed');
+    T(`2 after restart: proposal ${after.status} approved_by ${JSON.stringify(Object.keys(after.approved_by ?? {}))}`);
+    expect(after.status, 'closed, not run: the removed colleague\'s approval no longer counts and the owner\'s gateway asks again').toBe('refused');
     // Ben's later decision is refused by the Authority Server; his own page no longer offers the action.
     const prop2 = await http(stack.asUrl, 'GET', `/api/proposals/${p2}`, { apiKey: carol.apiKey });
     const fp2 = (prop2.json?.proposal?.contentHash ?? prop2.json?.contentHash) as string | undefined;
@@ -436,8 +446,31 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     // A NEW action above the cap is not even filed: the mandate still names Ben as a decider, the team no longer does. The owner gives the mandate again.
     const big3 = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice four', content: 'x', tags: tagsOf(14) });
     T(`2 a new big action after the removal: ${big3.text.slice(0, 260)}`);
-    expect(big3.text, 'the new action waits for nobody: it is refused with the reason').toMatch(/approver list differs|above_cap_approvers/);
+    expect(big3.text, 'the new action is refused with the reason').toMatch(/no longer the team's approvers|approver list differs|above_cap_approvers/);
     expect(big3.text).not.toMatch(/Proposal ID/);
+    // The owner gives the mandate again, naming the people who are in the team now (the Authority Server's eligible approvers leave out Ben).
+    const ended = await call(gwA, 'POST', '/api/mandate/revoke', withCheck({ authorizationId }));
+    expect(ended.status, showRes(ended)).toBeLessThan(300);
+    await setTeam([bob.userId, carol.userId]);
+    const REQUEST2 = { ...REQUEST, title: 'Supplier payments (given again)' };
+    const prep2 = await call(gwA, 'POST', '/api/mandate/prepare', REQUEST2);
+    expect(prep2.status, showRes(prep2)).toBe(200);
+    expect(prep2.json.blocked, `a removed approver does not block the area: ${showRes(prep2).slice(0, 300)}`).toBeFalsy();
+    const sign2 = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REQUEST2, planHash: prep2.json.planHash }));
+    expect(sign2.status, showRes(sign2)).toBe(200);
+    authorizationId = sign2.json.authorizationId as string;
+    await until('the new mandate is live for the AI', async () => (/Supplier payments \(given again\)|charge@/.test((await callTool(agent!, 'list-authorizations', {})).text) ? true : undefined), 60_000, 1_000);
+    const reAsk = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice one', content: 'x', tags: tagsOf(12) });
+    const pAgain = proposalIdOf(reAsk.text);
+    const base2 = await receipts();
+    await approveOnPage((await openPage(pageC, gwC), pageC), pAgain);
+    await until('the action ran on the remaining colleague\'s approval', async () => ((await recordTitles(gwA.dataDir)).includes('Invoice one') ? true : undefined), 120_000, 1_000);
+    expect(await receipts(), 'one ticket, after Cora\'s approval').toBe(base2 + 1);
+    expect((await recordTitles(gwA.dataDir)).filter((t) => t === 'Invoice one'), 'it ran once').toHaveLength(1);
+    const big4 = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice two', content: 'x', tags: tagsOf(13) });
+    const p2b = proposalIdOf(big4.text);
+    const big5 = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice three', content: 'x', tags: tagsOf(15) });
+    const p3 = proposalIdOf(big5.text);
     // Ben's page (open and unlocked): the person comes back to the tab, the page asks again which team Ben is in, and shows the Team page.
     await pageB.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await pageB.waitForTimeout(2_000);
@@ -450,14 +483,15 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     const benRevoked = await db.query(`select count(*)::int as n from authorizations a where a.created_by = $1 and a.group_id = $2`, [bob.userId, teamId]);
     expect(benRevoked.rows[0].n, 'Ben owned no team mandate').toBe(0);
     await pageAs.goto(`${stack.asUrl}/dashboard/groups/${teamId}`);
-    await expect(pageAs.getByRole('button', { name: 'Reactivate' }).first(), 'a removed person can be reactivated in the dashboard (the legacy route, once the list does not name them)').toBeVisible({ timeout: 30_000 });
+    await expect(pageAs.getByTestId('member-rejoin-note').first(), 'a removed person has no Reactivate button: they are added again only by a signed list').toBeVisible({ timeout: 30_000 });
+    await expect(pageAs.getByRole('button', { name: 'Reactivate' })).toHaveCount(0);
     await shotD('2-ben-removed');
 
     T('2 removal checked');
     // ── 3. LEAVE of Cora ──────────────────────────────────────────────────────────────
     // Cora approves p2 while the owner's gateway is down, then leaves by herself.
     await ownerMcpDown();
-    await approveOnPage((await openPage(pageC, gwC), pageC), p2);
+    await approveOnPage(pageC, p2b);
     const ticketsBefore2 = await receipts();
     await goInPage(pageC, '/team');
     await pageC.locator('summary', { hasText: 'Leave team' }).click();
@@ -478,23 +512,18 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     await new Promise((r) => setTimeout(r, 20_000));
     expect(await recordTitles(gwA.dataDir), 'the action approved by a colleague who then left did not run').not.toContain('Invoice two');
     expect(await receipts(), 'no ticket on a leaver\'s decision').toBe(ticketsBefore2);
-    expect((await proposalRow(p2)).status).not.toBe('executed');
+    expect((await proposalRow(p2b)).status).not.toBe('executed');
 
-    // THE WINDOW, as it is today: Anna's gateway verified the list a minute ago and asks again only after 5 minutes, so right after the
-    // leave it still names Cora as an approver it could offer. (The Authority Server refuses what follows: below.)
+    // A mandate naming Cora is not signed: the Authority Server's eligible approvers leave out a person who left (it was the gap of the first version).
     await setTeam([carol.userId]);
     const title3 = 'Supplier payments (Cora)';
     const named = await call(gwA, 'POST', '/api/mandate/prepare', { ...REQUEST, title: title3 });
-    T(`3 prepare naming Cora right after her leave: ${showRes(named).slice(0, 200)}`);
-    expect(named.json?.blocked, `inside the refresh time this gateway still lists Cora: ${showRes(named).slice(0, 200)}`).toBeFalsy();
-    const signAttempt = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REQUEST, title: title3, planHash: named.json.planHash }));
-    T(`3 sign naming Cora right after her leave: ${showRes(signAttempt).slice(0, 300)}`);
-    // KNOWN GAP (reported, not hidden): inside the window the Authority Server signs a mandate that names someone who left (its list of
-    // eligible approvers is the team's settings, which do not drop a person who left). It gives that person no power: every action under it
-    // is refused when it is filed (the approver list the Authority Server derives no longer matches the signed one), and the Authority
-    // Server refuses her decisions (below). The mandate is ended again here so the AI is not left with two.
-    T(`3 signAttempt status ${signAttempt.status}`);
-    if (signAttempt.status === 200) expect((await call(gwA, 'POST', '/api/mandate/revoke', { authorizationId: signAttempt.json.authorizationId })).status).toBeLessThan(300);
+    T(`3 prepare naming Cora after her leave: ${showRes(named).slice(0, 240)}`);
+    if (!named.json?.blocked) {
+      const signAttempt = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REQUEST, title: title3, planHash: named.json.planHash }));
+      T(`3 sign naming Cora after her leave: ${showRes(signAttempt).slice(0, 300)}`);
+      expect(signAttempt.status, `no mandate is signed that names someone who left: ${showRes(signAttempt).slice(0, 300)}`).toBeGreaterThanOrEqual(400);
+    }
     // Cora's own decision on an action that still waited for her is refused by the Authority Server.
     const prop3 = await http(stack.asUrl, 'GET', `/api/proposals/${p3}`, { apiKey: alice.apiKey });
     const fp3 = (prop3.json?.proposal?.contentHash ?? prop3.json?.contentHash) as string | undefined;
@@ -502,14 +531,11 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     const coraTries = await http(stack.asUrl, 'POST', `/api/proposals/${p3}/approve`, { apiKey: carol.apiKey, body: { domain: 'owner', proposalContentHash: fp3 } });
     expect(coraTries.status, show(coraTries)).toBeGreaterThanOrEqual(400);
     expect(codeOf(coraTries), show(coraTries)).toBe('DECIDER_INVALID');
-    // The page's own refresh (or the 5 minutes) brings the leave in: the leave counts before the admin signed anything.
+    // The gateway's own refresh brings the leave in: it counts before the admin signed anything.
     const fresh = await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1');
     expect(fresh.json.state, showRes(fresh)).toBe('verified');
     expect(JSON.stringify(fresh.json.members), 'Cora\'s own leave takes her off Anna\'s honoured list').not.toContain(carol.name);
-    const blocked = await call(gwA, 'POST', '/api/mandate/prepare', { ...REQUEST, title: title3 });
-    expect(blocked.json?.blocked?.code, showRes(blocked).slice(0, 300)).toBe('approver_not_in_team_list');
 
-    // The admin's page offers the removal of Cora and signs it (version 5).
     // The admin's gateway offers the removal of Cora and signs it (version 5). (The admin's browser window cannot be unlocked again after the MCP
     // server's restart and the owner's unlock over the API, see the pull request; this is driven through the routes the page uses.)
     const offered = await call(gwA, 'GET', `/api/team-changes/${teamId}`);
@@ -528,54 +554,42 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     await setTeam([bob.userId]);
     const stillOut = await call(gwA, 'POST', '/api/mandate/prepare', { ...REQUEST, title: 'Supplier payments (Ben again)' });
     expect(stillOut.json.blocked?.code, `Ben is out until a new list names him: ${showRes(stillOut).slice(0, 300)}`).toBeTruthy();
-    // The admin reactivates Ben in the dashboard (the legacy route works now): the Authority Server counts him a member again, no more.
+    // The admin cannot reactivate Ben in the dashboard: that would undo a signed removal without a signature.
     const react = await http(stack.asUrl, 'POST', `/api/groups/${teamId}/members/${bob.userId}/reactivate`, { apiKey: alice.apiKey });
-    expect(react.status, show(react)).toBe(200);
-    expect(await call(gwA, 'POST', '/resync-gates').then((r) => r.status)).toBe(200);
-    const stillOut2 = await call(gwA, 'POST', '/api/mandate/prepare', { ...REQUEST, title: 'Supplier payments (Ben again)' });
-    expect(stillOut2.json.blocked?.code, `reactivation alone restores no trust: ${showRes(stillOut2).slice(0, 300)}`).toBe('approver_not_in_team_list');
-    // Ben's page: compare the admin's code and sign a NEW anchor (his old one admitted him once and is spent).
-    // THE WINDOW on the removed person's own gateway: it verified the list before the removal and asks again only after 5 minutes, so right
-    // after being reactivated it may still read "listed" (inside the window) or already "unlisted" (a slow run). Its own refresh (the page's
-    // refresh, or the 5 minutes) says the truth: this person is not named by the list.
+    expect(react.status, show(react)).toBe(409);
+    expect(react.json?.code, show(react)).toBe('LIST_REQUIRED');
+    expect(memberStatusOf(await db.query(`select status from group_members where group_id = $1 and user_id = $2`, [teamId, bob.userId])), 'still removed').toBe('disabled');
+    // Ben asks to join again with the invite code, like anyone; the Authority Server lets a removed person ask once the team has a list.
+    const again1 = await http(stack.asUrl, 'POST', '/api/groups/join', { apiKey: bob.apiKey, body: { inviteCode: made.json.inviteCode } });
+    expect(again1.status, show(again1)).toBe(202);
+    // THE WINDOW on the removed person's own gateway: it verified the list before the removal and asks again only after 5 minutes, so it may still
+    // read "listed" (inside the window) or already "unlisted" (a slow run). Its own refresh says the truth: this person is not named by the list.
     const seenFirst = await call(gwB, 'GET', `/api/team-join/member/${teamId}`);
     T(`4 Ben's gateway before its refresh reads: ${seenFirst.json?.list}`);
     const bensTrust = await call(gwB, 'GET', '/api/mandate/team-trust?refresh=1');
     expect(bensTrust.json, showRes(bensTrust)).toMatchObject({ state: 'warning', code: 'team_not_a_member', blocking: true });
     expect((await call(gwB, 'GET', `/api/team-join/member/${teamId}`)).json.list, 'after its refresh Ben\'s gateway says: not on the list').toBe('unlisted');
-    // Ben's page is open and unlocked: it goes to the Team page again inside the page (a new load would ask for the unlock password again).
-    // The person comes back to the tab: the page asks again which team they are in (the tab-refocus refresh).
-    await pageB.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await pageB.waitForTimeout(2_000);
-    await goInPage(pageB, '/');
-    await pageB.waitForTimeout(1_000);
-    await goInPage(pageB, '/team');
-    await pageB.getByTestId('approval-later').click({ timeout: 4_000 }).catch(() => undefined);
-    const member = pageB.getByTestId('list-member');
-    await expect(member, 'Ben is asked to compare the admin\'s code again').toBeVisible({ timeout: 90_000 });
-    const bensCode = await ownCode(member);
+    // Ben compares the admin's code and signs a NEW anchor (his old one admitted him once and is spent).
     const adminView = await call(gwA, 'GET', `/api/team-join/admin/${teamId}`);
     expect(adminView.status, showRes(adminView)).toBe(200);
-    expect((adminView.json.existing as Array<{ userId: string }>).map((e) => e.userId), 'the admin sees Ben as a member the list does not name').toContain(bob.userId);
-    // Ben compared this admin's code a few minutes ago (his gateway remembers a match for 30 minutes): then the page goes straight to the touch.
-    if (await member.getByTestId('join-typed').waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false)) {
-      await member.getByTestId('join-typed').fill(adminView.json.yourCode as string);
-      await member.getByTestId('join-check').click();
+    expect((adminView.json.requests as Array<{ userId: string }>).map((e) => e.userId), 'the admin sees Ben\'s request to join again').toContain(bob.userId);
+    const bensView = await call(gwB, 'GET', `/api/team-join/member/${teamId}`);
+    const bensCode = bensView.json.yourCode as string;
+    if (!bensView.json.compared) {
+      const cm = await call(gwB, 'POST', `/api/team-join/member/${teamId}/check`, { code: adminView.json.yourCode });
+      expect(cm.json?.match, showRes(cm)).toBe(true);
     }
-    await expect(member.getByTestId('join-matched')).toBeVisible({ timeout: 30_000 });
-    await giveCheck(member);
-    await member.getByTestId('join-sign').click();
-    await expect(member.getByTestId('join-result')).toBeVisible({ timeout: 60_000 });
+    const anc = await call(gwB, 'POST', `/api/team-join/member/${teamId}/anchor`, withCheck({}));
+    expect(anc.status, showRes(anc)).toBe(200);
     const anchors = await db.query(`select version, admitted_in_version from team_anchors where team_id = $1 and user_id = $2 order by version`, [teamId, bob.userId]);
     expect(anchors.rows.map((r: { version: number }) => r.version), 'a second anchor, not the spent one').toEqual([1, 2]);
     expect(anchors.rows[0].admitted_in_version, 'the first anchor admitted him once').not.toBeNull();
     // The admin compares Ben's code and signs the new list.
     const c3 = await call(gwA, 'POST', `/api/team-join/admin/${teamId}/${bob.userId}/check`, { code: bensCode });
     expect(c3.json?.match, showRes(c3)).toBe(true);
-    const re = await call(gwA, 'GET', `/api/team-join/admin/${teamId}`);
-    expect((re.json.existing as Array<{ userId: string; anchor: string }>).find((e) => e.userId === bob.userId)?.anchor, 'the new anchor verifies').toBe('ok');
     const added2 = await call(gwA, 'POST', `/api/team-join/admin/${teamId}/${bob.userId}/add`, withCheck({}));
     expect(added2.status, showRes(added2)).toBe(200);
+    expect(memberStatusOf(await db.query(`select status from group_members where group_id = $1 and user_id = $2`, [teamId, bob.userId])), 'the signed list made him a member again').toBe('active');
     expect(await versions(), 'Ben is back only through a new list the admin signed').toEqual([1, 2, 3, 4, 5, 6]);
     const again = await call(gwA, 'POST', '/api/mandate/prepare', { ...REQUEST, title: 'Supplier payments (Ben again)' });
     expect(again.json.blocked, `Ben is an approver again: ${showRes(again).slice(0, 300)}`).toBeFalsy();
