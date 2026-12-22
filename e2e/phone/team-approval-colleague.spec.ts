@@ -34,7 +34,7 @@ import { ProcessManager } from '../../src/helpers/process-manager';
 import { GW_DIR, PROFILES_DIR, RECORDS_INTEGRATION, newSecret, recordTitles, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
 import { GatewayClient } from '../../src/helpers/gateway-client';
 import { e2ePort } from '../../src/helpers/ports';
-import { connectDb, enrolmentCode, http, newPerson, show, stackFromEnv, until, type PhoneStack, type Person } from '../../src/helpers/phone-app';
+import { codeOf, connectDb, enrolmentCode, http, newPerson, show, stackFromEnv, until, type PhoneStack, type Person } from '../../src/helpers/phone-app';
 
 const helper = process.env.HAP_E2E_HELPER_APP;
 const unavailable = process.env.HAP_E2E_PHONE_UNAVAILABLE ?? process.env.HAP_E2E_PHONE_GW_UNAVAILABLE;
@@ -401,15 +401,18 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       T('7 second mandate live and proposal');
       // The owner's own gateway page does not offer her own action to her as an approver; the Authority Server, asked directly in her
       // name, refuses her decision (the proposer never counts); nothing ran.
-      const mineList = await call(gwA, 'GET', '/api/proposals?approver=me');
-      expect(JSON.stringify(mineList.json), 'the proposer is not offered her own action').not.toContain(second!);
       await goInPage(pageA, '/approvals');
       await pageA.waitForTimeout(2_000);
       await expect(pageA.locator(`[data-testid="approval-row"][data-proposal-id="${second}"]`)).toHaveCount(0);
       await shotA('6-owner-own-action-not-offered');
-      const asked = await http(stack.asUrl, 'POST', `/api/proposals/${second}/approve`, { apiKey: alice.apiKey, body: { domain: 'owner' } });
+      // A decision that carries the right content fingerprint, so the refusal is about WHO decides and nothing else.
+      const prop = await http(stack.asUrl, 'GET', `/api/proposals/${second}`, { apiKey: alice.apiKey });
+      const fingerprint = (prop.json?.proposal?.contentHash ?? prop.json?.contentHash) as string | undefined;
+      expect(fingerprint, `the proposal's content fingerprint: ${show(prop).slice(0, 300)}`).toMatch(/^sha256:/);
+      const asked = await http(stack.asUrl, 'POST', `/api/proposals/${second}/approve`, { apiKey: alice.apiKey, body: { domain: 'owner', proposalContentHash: fingerprint } });
       expect(asked.status, `the proposer's own approval is refused: ${show(asked)}`).toBeGreaterThanOrEqual(400);
       expect(asked.status).toBeLessThan(500);
+      expect(codeOf(asked), `the Authority Server names why: ${show(asked)}`).toBe('DECIDER_INVALID');
       expect(await recordTitles(gwA.dataDir), 'the proposer\'s own approval never ran the action').not.toContain('Second big invoice');
       // the colleague still can
       await goInPage(pageB, '/approvals');
@@ -425,6 +428,30 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       await giveCheck(card2);
       await card2.getByTestId('btn-approve').click();
       await until('the second action ran after the colleague approved', async () => ((await recordTitles(gwA.dataDir)).includes('Second big invoice') ? true : undefined), 120_000, 1_000);
+
+      // ── 8. An Authority Server that now says "no list" after this gateway PINNED one must not get a second version 1 ──
+      // (a hacked or rolled-back server hiding the list the admin signed): the list rows are removed under the running gateway.
+      await db.query(`delete from team_member_lists where team_id = $1`, [teamId]);
+      const before = (await db.query(`select count(*)::int as n from team_member_lists where team_id = $1`, [teamId])).rows[0].n as number;
+      expect(before).toBe(0);
+      const trust = await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1');
+      expect(trust.json, showRes(trust)).toMatchObject({ state: 'warning', code: 'team_list_rollback', blocking: true });
+      const view = await call(gwA, 'GET', `/api/team-join/admin/${teamId}`);
+      expect(view.status, `no start card is offered: ${showRes(view)}`).toBeGreaterThanOrEqual(400);
+      expect(view.json?.code, showRes(view)).toBe('trust_unavailable');
+      const start = await call(gwA, 'POST', `/api/team-join/admin/${teamId}/start`, withCheck({}));
+      expect(start.status, showRes(start)).toBe(409);
+      expect(start.json?.code, showRes(start)).toBe('list_exists');
+      expect((await db.query(`select count(*)::int as n from team_member_lists where team_id = $1`, [teamId])).rows[0].n, 'nothing was signed').toBe(0);
+      await pageA.goto(`${gwA.url}/team`);
+      if (await pageA.locator('#unlock-password').isVisible({ timeout: 3_000 }).catch(() => false)) {
+        await pageA.locator('#unlock-password').fill(PASSWORD);
+        await pageA.locator('#unlock-password').press('Enter');
+      }
+      await expect(pageA.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
+      await pageA.waitForTimeout(2_000);
+      await expect(pageA.getByTestId('list-start'), 'the page offers no second start').toHaveCount(0);
+      await shotA('7-no-second-start');
     } finally {
       await agent.close().catch(() => undefined);
     }
