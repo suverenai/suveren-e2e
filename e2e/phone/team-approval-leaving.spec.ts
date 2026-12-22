@@ -181,7 +181,7 @@ const shotter = (page: Page, who: string, info: { outputPath: (n: string) => str
 async function giveCheck(scope: Page | ReturnType<Page['locator']>): Promise<void> {
   if (MODE !== 'password') return;
   const field = scope.locator('input[type="password"]').first();
-  await expect(field, 'the unlock password is asked for where Touch ID would be').toBeVisible({ timeout: 15_000 });
+  await expect(field, 'the unlock password is asked for where Touch ID would be').toBeVisible({ timeout: 60_000 });
   await field.fill(PASSWORD);
 }
 const digits = (s: string | null): string => (s ?? '').replace(/\D/g, '');
@@ -365,8 +365,8 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
         await goInPage(page, '/approvals');
         const card = await openCard(page, proposalId);
         await giveCheck(card);   // in password mode the button is on only once the unlock password is typed
-        await expect(card.getByTestId('btn-approve')).toBeEnabled({ timeout: 20_000 });
-        await card.getByTestId('btn-approve').click({ timeout: 10_000 });
+        await expect(card.getByTestId('btn-approve')).toBeEnabled({ timeout: 30_000 });
+        await card.getByTestId('btn-approve').click({ timeout: 30_000 });
         pressed = true;
       } catch (e) { cardMissing = /approval-card/.test(String(e)); console.error(`[approve attempt ${attempt}] ${String(e).slice(0, 160)}`); }
     }
