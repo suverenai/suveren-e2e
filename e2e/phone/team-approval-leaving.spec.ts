@@ -352,8 +352,8 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
       try {
         await goInPage(page, '/approvals');
         const card = await openCard(page, proposalId);
+        await giveCheck(card);   // in password mode the button is on only once the unlock password is typed
         await expect(card.getByTestId('btn-approve')).toBeEnabled({ timeout: 20_000 });
-        await giveCheck(card);
         await card.getByTestId('btn-approve').click({ timeout: 10_000 });
         pressed = true;
       } catch (e) { console.error(`[approve attempt ${attempt}] ${String(e).slice(0, 160)}`); }
@@ -406,7 +406,7 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     await expect(removeCard).toBeVisible({ timeout: 60_000 });
     await removeCard.getByTestId('changes-remove-choose').selectOption({ label: bob.name });
     await shotA('1-remove-ben');
-    await giveCheck(pageA);   // the unlock password, where the check key is the password: one field above the Team changes card
+    if (MODE === 'password') await pageA.locator('#team-changes-password').fill(PASSWORD);   // the unlock password: one field above the Team changes card
     await removeCard.getByTestId('changes-remove-member-button').click();
     await expect(pageA.getByTestId('changes-result')).toContainText(/removed/i, { timeout: 60_000 });
     await shotA('2-ben-removed');
