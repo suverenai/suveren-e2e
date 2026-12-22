@@ -151,16 +151,6 @@ async function openCard(page: Page, id: string) {
   await expect(card).toBeVisible({ timeout: 30_000 });
   return card;
 }
-/** Open the Team page from a cold load: the unlock screen first when it shows, then the page's own route. */
-async function openTeam(page: Page, gw: Gw): Promise<void> {
-  await page.goto(`${gw.url}/team`);
-  if (await page.locator('#unlock-password').isVisible({ timeout: 5_000 }).catch(() => false)) {
-    await page.locator('#unlock-password').fill(PASSWORD);
-    await page.locator('#unlock-password').press('Enter');
-  }
-  await expect(page.locator('.su-page, .page-title').first()).toBeAttached({ timeout: 90_000 });
-  await goInPage(page, '/team');
-}
 const shotter = (page: Page, who: string, info: { outputPath: (n: string) => string; attach: (n: string, o: { path: string; contentType: string }) => Promise<void> }) => async (name: string) => {
   const path = SHOTS ? join(SHOTS, `${who}-${name}.png`) : info.outputPath(`${who}-${name}.png`);
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -367,6 +357,10 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     const legacy = await http(stack.asUrl, 'POST', `/api/groups/${teamId}/members/${bob.userId}/disable`, { apiKey: alice.apiKey });
     expect(legacy.status, show(legacy)).toBe(409);
     expect(legacy.json?.code, show(legacy)).toBe('LIST_REQUIRED');
+    // The hard remove ("remove from the team", used for accounts that are gone) refuses a listed person the same way.
+    const hard = await http(stack.asUrl, 'DELETE', `/api/groups/${teamId}/members/${bob.userId}`, { apiKey: alice.apiKey });
+    expect(hard.status, show(hard)).toBe(409);
+    expect(hard.json?.code, show(hard)).toBe('LIST_REQUIRED');
 
     T('1 dashboard checked');
     // ── 2. REMOVAL of Ben ──────────────────────────────────────────────────────────────
@@ -423,7 +417,14 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     T(`2 a new big action after the removal: ${big3.text.slice(0, 260)}`);
     expect(big3.text, 'the new action waits for nobody: it is refused with the reason').toMatch(/approver list differs|above_cap_approvers/);
     expect(big3.text).not.toMatch(/Proposal ID/);
-    await openTeam(pageB, gwB);
+    // Ben's page (open and unlocked): the person comes back to the tab, the page asks again which team Ben is in, and shows the Team page.
+    await pageB.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await pageB.waitForTimeout(2_000);
+    await goInPage(pageB, '/');
+    await pageB.waitForTimeout(1_000);
+    await goInPage(pageB, '/team');
+    await pageB.getByTestId('approval-later').click({ timeout: 3_000 }).catch(() => undefined);
+    await expect(pageB.getByText('You are working solo.'), 'Ben is a Personal account again').toBeVisible({ timeout: 30_000 });
     await shotB('1-after-removal');
     const benRevoked = await db.query(`select count(*)::int as n from authorizations a where a.created_by = $1 and a.group_id = $2`, [bob.userId, teamId]);
     expect(benRevoked.rows[0].n, 'Ben owned no team mandate').toBe(0);
