@@ -336,7 +336,7 @@ test('a colleague removed from the signed member list no longer counts at the ow
       // 5. THEN the owner's MCP server runs again and meets the committed proposal: it does not run it, says why, asks for no ticket.
       await startMcpServer(pm, gwA.stack, 'p4-alice-mcp-2');
       // a fresh MCP server starts locked; the control plane hands it the vault key when the owner unlocks (here: the unlock password)
-      const unlocked = await call(gwA, 'POST', '/auth/password/unlock', { password: PASSWORD });
+      const unlocked = await call(gwA, 'POST', '/auth/unlock', { password: PASSWORD });
       expect(unlocked.status, showRes(unlocked)).toBe(200);
       const agent2 = new Client({ name: 'team-approval-p4-ai-2', version: '1.0.0' }, { capabilities: {} });
       await agent2.connect(new SSEClientTransport(new URL(`${gwA.mcpUrl}/sse`)));
