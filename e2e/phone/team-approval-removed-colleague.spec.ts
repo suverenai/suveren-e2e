@@ -10,7 +10,8 @@
  *   4. THEN the admin removes the colleague with a signed member list (version 3), and the Authority Server is made to NOT enforce
  *      the removal (its membership row of the colleague is switched back on), as a hacked or lazy server would.
  *   5. THEN the owner's MCP server starts again, meets the committed proposal and refuses to run it: the colleague is not on the
- *      member list it has verified now. Nothing ran, no ticket was asked for.
+ *      member list it has verified now. Nothing ran. (Server first: the Authority Server is asked first and, not enforcing the removal,
+ *      issues a ticket; the gateway's own check is the last guard and does not use it.)
  *      (Order: decision on file, then removal, then run.)
  *
  * Not covered: the colleague's own gateway after its 5 and 15 minute windows (S2); a phone;
@@ -393,7 +394,10 @@ test('a colleague removed from the signed member list no longer counts at the ow
         expect(reason).not.toMatch(/no team member list it has verified now/);
         await new Promise((r) => setTimeout(r, 5_000));
         expect(await recordTitles(gwA.dataDir), 'the removed colleague\'s approval did not run the action').not.toContain('Invoice after removal');
-        expect((await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n, 'no ticket was asked for').toBe(ticketsBefore);
+        // Server first (owner's decision 2026-12-23): the owner's gateway asks the Authority Server BEFORE its own list check, so the one thing that
+        // changed here is that a ticket is asked for. This Authority Server is made not to enforce the removal, so it issues it (one ticket, a
+        // replay on every later ask). The gateway's own check is the last guard: the ticket is not used, nothing ran (asserted above).
+        expect((await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n, 'the Authority Server was asked first and issued one ticket; the gateway did not use it').toBe(ticketsBefore + 1);
       } finally {
         await agent2.close().catch(() => undefined);
       }
