@@ -398,8 +398,7 @@ test('a colleague removed from the signed member list no longer counts at the ow
           if (s.text !== lastText) { lastText = s.text; console.error(`[P4] check-pending-commitments says: ${s.text.slice(0, 600)}`); }
           return /did not run it/.test(s.text) ? s.text : undefined;
         }, 120_000, 3_000).catch((e) => { throw new Error(`${(e as Error).message}; last answer: ${lastText.slice(0, 600)}`); });
-        expect(reason).toMatch(/not on the team member list this gateway has verified now/);
-        expect(reason).not.toMatch(/no team member list it has verified now/);
+        expect(reason, 'the approved sentence names the reason').toContain("Tell the person: the approver is no longer on the team's member list.");
         expect(reason, 'never read as a success').not.toMatch(/EXECUTED|and executed/);
         await new Promise((r) => setTimeout(r, 8_000));   // longer than the poll interval: nothing changes afterwards
         const second = await callTool(agent2, 'check-pending-commitments', { proposal_id: secondId });
