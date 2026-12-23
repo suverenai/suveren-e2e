@@ -146,7 +146,11 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.legs.outputs.matrix) }}
     runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04 (ubuntu-latest since 2026-11-17)
-    timeout-minutes: 75
+    # The "on" leg also runs the phone journeys, whose team-approval specs (several gateways and phones each) are long: that leg
+    # hit the 75-minute cap. Only it gets 120; the "off" leg, which has no phone journeys, keeps 75, so a hang there still ends early.
+    # (Not split into its own job: that would repeat the ~150 lines of checkout and build, and the phone step must run after the
+    # vitest step's stack has gone, on its own ports.)
+    timeout-minutes: ${{ matrix.device_keys == 'on' && 120 || 75 }}
 
     # The Authority Server stores everything in Postgres (no in-memory store).
     # The vitest harness carves a throwaway database per suite out of this
