@@ -426,16 +426,14 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(benNow.disabled_by, 'removed by the admin').toBe(alice.userId);
 
     await ownerMcpUp();
-    // The approved action does not run. With team approval P4 the owner's gateway checks the verified member list BEFORE it asks for a ticket:
-    // Ben is not on it any more, so it asks for none and the Authority Server is not asked to count his decision (it would no longer count it at
-    // the ticket either). The proposal therefore stays as it was at the Authority Server: committed, not run, no ticket. (Before P4 the gateway asked
-    // for the ticket and the Authority Server refused it: status refused.)
+    // The approved action does not run: the Authority Server no longer counts Ben's decision at the ticket. It does NOT close the action for
+    // good: Cora can still decide it, so the proposal falls back to waiting (Ben's approval taken back) and nothing ran.
     await new Promise((r) => setTimeout(r, 20_000));
     expect(await recordTitles(gwA.dataDir), 'the action approved by a removed colleague did not run').not.toContain('Invoice one');
     expect(await receipts(), 'no ticket was issued on the removed colleague\'s decision').toBe(ticketsBefore);
     const after = await proposalRow(p1);
     T(`2 after restart: proposal ${after.status} approved_by ${JSON.stringify(Object.keys(after.approved_by ?? {}))}`);
-    expect(after.status, 'not run, no ticket asked for: the proposal stays committed at the Authority Server').toBe('committed');
+    expect(after.status, 'closed, not run: the removed colleague\'s approval no longer counts and the owner\'s gateway asks again').toBe('refused');
     // Ben's later decision is refused by the Authority Server; his own page no longer offers the action.
     const prop2 = await http(stack.asUrl, 'GET', `/api/proposals/${p2}`, { apiKey: carol.apiKey });
     const fp2 = (prop2.json?.proposal?.contentHash ?? prop2.json?.contentHash) as string | undefined;
@@ -445,14 +443,11 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(benTries.status).toBeLessThan(500);
     expect(codeOf(benTries), show(benTries)).toBe('DECIDER_INVALID');
     expect((await proposalRow(p2)).status, 'still waiting for someone who may decide').toBe('pending');
-    // A NEW action above the cap on the old mandate. With team approval P4 the owner's gateway files it naming exactly the set the mandate signs
-    // (Ben is still in it), and Ben's decision can never count: the gateway checks the verified member list when it decides. The proposal says
-    // that a reader (Ben) could not be given a key. (Before P4 the Authority Server refused to file it: "the people who may approve have changed".)
-    // The owner gives the mandate again, naming the people in the team now.
+    // A NEW action above the cap is not even filed: the mandate still names Ben as a decider, the team no longer does. The owner gives the mandate again.
     const big3 = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice four', content: 'x', tags: tagsOf(14) });
     T(`2 a new big action after the removal: ${big3.text.slice(0, 260)}`);
-    expect(big3.text, 'the new action is filed under the old mandate; the removed colleague is named as a reader that could not be given a key').toMatch(/Proposal ID/);
-    expect(big3.text).toMatch(/not_a_team_member/);
+    expect(big3.text, 'the new action is refused with the reason').toMatch(/have changed since the mandate was given|no longer the team's approvers/);
+    expect(big3.text).not.toMatch(/Proposal ID/);
     // The owner gives the mandate again, naming the people who are in the team now (the Authority Server's eligible approvers leave out Ben).
     const ended = await call(gwA, 'POST', '/api/mandate/revoke', withCheck({ authorizationId }));
     expect(ended.status, showRes(ended)).toBeLessThan(300);
