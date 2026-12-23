@@ -146,7 +146,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.legs.outputs.matrix) }}
     runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04 (ubuntu-latest since 2026-11-17)
-    timeout-minutes: 75
+    timeout-minutes: 120   # the four team-approval phone specs together run longer than 75 minutes on a hosted runner
 
     # The Authority Server stores everything in Postgres (no in-memory store).
     # The vitest harness carves a throwaway database per suite out of this
