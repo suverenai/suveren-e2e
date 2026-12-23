@@ -446,7 +446,7 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     // A NEW action above the cap is not even filed: the mandate still names Ben as a decider, the team no longer does. The owner gives the mandate again.
     const big3 = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice four', content: 'x', tags: tagsOf(14) });
     T(`2 a new big action after the removal: ${big3.text.slice(0, 260)}`);
-    expect(big3.text, 'the new action is refused with the reason').toMatch(/no longer the team's approvers|approver list differs|above_cap_approvers/);
+    expect(big3.text, 'the new action is refused with the reason').toMatch(/have changed since the mandate was given|no longer the team's approvers/);
     expect(big3.text).not.toMatch(/Proposal ID/);
     // The owner gives the mandate again, naming the people who are in the team now (the Authority Server's eligible approvers leave out Ben).
     const ended = await call(gwA, 'POST', '/api/mandate/revoke', withCheck({ authorizationId }));
