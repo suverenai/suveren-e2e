@@ -384,20 +384,30 @@ test('a colleague removed from the signed member list no longer counts at the ow
       const agent2 = new Client({ name: 'team-approval-p4-ai-2', version: '1.0.0' }, { capabilities: {} });
       await agent2.connect(new SSEClientTransport(new URL(`${gwA.mcpUrl}/sse`)));
       try {
+        // Server first: the owner's gateway asks the Authority Server first. This one is made not to enforce the removal, so it issues the
+        // ticket and marks the proposal executed (it never reopens it). The gateway's own list check is the last guard: it does not use the
+        // ticket and closes its record. The poll loop (every few seconds) does this on its own; wait for the END state, not for a text that
+        // can be read before the loop has run (then the answer would be a bare "executed").
+        await until('the Authority Server issued its ticket and the proposal is closed there', async () => (
+          (await db.query(`select status from proposals where id = $1`, [secondId])).rows[0]?.status === 'executed'
+          && (await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n === ticketsBefore + 1 ? true : undefined
+        ), 120_000, 2_000);
         let lastText = '';
-        const reason = await until('the owner\'s gateway names the removed colleague (not on the team member list) as the reason', async () => {
+        const reason = await until('the owner\'s gateway says it did not run the proposal and names the removed colleague as the reason', async () => {
           const s = await callTool(agent2, 'check-pending-commitments', { proposal_id: secondId });
           if (s.text !== lastText) { lastText = s.text; console.error(`[P4] check-pending-commitments says: ${s.text.slice(0, 600)}`); }
-          return /not on the team member list/.test(s.text) ? s.text : undefined;
+          return /did not run it/.test(s.text) ? s.text : undefined;
         }, 120_000, 3_000).catch((e) => { throw new Error(`${(e as Error).message}; last answer: ${lastText.slice(0, 600)}`); });
         expect(reason).toMatch(/not on the team member list this gateway has verified now/);
         expect(reason).not.toMatch(/no team member list it has verified now/);
-        await new Promise((r) => setTimeout(r, 5_000));
+        expect(reason, 'never read as a success').not.toMatch(/EXECUTED|and executed/);
+        await new Promise((r) => setTimeout(r, 8_000));   // longer than the poll interval: nothing changes afterwards
+        const second = await callTool(agent2, 'check-pending-commitments', { proposal_id: secondId });
+        expect(second.text, 'a second check says the same').toMatch(/did not run it/);
+        expect(second.text).not.toMatch(/EXECUTED|and executed/);
         expect(await recordTitles(gwA.dataDir), 'the removed colleague\'s approval did not run the action').not.toContain('Invoice after removal');
-        // Server first (owner's decision 2026-12-23): the owner's gateway asks the Authority Server BEFORE its own list check, so the one thing that
-        // changed here is that a ticket is asked for. This Authority Server is made not to enforce the removal, so it issues it (one ticket, a
-        // replay on every later ask). The gateway's own check is the last guard: the ticket is not used, nothing ran (asserted above).
-        expect((await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n, 'the Authority Server was asked first and issued one ticket; the gateway did not use it').toBe(ticketsBefore + 1);
+        expect((await db.query(`select status from proposals where id = $1`, [secondId])).rows[0].status, 'closed at the Authority Server: never reopened').toBe('executed');
+        expect((await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n, 'the Authority Server issued one ticket; the gateway did not use it and none was asked for again').toBe(ticketsBefore + 1);
       } finally {
         await agent2.close().catch(() => undefined);
       }

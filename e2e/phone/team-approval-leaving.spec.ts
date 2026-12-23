@@ -326,7 +326,7 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     return c;
   };
   const receipts = async () => (await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n as number;
-  const proposalRow = async (id: string) => (await db.query(`select status, approved_by, execution_result from proposals where id = $1`, [id])).rows[0] as { status: string; approved_by: Record<string, unknown> | null; execution_result: unknown };
+  const proposalRow = async (id: string) => (await db.query(`select status, approved_by, pending_approvers, execution_result from proposals where id = $1`, [id])).rows[0] as { status: string; pending_approvers: string[] | null; approved_by: Record<string, unknown> | null; execution_result: unknown };
   /** The owner's gateway goes down (the AI's connection with it), so an approved action cannot run until it is back. */
   let mcpName = 'tl-alice-mcp';
   let restarts = 0;
@@ -443,11 +443,19 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(benTries.status).toBeLessThan(500);
     expect(codeOf(benTries), show(benTries)).toBe('DECIDER_INVALID');
     expect((await proposalRow(p2)).status, 'still waiting for someone who may decide').toBe('pending');
-    // A NEW action above the cap is not even filed: the mandate still names Ben as a decider, the team no longer does. The owner gives the mandate again.
+    // A NEW action above the cap, after Ben's removal. Owner's decision 2026-12-23 ("Cora can still approve"): the mandate still names Ben, but
+    // the count it signs is ONE approval and Cora remains, so the request is filed to her (Ben never counts as a decider) and she can approve it.
+    // "The people who may approve this have changed ... Give the mandate again" is only for FEWER eligible approvers than the mandate needs.
     const big3 = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice four', content: 'x', tags: tagsOf(14) });
     T(`2 a new big action after the removal: ${big3.text.slice(0, 260)}`);
-    expect(big3.text, 'the new action is refused with the reason').toMatch(/have changed since the mandate was given|no longer the team's approvers/);
-    expect(big3.text).not.toMatch(/Proposal ID/);
+    expect(big3.text, 'filed to the colleague who remains').toMatch(/Proposal ID/);
+    expect(big3.text, 'one reviewer is left: Cora').toMatch(/Approval required from 1 reviewer/);
+    const pBig3 = proposalIdOf(big3.text);
+    expect((await proposalRow(pBig3)).pending_approvers, 'Ben is not a decider of it').toEqual([carol.userId]);
+    const ticketsBeforeBig3 = await receipts();
+    await approveOnPage((await openPage(pageC, gwC), pageC), pBig3);
+    await until('the action ran on the remaining colleague\'s approval', async () => ((await recordTitles(gwA.dataDir)).includes('Invoice four') ? true : undefined), 120_000, 1_000);
+    expect(await receipts(), 'one ticket, after Cora\'s approval').toBe(ticketsBeforeBig3 + 1);
     // The owner gives the mandate again, naming the people who are in the team now (the Authority Server's eligible approvers leave out Ben).
     const ended = await call(gwA, 'POST', '/api/mandate/revoke', withCheck({ authorizationId }));
     expect(ended.status, showRes(ended)).toBeLessThan(300);
@@ -521,6 +529,14 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(putCora.status, show(putCora)).toBe(400);
     expect(putCora.json?.code, show(putCora)).toBe('APPROVER_NOT_MEMBER');
     await setTeam([alice.userId]);
+    // Nobody who may approve is left (Ben removed, Cora left; the mandate names only them): a new above-cap action is refused by the Authority
+    // Server with its own sentence. (With a mandate that needs two approvals and one remaining the refusal is "Give the mandate again"; this
+    // team signs one, so with none left it is "Nobody who is still in the team can approve this".) Nothing is filed, nothing counted.
+    const big6 = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice six', content: 'x', tags: tagsOf(16) });
+    T(`3 a new big action when nobody is left: ${big6.text.slice(0, 260)}`);
+    expect(big6.text, 'refused with the Authority Server\'s reason').toMatch(/Nobody who is still in the team can approve this|have changed since the mandate was given/);
+    expect(big6.text).not.toMatch(/Proposal ID/);
+    expect(await receipts(), 'no ticket was counted for it').toBe(ticketsBefore2);
     // Cora's own decision on an action that still waited for her is refused by the Authority Server.
     const prop3 = await http(stack.asUrl, 'GET', `/api/proposals/${p3}`, { apiKey: alice.apiKey });
     const fp3 = (prop3.json?.proposal?.contentHash ?? prop3.json?.contentHash) as string | undefined;
