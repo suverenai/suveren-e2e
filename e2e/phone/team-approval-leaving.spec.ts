@@ -530,11 +530,11 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(putCora.json?.code, show(putCora)).toBe('APPROVER_NOT_MEMBER');
     await setTeam([alice.userId]);
     // Nobody who may approve is left (Ben removed, Cora left; the mandate names only them): a new above-cap action is refused by the Authority
-    // Server with its own sentence. (With a mandate that needs two approvals and one remaining the refusal is "Give the mandate again"; this
-    // team signs one, so with none left it is "Nobody who is still in the team can approve this".) Nothing is filed, nothing counted.
+    // Server with its own sentence. (With a mandate that needs two approvals and one remaining the refusal is "Give the mandate again" (AS unit tests,
+    // ticket and proposals routes); this team signs one, so with none left it is "Nobody who is still in the team can approve this".) Nothing is filed, nothing counted.
     const big6 = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Invoice six', content: 'x', tags: tagsOf(16) });
     T(`3 a new big action when nobody is left: ${big6.text.slice(0, 260)}`);
-    expect(big6.text, 'refused with the Authority Server\'s reason').toMatch(/Nobody who is still in the team can approve this|have changed since the mandate was given/);
+    expect(big6.text, 'refused with the Authority Server\'s reason').toContain("Nobody who is still in the team can approve this. The team admin adds an approver in the team's settings.");
     expect(big6.text).not.toMatch(/Proposal ID/);
     expect(await receipts(), 'no ticket was counted for it').toBe(ticketsBefore2);
     // Cora's own decision on an action that still waited for her is refused by the Authority Server.
