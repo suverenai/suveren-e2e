@@ -26,6 +26,9 @@ import { ProcessManager } from '../../src/helpers/process-manager';
 import { GW_DIR, PROFILES_DIR, RECORDS_INTEGRATION, newSecret, recordTitles, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
 import { GatewayClient } from '../../src/helpers/gateway-client';
 import { e2ePort } from '../../src/helpers/ports';
+import { buildEntry, entryHash, rootKeyFromRecoveryCode, signEntry, verifyChain, type ChainEntry } from '@humanagencyp/hap-core/device-keys';
+import { assertion, newPhone, type Phone } from '../../src/helpers/phone-passkey';
+import { waitForPanelStill } from '../../src/helpers/gateway-ui';
 import { codeOf, connectDb, enrolmentCode, http, newPerson, show, stackFromEnv, until, type PhoneStack, type Person } from '../../src/helpers/phone-app';
 
 const helper = process.env.HAP_E2E_HELPER_APP;
@@ -105,13 +108,31 @@ async function call(gw: Gw, method: 'GET' | 'POST', path: string, body?: unknown
 /** The password goes in the body where the check key is the password; a Touch ID computer needs none. */
 const withCheck = <T extends object>(body: T): T & { password?: string } => (MODE === 'password' ? { ...body, password: PASSWORD } : body);
 
-async function setUp(gw: Gw, p: Person): Promise<string> {
+async function setUp(gw: Gw, p: Person): Promise<{ rootDid: string; recoveryCode: string }> {
   const start = await call(gw, 'POST', '/auth/device/setup/start', withCheck({ label: 'Office computer', checkKey: true }));
   expect(start.status, showRes(start)).toBe(200);
   const fin = await call(gw, 'POST', '/auth/device/setup/finish', { setupId: start.json.setupId, enrolmentCode: await enrolmentCode(stack, db, p) });
   expect(fin.status, showRes(fin)).toBe(200);
   expect(fin.json.signedIn, showRes(fin)).toBe(true);
-  return start.json.rootDid as string;
+  return { rootDid: start.json.rootDid as string, recoveryCode: start.json.recoveryCode as string };
+}
+
+/** A second device joins the person's chain by a root-signed `add` (seam, as approve-needs-check.spec.ts does for a phone): root, the phone's own signature, its passkey check. */
+async function admitSecondDevice(p: Person, recoveryCode: string, phone: Phone): Promise<void> {
+  const root = await rootKeyFromRecoveryCode(recoveryCode);
+  const entries = (await db.query(`select entry from device_chain_entries where user_id = $1 order by seq`, [p.userId])).rows.map((x: { entry: ChainEntry }) => x.entry);
+  const state = await verifyChain({ expectedRootDid: root.did, entries });
+  const e = buildEntry({ root_did: root.did, seq: state.head.seq + 1, prev: state.head.hash, op: 'add', created_at: Math.floor(Date.now() / 1000), signer: 'root', device: phone.record });
+  const h = await entryHash(e);
+  e.sigs = [await signEntry(e, 'root', root.privateSeed), await signEntry(e, phone.record.key_id, phone.seed)];
+  e.checks = [{ by: phone.record.key_id, check: await assertion(phone, h) }];
+  await verifyChain({ expectedRootDid: root.did, entries: [...entries, e] });
+  const d = e.device!;
+  await db.query(`insert into device_chain_entries (user_id, seq, entry_hash, entry, stored_at) values ($1, $2, $3, $4::jsonb, $5)`, [p.userId, e.seq, h, JSON.stringify(e), Math.floor(Date.now() / 1000)]);
+  await db.query(
+    `insert into devices (key_id, user_id, sign_pub, read_pub, kind, label, "check", added_seq, removed_seq) values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, null)`,
+    [d.key_id, p.userId, d.sign_pub, d.read_pub, d.kind, d.label, d.check ? JSON.stringify(d.check) : null, e.seq],
+  );
 }
 
 // ─── The page in a browser ───────────────────────────────────────────────────────
@@ -125,22 +146,46 @@ async function openPage(page: Page, gw: Gw): Promise<void> {
   await page.locator('#unlock-password').press('Enter');
   await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
 }
-/** The card of one proposal, opened from the approvals list (the panel may slide over the list; the hidden copy is skipped). */
+/**
+ * The card of one proposal, opened from the approvals list and STILL THERE: the panel opens by itself on a page load and slides away
+ * when the route changes, so a card seen once may be gone a moment later (it was: the click on "Approve" waited for a card that had
+ * left). Only a card that is there twice, with the panel standing still in between, is returned.
+ */
 async function openCard(page: Page, id: string) {
   const card = page.locator(`[data-testid="approval-card"][data-proposal-id="${id}"]`).filter({ visible: true });
-  for (let k = 0; k < 20 && !(await card.isVisible({ timeout: 2_000 }).catch(() => false)); k++) {
-    const next = page.getByTestId('approval-next');
-    if (await next.isVisible().catch(() => false)) {
-      if (await next.isEnabled().catch(() => false)) { await next.click({ timeout: 5_000 }).catch(() => undefined); continue; }
-      await page.getByTestId('approval-later').click({ timeout: 5_000 }).catch(() => undefined);
+  const end = Date.now() + 90_000;
+  let lastNav = 0;
+  while (Date.now() < end) {
+    await waitForPanelStill(page);
+    if (await card.isVisible().catch(() => false)) {
+      await page.waitForTimeout(800);
+      await waitForPanelStill(page);
+      if (await card.isVisible().catch(() => false)) return card;
+      continue;
     }
-    await goInPage(page, '/approvals');
-    await page.waitForTimeout(1_500);
-    const row = page.locator(`[data-testid="approval-row"][data-proposal-id="${id}"] button`).first();
-    if (!(await card.isVisible().catch(() => false)) && (await row.isVisible({ timeout: 3_000 }).catch(() => false))) await row.click({ timeout: 5_000 }).catch(() => undefined);
+    const head = page.locator(`[data-testid="approval-row"][data-proposal-id="${id}"] .appr-item-head`);
+    const strip = page.getByTestId('approval-strip-open');
+    const next = page.getByTestId('approval-next');
+    if (await head.count()) await head.first().click({ timeout: 5_000 }).catch(() => undefined);
+    else if (await strip.isVisible().catch(() => false)) await strip.click({ timeout: 5_000 }).catch(() => undefined);
+    else if ((await next.isVisible().catch(() => false)) && (await next.isEnabled().catch(() => false))) await next.click({ timeout: 5_000 }).catch(() => undefined);
+    else if (Date.now() - lastNav > 10_000) { lastNav = Date.now(); await goInPage(page, '/approvals'); }   // not on every turn: the list loads while we wait
+    await page.waitForTimeout(700);
   }
-  await expect(card).toBeVisible({ timeout: 30_000 });
-  return card;
+  throw new Error(`the card of ${id} did not stay on the page`);
+}
+/** After a page load: the unlock screen shows (a moment later), the password opens it; if the page is open already nothing is done. */
+async function unlockIfAsked(page: Page, path: string): Promise<void> {
+  const field = page.locator('#unlock-password');
+  // Whichever shows first decides: the unlock screen (a moment after the load) or the page itself. Never a fixed wait, never a check
+  // that does not wait (that one raced the unlock screen and left the page on it).
+  await Promise.race([field.waitFor({ state: 'visible', timeout: 30_000 }), page.locator('.page-title').first().waitFor({ state: 'visible', timeout: 30_000 })]).catch(() => undefined);
+  if (await field.isVisible()) {
+    await field.fill(PASSWORD);
+    await field.press('Enter');
+    await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });   // the unlock lands on the dashboard
+    await goInPage(page, path);
+  }
 }
 const shotter = (page: Page, who: string, info: { outputPath: (n: string) => string; attach: (n: string, o: { path: string; contentType: string }) => Promise<void> }) => async (name: string) => {
   const path = SHOTS ? join(SHOTS, `${who}-${name}.png`) : info.outputPath(`${who}-${name}.png`);
@@ -206,7 +251,7 @@ test('a colleague removed from the signed member list no longer counts at the ow
   const bob = await newPerson(stack, 'Ben Colleague');
   const gwA = await newGateway(alice, 'p4-alice');
   const gwB = await newGateway(bob, 'p4-bob');
-  await setUp(gwA, alice);
+  const aliceSetup = await setUp(gwA, alice);
   await setUp(gwB, bob);
 
   const made = await http(stack.asUrl, 'POST', '/api/groups', { apiKey: alice.apiKey, body: { name: `Muster P4 ${Date.now()}` } });
@@ -228,7 +273,10 @@ test('a colleague removed from the signed member list no longer counts at the ow
   try {
     // The member list, as in the S1 spec: the admin starts it, the colleague signs the anchor, the admin adds them.
     await openPage(pageA, gwA);
-    await goInPage(pageA, '/team');
+    // P1: the list is started with TWO devices that can sign. A second device (a phone) joins the admin's chain first (seam, as the S1 spec).
+    await admitSecondDevice(alice, aliceSetup.recoveryCode, await newPhone(stack.appUrl));
+    await pageA.goto(`${gwA.url}/team`);
+    await unlockIfAsked(pageA, '/team');
     await expect(pageA.getByTestId('list-start')).toBeVisible({ timeout: 30_000 });
     await giveCheck(pageA.getByTestId('list-start'));
     await pageA.getByTestId('list-start-sign').click();
@@ -258,8 +306,8 @@ test('a colleague removed from the signed member list no longer counts at the ow
     await row.getByTestId('join-check').click();
     await expect(row.getByTestId('join-matched')).toBeVisible({ timeout: 30_000 });
     await expect(row.getByTestId('join-sign')).toBeEnabled({ timeout: 30_000 });
-    // the admin's unlock-password field sits above the compare card, not inside it (the S1 spec's giveCheck(row) does not find it)
-    await giveCheck(pageA.getByTestId('join-requests'));
+    // the password field of the add step sits above the compare card, with the id of the person being added
+    if (MODE === 'password') await pageA.locator(`#join-admin-password-${bob.userId}`).fill(PASSWORD);
     await row.getByTestId('join-sign').click();
     await expect(pageA.getByTestId('join-result').first()).toBeVisible({ timeout: 60_000 });
     expect((await db.query(`select version from team_member_lists where team_id = $1 order by version`, [teamId])).rows.map((r: { version: number }) => r.version)).toEqual([1, 2]);
@@ -306,13 +354,7 @@ test('a colleague removed from the signed member list no longer counts at the ow
 
       // 3. The colleague, still on the list, approves it with a valid device key; the Authority Server holds the decision.
       await pageB.goto(`${gwB.url}/approvals`);
-      await pageB.locator('#unlock-password, .page-title').first().waitFor({ timeout: 30_000 });
-      if (await pageB.locator('#unlock-password').isVisible().catch(() => false)) {
-        await pageB.locator('#unlock-password').fill(PASSWORD);
-        await pageB.locator('#unlock-password').press('Enter');
-        await expect(pageB.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
-      }
-      await pageB.waitForTimeout(2_000);
+      await unlockIfAsked(pageB, '/approvals');
       const card2 = await openCard(pageB, secondId!);
       await expect(card2.getByTestId('btn-reject')).toBeEnabled({ timeout: 30_000 });
       await giveCheck(card2);
