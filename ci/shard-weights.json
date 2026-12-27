@@ -1,8 +1,9 @@
 {
-  "_note": "Measured seconds, only to balance the shards (ci/shard.mjs); a missing entry gets a default and still runs exactly once. configs: a whole Playwright config's step time (run 51449264294). playwright: seconds per phone spec file, all projects (run 51449264294, list reporter). vitest: seconds per file (same run, device keys on).",
+  "_note": "Measured seconds, only to balance the shards (ci/shard.mjs); a missing entry gets a default. configs: a whole Playwright config's step time (run 51449264294; phone 19.1 min). playwright: seconds per phone spec file, all projects (same run, list reporter; used only when a config has no entry in configs). vitest: seconds per file (same run, device keys on).",
   "configs": {
     "playwright.config.ts": 260,
-    "playwright.simulation.config.ts": 325
+    "playwright.simulation.config.ts": 325,
+    "playwright.phone.config.ts": 1150
   },
   "playwright": {
     "e2e/phone/approve-needs-check.spec.ts": 183,

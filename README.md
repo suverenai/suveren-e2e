@@ -342,13 +342,12 @@ PR, and nightly at 06:00 UTC (the macOS Touch ID journeys are their own workflow
 triggers, so a missing macOS runner does not turn this run red). It checks out all six repos, installs each,
 builds `hap-records-mcp`, installs Chromium, then runs vitest followed by
 Playwright (sequentially — they compete for the same ports). A leg from source
-runs as six shards on six runners, each with its own Postgres and its own
-servers; `ci/shard.mjs` decides what runs where. Vitest splits itself
-(`--shard`). Each Playwright browser config (production, simulation) runs
-whole on one shard, because its specs share one gateway and build on each
-other's state. The phone specs are split file by file. Every test file runs in
-exactly one shard. `ci/shard-weights.json` (measured seconds) only balances
-the shards; a new file without a weight still runs. The job named after the
+runs vitest on six runners (`--shard`), each with its own Postgres and its own
+servers. Each Playwright config (production, simulation, phone) runs whole on
+one runner, because its specs build on each other's state; the device-keys-on
+leg has a seventh runner for the phone suite. `ci/shard.mjs` decides what runs
+where; `ci/shard-weights.json` (measured seconds) only balances the runners.
+Every test file runs in exactly one shard. The job named after the
 leg (`Full suite, device keys on, Authority Server from source (needs the
 Suveren Authority Server)`) passes only when every shard of that leg passed: that is the name to check. The nightly also
 runs the self-hosted image legs (see *Running the suite against the self-hosted
@@ -379,8 +378,7 @@ them can see cross-repo drift, which is what this one is for.
 
 The full job can be dispatched against any `suveren-authority-server` branch and any
 `suveren-gateway` branch, with the device-keys switch off, on, or both. `both`
-runs two parallel legs and uploads logs per shard (`e2e-logs-device-keys-off-as-source-shard-1-of-6`
-… `e2e-logs-device-keys-on-as-source-shard-6-of-6`):
+runs two parallel legs and uploads logs per shard (`e2e-logs-device-keys-<off|on>-as-source-shard-<i>-of-<n>`):
 
 ```
 gh workflow run e2e.yml -f as_ref=<branch> -f gateway_ref=<branch> -f device_keys=both

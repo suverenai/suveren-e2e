@@ -17,7 +17,7 @@ name: Protocol conformance E2E
 # The jobs:
 #   offline — vectors, profiles, the MUST map. No server, no secrets.
 #   e2e     — the real stack, one leg per device-keys setting and Authority Server mode. A leg from source runs as
-#             six shards on six runners (ci/shard.mjs); the job named after the leg
+#             six or seven shards on as many runners (ci/shard.mjs); the job named after the leg
 #             ("Full suite, device keys on, …") passes only when every shard of that leg passed.
 #   (the Touch ID journeys on macOS run in their own workflow, touchid.yml, so a missing macOS runner
 #   does not turn this run red.)
@@ -139,12 +139,15 @@ jobs:
             both)   am='["source","image"]' ;;
             *)      echo "unknown as_mode: $AS_MODE" >&2; exit 1 ;;
           esac
-          # Shards per leg. A leg from source runs on SOURCE_SHARDS runners; ci/shard.mjs says what runs where (vitest
-          # --shard; each Playwright browser config whole on one shard; the phone specs file by file). An image leg stays
-          # one job: it runs a selection, and every shard would build the image again.
+          # Shards per leg. A leg from source runs vitest on SOURCE_SHARDS runners (--shard); each Playwright config runs
+          # whole on one of them (ci/shard.mjs plans it). The "on" leg has one runner more, without vitest, for the phone
+          # suite (about 20 minutes on its own). An image leg stays one job: it runs a selection, and every shard would
+          # build the image again.
           SOURCE_SHARDS=6
           legs=$(jq -cn --argjson dk "$dk" --argjson am "$am" --argjson n "$SOURCE_SHARDS" \
-            '[$dk[] as $d | $am[] as $a | {device_keys: $d, as_mode: $a, shards: (if $a == "source" then $n else 1 end)}]')
+            '[$dk[] as $d | $am[] as $a | if $a == "source"
+               then {device_keys: $d, as_mode: $a, vitest_shards: $n, shards: ($n + (if $d == "on" then 1 else 0 end))}
+               else {device_keys: $d, as_mode: $a, vitest_shards: 1, shards: 1} end]')
           echo "matrix={\"include\":$legs}" >> "$GITHUB_OUTPUT"
           echo "shards={\"include\":$(jq -c '[.[] | . as $l | range(1; $l.shards + 1) | $l + {shard: .}]' <<< "$legs")}" >> "$GITHUB_OUTPUT"
           echo "image_specs=$IMAGE_SPECS" >> "$GITHUB_OUTPUT"
@@ -193,6 +196,7 @@ jobs:
       SUVEREN_SEED_DEV_USERS: '1'
       # Read by ci/shard.mjs; "1/1" runs everything, as before sharding.
       E2E_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
+      E2E_VITEST_SHARDS: ${{ matrix.vitest_shards }}
 
     steps:
       # The same server as the image legs' container: Postgres 16, its default settings, a cluster in en_US.UTF-8 (the
@@ -357,6 +361,14 @@ jobs:
       - name: Install Playwright browser
         working-directory: hap-e2e
         run: npx playwright install --with-deps chromium
+
+      # The phone suite's own setup builds the Authority Server and the phone app, but expects the gateway built (by the
+      # vitest run's global setup, src/helpers/global-setup.ts). The phone shard runs no vitest, so it builds the gateway
+      # here, with the same command.
+      - name: Build — gateway (the shard without vitest)
+        if: matrix.shard > matrix.vitest_shards
+        working-directory: suveren-gateway
+        run: pnpm build
 
       - name: Run E2E
         working-directory: hap-e2e

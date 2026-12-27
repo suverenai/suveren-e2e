@@ -7,19 +7,20 @@
 // E2E_SHARD unset or "1/1": runs ci/selected.sh <runner> <command...>, exactly as before sharding.
 //
 // E2E_SHARD=<i>/<n>, what runs where:
-//   - vitest: <command> --shard=<i>/<n>. Vitest's own split: files ordered by a hash of their path, cut into n equal
-//     counts. Every file runs in exactly one shard, and vitest decides which.
-//   - playwright and simulation: the WHOLE config runs on ONE shard. Their specs share one gateway and build on each
-//     other's state (production-paused.spec.ts expects the dashboard that earlier specs' mandates bring; zz-* specs run
-//     last), so splitting them changes what they test. Seen in run 52166808437: production-paused failed in a shard
-//     without the specs before it.
-//   - phone: each spec file is a unit, and every unit runs on exactly one shard (the files are run in Playwright's own
-//     order within a shard). The list of files is Playwright's own (`--list`, which runs no global setup).
-//   Units go to shards longest first, each to the shard with the least estimated time; the estimate of a shard starts
+//   - vitest: the first E2E_VITEST_SHARDS shards (default: all n) run <command> --shard=<i>/<E2E_VITEST_SHARDS>.
+//     Vitest's own split: files ordered by a hash of their path, cut into equal counts. Every file runs in exactly one
+//     shard, and vitest decides which. A shard after those runs no vitest.
+//   - each Playwright config (playwright, simulation, phone) runs WHOLE on ONE shard, exactly as unsharded. Their
+//     specs build on each other's state, so splitting them changes what they test:
+//       run 52166808437: production-paused.spec.ts failed in a shard without the specs before it (the dashboard it
+//       checks needs earlier specs' mandates);
+//       run 52181880137 (same refs as the green unsharded 52173389774): phone/team-approval-leaving.spec.ts:416 failed
+//       when it ran without the phone specs before it (3 of 3 tries).
+//   Configs go to shards longest first, each to the shard with the least estimated time; the estimate of a shard starts
 //   with the time of the vitest files vitest will give it (same hash, same cut). ci/shard-weights.json holds measured
-//   seconds; it only balances. A file missing there gets a default and still runs exactly once. Every shard computes
-//   the same plan from the same checkout, so no two shards run the same unit. The phone suite is planned only when
-//   SUVEREN_DEVICE_KEYS=on (it runs on that leg only).
+//   seconds; it only balances. Every shard computes the same plan from the same checkout, so no two shards run the same
+//   config. The phone suite is planned only when SUVEREN_DEVICE_KEYS=on (it runs on that leg only); that leg has one
+//   shard more, without vitest, which the phone suite (the longest unit) gets.
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -32,7 +33,7 @@ const CONFIGS = {
   simulation: 'playwright.simulation.config.ts',
   phone: 'playwright.phone.config.ts',
 };
-const WHOLE = new Set(['playwright', 'simulation']);
+const WHOLE = new Set(['playwright', 'simulation', 'phone']);
 const SECONDS_PER_UNKNOWN_TEST = 8;
 const SECONDS_PER_UNKNOWN_VITEST_FILE = 15;
 
@@ -64,9 +65,18 @@ if (process.env.E2E_SELECTION) {
   console.error('ci/shard.mjs: E2E_SELECTION and E2E_SHARD together are not supported; a selection runs on one shard');
   process.exit(2);
 }
+const vitestShards = Number(process.env.E2E_VITEST_SHARDS || total);
+if (!Number.isInteger(vitestShards) || vitestShards < 1 || vitestShards > total) {
+  console.error(`ci/shard.mjs: E2E_VITEST_SHARDS=${process.env.E2E_VITEST_SHARDS} must be 1..${total}`);
+  process.exit(2);
+}
 if (runner === 'vitest') {
-  console.log(`[shard ${index}/${total}] vitest: vitest's own --shard=${index}/${total}`);
-  run(command[0], [...command.slice(1), `--shard=${index}/${total}`]);
+  if (index > vitestShards) {
+    console.log(`[shard ${index}/${total}] vitest: runs on shards 1–${vitestShards}, not on this one`);
+    process.exit(0);
+  }
+  console.log(`[shard ${index}/${total}] vitest: vitest's own --shard=${index}/${vitestShards}`);
+  run(command[0], [...command.slice(1), `--shard=${index}/${vitestShards}`]);
 }
 
 const weights = JSON.parse(readFileSync(join(REPO, 'ci', 'shard-weights.json'), 'utf8'));
@@ -88,9 +98,9 @@ function vitestFiles(dir = REPO, out = []) {
 const vfiles = vitestFiles()
   .map((f) => ({ f, h: createHash('sha1').update('/' + f).digest('hex') }))
   .sort((a, b) => (a.h < b.h ? -1 : a.h > b.h ? 1 : 0));
-const size = Math.ceil(vfiles.length / total);
+const size = Math.ceil(vfiles.length / vitestShards);
 const load = Array.from({ length: total }, (_, k) =>
-  vfiles.slice(k * size, (k + 1) * size).reduce((s, { f }) => s + (weights.vitest?.[f] ?? SECONDS_PER_UNKNOWN_VITEST_FILE), 0),
+  k >= vitestShards ? 0 : vfiles.slice(k * size, (k + 1) * size).reduce((s, { f }) => s + (weights.vitest?.[f] ?? SECONDS_PER_UNKNOWN_VITEST_FILE), 0),
 );
 const vitestLoad = [...load];
 
