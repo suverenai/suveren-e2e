@@ -417,6 +417,10 @@ jobs:
           # Its own report folder, so the browser journeys' report is kept.
           PLAYWRIGHT_HTML_REPORT: playwright-report/phone
         run: |
+          # Only the shard that runs the phone suite installs WebKit (apt took 15 minutes on one runner, run 52186742930).
+          rc=0; node ci/shard.mjs phone --check || rc=$?
+          if [ "$rc" = 10 ]; then echo "The phone suite runs on another shard."; exit 0; fi
+          [ "$rc" = 0 ] || exit "$rc"
           npx playwright install --with-deps webkit
           node ci/shard.mjs phone npx playwright test -c playwright.phone.config.ts --output test-results/phone --reporter=list,html
 

@@ -2,6 +2,7 @@
 // Run this shard's part of one test runner.
 //
 //   node ci/shard.mjs <runner> <command...>      runner: vitest | playwright | simulation | phone
+//   node ci/shard.mjs <runner> --check           exit 0 when this shard runs something of <runner>, 10 when not
 //   e.g. E2E_SHARD=2/6 node ci/shard.mjs phone npx playwright test -c playwright.phone.config.ts
 //
 // E2E_SHARD unset or "1/1": runs ci/selected.sh <runner> <command...>, exactly as before sharding.
@@ -60,7 +61,11 @@ if (index < 1 || index > total) {
   console.error(`ci/shard.mjs: E2E_SHARD=${shard} is out of range`);
   process.exit(2);
 }
-if (total === 1) run(join(REPO, 'ci', 'selected.sh'), [runner, ...command]);
+const check = command[0] === '--check';
+if (total === 1) {
+  if (check) process.exit(0);
+  run(join(REPO, 'ci', 'selected.sh'), [runner, ...command]);
+}
 if (process.env.E2E_SELECTION) {
   console.error('ci/shard.mjs: E2E_SELECTION and E2E_SHARD together are not supported; a selection runs on one shard');
   process.exit(2);
@@ -73,8 +78,9 @@ if (!Number.isInteger(vitestShards) || vitestShards < 1 || vitestShards > total)
 if (runner === 'vitest') {
   if (index > vitestShards) {
     console.log(`[shard ${index}/${total}] vitest: runs on shards 1–${vitestShards}, not on this one`);
-    process.exit(0);
+    process.exit(check ? 10 : 0);
   }
+  if (check) process.exit(0);
   console.log(`[shard ${index}/${total}] vitest: vitest's own --shard=${index}/${vitestShards}`);
   run(command[0], [...command.slice(1), `--shard=${index}/${vitestShards}`]);
 }
@@ -177,8 +183,9 @@ console.log(
 );
 if (files.length === 0) {
   console.log(`[shard ${index}/${total}] ${runner}: nothing of it in this shard, nothing runs`);
-  process.exit(0);
+  process.exit(check ? 10 : 0);
 }
+if (check) process.exit(0);
 if (WHOLE.has(runner)) run(command[0], command.slice(1)); // the whole config, exactly as unsharded
 for (const f of files) console.log(`  ${f.path} (${f.tests} tests, ~${Math.round(f.weight)} s)`);
 // Playwright reads each argument as an unanchored regular expression over the file's absolute path, so a bare
