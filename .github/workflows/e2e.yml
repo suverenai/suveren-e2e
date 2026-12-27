@@ -161,8 +161,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.legs.outputs.shards) }}
     runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04 (ubuntu-latest since 2026-11-17)
-    # A shard runs about 15 minutes; an unsharded image leg about 10.
-    timeout-minutes: 45
+    # A shard runs about 15 minutes. An unsharded leg keeps the caps it had (the image legs run about 10).
+    timeout-minutes: ${{ matrix.shards > 1 && 45 || matrix.device_keys == 'on' && 120 || 75 }}
 
     # The Authority Server stores everything in Postgres (no in-memory store).
     # The vitest harness carves a throwaway database per suite out of this
@@ -174,7 +174,11 @@ jobs:
         # The official Postgres image from AWS's public mirror of Docker Official Images (same digest as Docker Hub's
         # postgres:16, checked 2026-12-16). Docker Hub refused anonymous pulls from the runners ("toomanyrequests") and
         # failed whole legs at "Initialize containers".
-        image: public.ecr.aws/docker/library/postgres:16
+        # Image legs only: the container Authority Server reaches this Postgres through host.docker.internal. The shards
+        # from source use the runner's own Postgres 16 (step "Postgres 16 on the runner"): twelve shards pulling at once
+        # hit AWS's anonymous limit too ("toomanyrequests: Data limit exceeded", run 52166808437). An empty image skips
+        # the service.
+        image: ${{ matrix.as_mode == 'image' && 'public.ecr.aws/docker/library/postgres:16' || '' }}
         env:
           POSTGRES_PASSWORD: e2e
           POSTGRES_DB: suveren_as
@@ -192,6 +196,19 @@ jobs:
       E2E_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
 
     steps:
+      # The same server as the image legs' container: Postgres 16, its default settings, a cluster in en_US.UTF-8 (the
+      # official image's locale, so text sorts the same), user postgres with password e2e, database suveren_as, on
+      # localhost:5432. The runner image ships it, so nothing is pulled.
+      - name: Postgres 16 on the runner
+        if: matrix.as_mode == 'source'
+        run: |
+          sudo locale-gen en_US.UTF-8
+          if pg_lsclusters -h | grep -q '^16 main '; then sudo pg_dropcluster --stop 16 main; fi
+          sudo pg_createcluster 16 main --locale=en_US.UTF-8 --encoding=UTF8 --port=5432 --start
+          pg_isready -h localhost -p 5432 -t 30
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -c "ALTER USER postgres PASSWORD 'e2e'" -c "CREATE DATABASE suveren_as"
+          psql "$SUVEREN_DB_URL" -v ON_ERROR_STOP=1 -tAc "SELECT version(), current_setting('lc_collate')"
+
       # Read by the Authority Server and the gateway the suite spawns (the
       # harness passes its whole environment on). Exported only for the "on"
       # leg, so the "off" leg runs with the variable truly unset, as today.
