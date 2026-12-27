@@ -206,7 +206,7 @@ jobs:
           sudo pg_createcluster 16 main --locale=en_US.UTF-8 --encoding=UTF8 --port=5432 --start
           pg_isready -h localhost -p 5432 -t 30
           sudo -u postgres psql -v ON_ERROR_STOP=1 -c "ALTER USER postgres PASSWORD 'e2e'" -c "CREATE DATABASE suveren_as"
-          psql "$SUVEREN_DB_URL" -v ON_ERROR_STOP=1 -tAc "SELECT version(), current_setting('lc_collate')"
+          psql "$SUVEREN_DB_URL" -v ON_ERROR_STOP=1 -tAc "SELECT version(), datcollate FROM pg_database WHERE datname = current_database()"
 
       # Read by the Authority Server and the gateway the suite spawns (the
       # harness passes its whole environment on). Exported only for the "on"
