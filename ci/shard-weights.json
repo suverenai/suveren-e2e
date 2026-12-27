@@ -1,0 +1,20 @@
+{
+  "_note": "Seconds per Playwright spec file, all projects together, measured in CI with the list reporter. ci/pw-shard.mjs uses them only to balance the shards; a file missing here gets 8 s per test and still runs exactly once. Phone: run 51449264294 (device keys on).",
+  "playwright": {
+    "e2e/phone/approve-needs-check.spec.ts": 183,
+    "e2e/phone/computer-touch-id.spec.ts": 1,
+    "e2e/phone/dashboard-passkey.spec.ts": 3,
+    "e2e/phone/gateway-company-policy.spec.ts": 14,
+    "e2e/phone/gateway-give-on-phone.spec.ts": 33,
+    "e2e/phone/gateway-managed-team.spec.ts": 20,
+    "e2e/phone/gateway-start-setup.spec.ts": 31,
+    "e2e/phone/gateway-unlock-team-member.spec.ts": 2,
+    "e2e/phone/password-check.spec.ts": 101,
+    "e2e/phone/phone-app.spec.ts": 154,
+    "e2e/phone/phone-approve-action.spec.ts": 49,
+    "e2e/phone/skeleton-loading-touch-id.spec.ts": 76,
+    "e2e/phone/team-approval-colleague.spec.ts": 96,
+    "e2e/phone/team-approval-leaving.spec.ts": 216,
+    "e2e/phone/team-approval-removed-colleague.spec.ts": 96
+  }
+}

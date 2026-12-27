@@ -16,7 +16,9 @@ name: Protocol conformance E2E
 #
 # The jobs:
 #   offline — vectors, profiles, the MUST map. No server, no secrets.
-#   e2e     — the real stack, one leg per device-keys setting and Authority Server mode.
+#   e2e     — the real stack, one leg per device-keys setting and Authority Server mode. A leg from source runs as
+#             six shards on six runners (about 20 minutes instead of 40–70); the job named after the leg
+#             ("Full suite, device keys on, …") passes only when every shard of that leg passed.
 #   (the Touch ID journeys on macOS run in their own workflow, touchid.yml, so a missing macOS runner
 #   does not turn this run red.)
 # Every repository is public, so all jobs also run for pull requests from forks.
@@ -102,7 +104,7 @@ jobs:
         working-directory: hap-e2e
         run: npm run test:offline
 
-  # Turns the device_keys and as_mode inputs into the list of legs. Every trigger
+  # Turns the device_keys and as_mode inputs into the list of legs, and each leg into its shards. Every trigger
   # other than a dispatch runs both device-keys legs (off and on), from source.
   legs:
     name: Plan legs
@@ -110,6 +112,7 @@ jobs:
     timeout-minutes: 2
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      shards: ${{ steps.plan.outputs.shards }}
       image_specs: ${{ steps.plan.outputs.image_specs }}
     steps:
       - id: plan
@@ -136,17 +139,30 @@ jobs:
             both)   am='["source","image"]' ;;
             *)      echo "unknown as_mode: $AS_MODE" >&2; exit 1 ;;
           esac
-          echo "matrix={\"device_keys\":$dk,\"as_mode\":$am}" >> "$GITHUB_OUTPUT"
+          # Shards per leg. A leg from source runs on SOURCE_SHARDS runners: vitest --shard=<i>/<n> (vitest's own split,
+          # each file in exactly one shard) and, per Playwright config, ci/pw-shard.mjs (each spec file in exactly one
+          # shard, balanced by ci/shard-weights.json). An image leg stays one job: it runs a selection, and every shard
+          # would build the image again.
+          SOURCE_SHARDS=6
+          legs=$(jq -cn --argjson dk "$dk" --argjson am "$am" --argjson n "$SOURCE_SHARDS" \
+            '[$dk[] as $d | $am[] as $a | {device_keys: $d, as_mode: $a, shards: (if $a == "source" then $n else 1 end)}]')
+          echo "matrix={\"include\":$legs}" >> "$GITHUB_OUTPUT"
+          echo "shards={\"include\":$(jq -c '[.[] | . as $l | range(1; $l.shards + 1) | $l + {shard: .}]' <<< "$legs")}" >> "$GITHUB_OUTPUT"
           echo "image_specs=$IMAGE_SPECS" >> "$GITHUB_OUTPUT"
+          echo "legs: $legs"
 
+  # One shard of one leg. Every shard checks out, installs and builds the same refs itself: the build inside vitest's
+  # global setup takes about 50 s, less than moving the gateway's and the Authority Server's node_modules and build
+  # output between jobs would. Each shard has its own Postgres and starts its own servers, as a whole leg did.
   e2e:
-    name: Full suite, device keys ${{ matrix.device_keys }}, Authority Server from ${{ matrix.as_mode }} (needs the Suveren Authority Server)
+    name: Full suite, device keys ${{ matrix.device_keys }}, Authority Server from ${{ matrix.as_mode }}, shard ${{ matrix.shard }} of ${{ matrix.shards }}
     needs: legs
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.legs.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.legs.outputs.shards) }}
     runs-on: ubuntu-24.04  # Playwright 1.58 has no Chromium for ubuntu 26.04 (ubuntu-latest since 2026-11-17)
-    timeout-minutes: 75
+    # A shard runs about 15 minutes; an unsharded image leg about 10.
+    timeout-minutes: 45
 
     # The Authority Server stores everything in Postgres (no in-memory store).
     # The vitest harness carves a throwaway database per suite out of this
@@ -172,6 +188,8 @@ jobs:
     env:
       SUVEREN_DB_URL: postgres://postgres:e2e@localhost:5432/suveren_as
       SUVEREN_SEED_DEV_USERS: '1'
+      # Read by ci/pw-shard.mjs; "1/1" runs everything, as before sharding.
+      E2E_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
 
     steps:
       # Read by the Authority Server and the gateway the suite spawns (the
@@ -333,7 +351,13 @@ jobs:
         # what they cover and when they must be run. Everything that gates
         # reads, writes, bounds and receipts runs credential-free, which is
         # what makes this viable as a required check.
-        run: ci/selected.sh vitest npx vitest run
+        run: |
+          if [ "$E2E_SHARD" = 1/1 ]; then
+            ci/selected.sh vitest npx vitest run
+          else
+            # vitest's own split: files ordered by a hash of their path, cut into equal counts; each file in one shard.
+            ci/selected.sh vitest npx vitest run --shard="$E2E_SHARD"
+          fi
 
       # The browser journeys cover ground the vitest suite cannot reach:
       # authorization through the real wizard, revocation from the UI, the
@@ -344,13 +368,14 @@ jobs:
         # Spawns its own AS + gateway via global-setup, so it must not run
         # while the vitest suite holds those ports — hence a separate step
         # rather than a parallel job.
-        run: ci/selected.sh playwright npx playwright test
+        # --reporter=list: one line per test with its time, which ci/shard-weights.json is measured from.
+        run: node ci/pw-shard.mjs playwright.config.ts npx playwright test --reporter=list
 
       # A gateway is simulation OR production, never both (gateway#181): the
       # journeys on the practice systems run on their own simulation gateway.
       - name: Run browser journeys (simulation gateway)
         working-directory: hap-e2e
-        run: ci/selected.sh simulation npx playwright test -c playwright.simulation.config.ts
+        run: node ci/pw-shard.mjs playwright.simulation.config.ts npx playwright test -c playwright.simulation.config.ts --reporter=list
 
       # The phone approval app (device-keys step 11) against the real Authority
       # Server, switch on only: with the switch off every phone route answers
@@ -370,15 +395,47 @@ jobs:
           PLAYWRIGHT_HTML_REPORT: playwright-report/phone
         run: |
           npx playwright install --with-deps webkit
-          ci/selected.sh phone npx playwright test -c playwright.phone.config.ts --output test-results/phone --reporter=list,html
+          node ci/pw-shard.mjs playwright.phone.config.ts npx playwright test -c playwright.phone.config.ts --output test-results/phone --reporter=list,html
 
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-logs-device-keys-${{ matrix.device_keys }}-as-${{ matrix.as_mode }}
+          name: e2e-logs-device-keys-${{ matrix.device_keys }}-as-${{ matrix.as_mode }}-shard-${{ matrix.shard }}-of-${{ matrix.shards }}
           path: |
             hap-e2e/test-results/**
             hap-e2e/playwright-report/**
           if-no-files-found: ignore
           retention-days: 7
+
+  # One job per leg, named as the whole leg was before sharding: SUCCESS only when every shard of the leg ran and passed.
+  # This is the name to check ("every job SUCCESS by name"); a cancelled, skipped or missing shard fails it.
+  leg:
+    name: Full suite, device keys ${{ matrix.device_keys }}, Authority Server from ${{ matrix.as_mode }} (needs the Suveren Authority Server)
+    needs: [legs, e2e]
+    if: ${{ always() && needs.legs.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.legs.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Every shard passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: 'Full suite, device keys ${{ matrix.device_keys }}, Authority Server from ${{ matrix.as_mode }}, shard '
+          SHARDS: ${{ matrix.shards }}
+        run: |
+          # The latest attempt of every job in this run (a re-run of failed shards counts with its new result).
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | [.name, (.conclusion // .status)] | @tsv' > jobs.tsv
+          fail=0
+          for i in $(seq 1 "$SHARDS"); do
+            name="${PREFIX}${i} of ${SHARDS}"
+            result=$(awk -F'\t' -v n="$name" '$1 == n { print $2 }' jobs.tsv)
+            echo "${name}: ${result:-missing}"
+            [ "$result" = success ] || fail=1
+          done
+          exit "$fail"

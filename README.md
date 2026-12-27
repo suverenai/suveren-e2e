@@ -341,7 +341,15 @@ and one component of this one was not open source then.)
 PR, and nightly at 06:00 UTC (the macOS Touch ID journeys are their own workflow, `touchid.yml`, with the same
 triggers, so a missing macOS runner does not turn this run red). It checks out all six repos, installs each,
 builds `hap-records-mcp`, installs Chromium, then runs vitest followed by
-Playwright (sequentially — they compete for the same ports). The nightly also
+Playwright (sequentially — they compete for the same ports). A leg from source
+runs as six shards on six runners, about 20 minutes instead of 40–70: each
+shard runs its part of every runner (vitest `--shard`, and `ci/pw-shard.mjs`
+for each Playwright config), on its own Postgres and its own servers. Every
+test file runs in exactly one shard. `ci/shard-weights.json` (measured seconds
+per Playwright file) only balances the shards; a new file without a weight
+still runs. The job named after the leg (`Full suite, device keys on,
+Authority Server from source (needs the Suveren Authority Server)`) passes only
+when every shard of that leg passed: that is the name to check. The nightly also
 runs the self-hosted image legs (see *Running the suite against the self-hosted
 image*). The offline job checks out only this repo and fetches its three
 siblings the way a fresh clone does. Chromium is
@@ -370,8 +378,8 @@ them can see cross-repo drift, which is what this one is for.
 
 The full job can be dispatched against any `suveren-authority-server` branch and any
 `suveren-gateway` branch, with the device-keys switch off, on, or both. `both`
-runs two parallel legs and uploads logs per leg (`e2e-logs-device-keys-off-as-source`,
-`e2e-logs-device-keys-on-as-source`):
+runs two parallel legs and uploads logs per shard (`e2e-logs-device-keys-off-as-source-shard-1-of-6`
+… `e2e-logs-device-keys-on-as-source-shard-6-of-6`):
 
 ```
 gh workflow run e2e.yml -f as_ref=<branch> -f gateway_ref=<branch> -f device_keys=both
