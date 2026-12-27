@@ -17,7 +17,7 @@ name: Protocol conformance E2E
 # The jobs:
 #   offline — vectors, profiles, the MUST map. No server, no secrets.
 #   e2e     — the real stack, one leg per device-keys setting and Authority Server mode. A leg from source runs as
-#             six shards on six runners (about 20 minutes instead of 40–70); the job named after the leg
+#             six shards on six runners (ci/shard.mjs); the job named after the leg
 #             ("Full suite, device keys on, …") passes only when every shard of that leg passed.
 #   (the Touch ID journeys on macOS run in their own workflow, touchid.yml, so a missing macOS runner
 #   does not turn this run red.)
@@ -139,10 +139,9 @@ jobs:
             both)   am='["source","image"]' ;;
             *)      echo "unknown as_mode: $AS_MODE" >&2; exit 1 ;;
           esac
-          # Shards per leg. A leg from source runs on SOURCE_SHARDS runners: vitest --shard=<i>/<n> (vitest's own split,
-          # each file in exactly one shard) and, per Playwright config, ci/pw-shard.mjs (each spec file in exactly one
-          # shard, balanced by ci/shard-weights.json). An image leg stays one job: it runs a selection, and every shard
-          # would build the image again.
+          # Shards per leg. A leg from source runs on SOURCE_SHARDS runners; ci/shard.mjs says what runs where (vitest
+          # --shard; each Playwright browser config whole on one shard; the phone specs file by file). An image leg stays
+          # one job: it runs a selection, and every shard would build the image again.
           SOURCE_SHARDS=6
           legs=$(jq -cn --argjson dk "$dk" --argjson am "$am" --argjson n "$SOURCE_SHARDS" \
             '[$dk[] as $d | $am[] as $a | {device_keys: $d, as_mode: $a, shards: (if $a == "source" then $n else 1 end)}]')
@@ -192,7 +191,7 @@ jobs:
     env:
       SUVEREN_DB_URL: postgres://postgres:e2e@localhost:5432/suveren_as
       SUVEREN_SEED_DEV_USERS: '1'
-      # Read by ci/pw-shard.mjs; "1/1" runs everything, as before sharding.
+      # Read by ci/shard.mjs; "1/1" runs everything, as before sharding.
       E2E_SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
 
     steps:
@@ -368,13 +367,8 @@ jobs:
         # what they cover and when they must be run. Everything that gates
         # reads, writes, bounds and receipts runs credential-free, which is
         # what makes this viable as a required check.
-        run: |
-          if [ "$E2E_SHARD" = 1/1 ]; then
-            ci/selected.sh vitest npx vitest run
-          else
-            # vitest's own split: files ordered by a hash of their path, cut into equal counts; each file in one shard.
-            ci/selected.sh vitest npx vitest run --shard="$E2E_SHARD"
-          fi
+        # ci/shard.mjs: this shard's part (vitest --shard); unsharded, ci/selected.sh as before.
+        run: node ci/shard.mjs vitest npx vitest run
 
       # The browser journeys cover ground the vitest suite cannot reach:
       # authorization through the real wizard, revocation from the UI, the
@@ -386,13 +380,13 @@ jobs:
         # while the vitest suite holds those ports — hence a separate step
         # rather than a parallel job.
         # --reporter=list: one line per test with its time, which ci/shard-weights.json is measured from.
-        run: node ci/pw-shard.mjs playwright.config.ts npx playwright test --reporter=list
+        run: node ci/shard.mjs playwright npx playwright test --reporter=list
 
       # A gateway is simulation OR production, never both (gateway#181): the
       # journeys on the practice systems run on their own simulation gateway.
       - name: Run browser journeys (simulation gateway)
         working-directory: hap-e2e
-        run: node ci/pw-shard.mjs playwright.simulation.config.ts npx playwright test -c playwright.simulation.config.ts --reporter=list
+        run: node ci/shard.mjs simulation npx playwright test -c playwright.simulation.config.ts --reporter=list
 
       # The phone approval app (device-keys step 11) against the real Authority
       # Server, switch on only: with the switch off every phone route answers
@@ -412,7 +406,7 @@ jobs:
           PLAYWRIGHT_HTML_REPORT: playwright-report/phone
         run: |
           npx playwright install --with-deps webkit
-          node ci/pw-shard.mjs playwright.phone.config.ts npx playwright test -c playwright.phone.config.ts --output test-results/phone --reporter=list,html
+          node ci/shard.mjs phone npx playwright test -c playwright.phone.config.ts --output test-results/phone --reporter=list,html
 
       - name: Upload logs
         if: always()

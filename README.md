@@ -342,14 +342,15 @@ PR, and nightly at 06:00 UTC (the macOS Touch ID journeys are their own workflow
 triggers, so a missing macOS runner does not turn this run red). It checks out all six repos, installs each,
 builds `hap-records-mcp`, installs Chromium, then runs vitest followed by
 Playwright (sequentially — they compete for the same ports). A leg from source
-runs as six shards on six runners, about 20 minutes instead of 40–70: each
-shard runs its part of every runner (vitest `--shard`, and `ci/pw-shard.mjs`
-for each Playwright config), on its own Postgres and its own servers. Every
-test file runs in exactly one shard. `ci/shard-weights.json` (measured seconds
-per Playwright file) only balances the shards; a new file without a weight
-still runs. The job named after the leg (`Full suite, device keys on,
-Authority Server from source (needs the Suveren Authority Server)`) passes only
-when every shard of that leg passed: that is the name to check. The nightly also
+runs as six shards on six runners, each with its own Postgres and its own
+servers; `ci/shard.mjs` decides what runs where. Vitest splits itself
+(`--shard`). Each Playwright browser config (production, simulation) runs
+whole on one shard, because its specs share one gateway and build on each
+other's state. The phone specs are split file by file. Every test file runs in
+exactly one shard. `ci/shard-weights.json` (measured seconds) only balances
+the shards; a new file without a weight still runs. The job named after the
+leg (`Full suite, device keys on, Authority Server from source (needs the
+Suveren Authority Server)`) passes only when every shard of that leg passed: that is the name to check. The nightly also
 runs the self-hosted image legs (see *Running the suite against the self-hosted
 image*). The offline job checks out only this repo and fetches its three
 siblings the way a fresh clone does. Chromium is
