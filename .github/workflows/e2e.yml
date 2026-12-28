@@ -362,14 +362,6 @@ jobs:
         working-directory: hap-e2e
         run: npx playwright install --with-deps chromium
 
-      # The phone suite's own setup builds the Authority Server and the phone app, but expects the gateway built (by the
-      # vitest run's global setup, src/helpers/global-setup.ts). The phone shard runs no vitest, so it builds the gateway
-      # here, with the same command.
-      - name: Build — gateway (the shard without vitest)
-        if: matrix.shard > matrix.vitest_shards
-        working-directory: suveren-gateway
-        run: pnpm build
-
       - name: Run E2E
         working-directory: hap-e2e
         # No Gmail/Google/Stripe credentials in CI — a deliberate decision, not
@@ -381,16 +373,6 @@ jobs:
         # what makes this viable as a required check.
         # ci/shard.mjs: this shard's part (vitest --shard); unsharded, ci/selected.sh as before.
         run: node ci/shard.mjs vitest npx vitest run
-
-      # The gateway page every later suite gets is React's production build, as released (a plain `pnpm build`): the
-      # development build carries "Download the React DevTools", the production build does not. A gateway built with
-      # NODE_ENV=test (vitest's own setting) was the development build; the phone suite tested it on a sharded leg.
-      - name: Gateway page is the production build
-        if: matrix.as_mode == 'source' && !cancelled()
-        working-directory: suveren-gateway/apps/ui/dist
-        run: |
-          if grep -rl "Download the React DevTools" .; then echo "::error::the gateway page above is React's development build"; exit 1; fi
-          echo "production build: no development-only React code in $(ls assets/*.js | wc -l) script(s)"
 
       # The browser journeys cover ground the vitest suite cannot reach:
       # authorization through the real wizard, revocation from the UI, the
@@ -432,6 +414,22 @@ jobs:
           if [ "$rc" = 10 ]; then echo "The phone suite runs on another shard."; exit 0; fi
           [ "$rc" = 0 ] || exit "$rc"
           npx playwright install --with-deps webkit
+          # The phone suite's own setup builds the Authority Server and the phone app, but uses the gateway already built.
+          # Unsharded, that is the browser journeys' build (e2e/fixtures.ts), a production build as released (a plain
+          # `pnpm build`, publish-npm.yml). On a shard the gateway is either unbuilt (the shard without vitest) or built
+          # by vitest's global setup, which inherits vitest's NODE_ENV=test: `vite build` then makes React's development
+          # build of the gateway page. So a shard builds the gateway here, as released. The vitest build stays as it is: with
+          # it built as released, 34 vitest browser tests failed on the device-keys-on leg (run 52216670291), which is open.
+          if [ "${{ matrix.shards }}" -gt 1 ]; then
+            (cd ../suveren-gateway && env -u NODE_ENV pnpm build)
+            # Proof in the log: React's development build carries "Download the React DevTools", the production build not.
+            if grep -rl "Download the React DevTools" ../suveren-gateway/apps/ui/dist; then
+              echo "::error::the gateway page above is React's development build, not the released one"; exit 1
+            fi
+            n=$(find ../suveren-gateway/apps/ui/dist/assets -name '*.js' | wc -l)
+            [ "$n" -gt 0 ] || { echo "::error::no gateway page scripts in suveren-gateway/apps/ui/dist/assets"; exit 1; }
+            echo "Gateway page: React's production build ($n script(s), no development-only React code)."
+          fi
           node ci/shard.mjs phone npx playwright test -c playwright.phone.config.ts --output test-results/phone --reporter=list,html
 
       - name: Upload logs

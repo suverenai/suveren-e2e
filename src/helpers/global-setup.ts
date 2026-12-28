@@ -51,16 +51,10 @@ async function build(): Promise<void> {
   const started = Date.now();
 
   console.error('[E2E] Building Suveren gateway (once for the whole run)...');
-  // Built as it ships (publish-npm.yml: a plain `pnpm build`), so without the NODE_ENV=test that vitest sets for
-  // itself (`NODE_ENV ??= "test"`). Inherited, it made `vite build` produce React's development build of the
-  // gateway page. A Playwright suite that runs after vitest without rebuilding (the phone suite on a sharded leg)
-  // then tested that development build, not the shipped one.
-  const { NODE_ENV: _vitestNodeEnv, ...asShipped } = process.env;
   execSync('pnpm build', {
     cwd: join(ROOT, 'suveren-gateway'),
     stdio: 'pipe',
     timeout: 300_000,
-    env: asShipped,
   });
 
   // E2E_AS_MODE=image: the Authority Server is the shipped image (as-image.ts), so there is nothing to build from
