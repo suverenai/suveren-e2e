@@ -81,6 +81,8 @@ describe.skipIf(!available)("the page's /api proxy forwards only the page's own 
     ['PUT', '/api/groups/g1/profile-config/p1'],
     ['POST', '/api/groups/g1/invite'],
     ['GET', '/api/proposals/committed'],
+    ['GET', '/api/mandates/pending?domain=records'],
+    ['GET', `/api/profiles/${encodeURIComponent('a/../as/ticket')}`],
   ])('%s %s is answered by the gateway and never forwarded', async (method, path) => {
     const r = await call(method, path);
     expect(r.status, r.text).toBe(404);
@@ -95,7 +97,6 @@ describe.skipIf(!available)("the page's /api proxy forwards only the page's own 
   it.each([
     '/api/profiles',
     '/api/mandates/mine',
-    '/api/mandates/pending?domain=records',
     '/api/groups',
     '/api/groups/me',
     '/api/tickets/mine',
@@ -109,11 +110,21 @@ describe.skipIf(!available)("the page's /api proxy forwards only the page's own 
     expect(r.status, r.text).toBe(200);
   });
 
+  it('a profile read by its full id (a path, encoded into one segment) reaches the Authority Server and answers', async () => {
+    const list = await cp.authed(person.apiKey, 'GET', '/api/profiles');
+    const body = await list.json() as { profiles?: Array<{ id?: unknown }> };
+    const ids = (body.profiles ?? []).map((p) => p.id).filter((x): x is string => typeof x === 'string' && x.includes('/'));
+    expect(ids.length, JSON.stringify(body).slice(0, 300)).toBeGreaterThan(0);
+    const r = await call('GET', `/api/profiles/${encodeURIComponent(ids[0])}`);
+    expect(r.code, r.text).not.toBe('not_proxied');
+    expect(r.status, r.text).toBe(200);
+  });
+
   it("the page's writes and id routes are forwarded (the Authority Server answers them)", async () => {
     const team = await call('POST', '/api/groups', { name: `Proxy Team ${Date.now()}` });
     expect(team.status, team.text).toBeLessThan(300);
     const teamId = (JSON.parse(team.text) as { group: { id: string } }).group.id;
-    const profileId = encodeURIComponent('records@0.6');
+    const profileId = encodeURIComponent(((await (await cp.authed(person.apiKey, 'GET', '/api/profiles')).json()) as { profiles: Array<{ id: string }> }).profiles[0].id);
     for (const [method, path, body] of [
       ['GET', `/api/groups/${teamId}`],
       ['GET', `/api/groups/${teamId}/mandates`],
