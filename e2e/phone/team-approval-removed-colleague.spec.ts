@@ -7,8 +7,9 @@
  *   1. The colleague approves the owner's AI action on their own gateway page; the action runs (the baseline).
  *   2. The AI proposes a second action above the cap; the owner's MCP server is stopped so nothing can run it.
  *   3. The colleague approves it on their own gateway page with a valid device key; the Authority Server holds the decision.
- *   4. THEN the admin removes the colleague with a signed member list (version 3), and the Authority Server is made to NOT enforce
- *      the removal (its membership row of the colleague is switched back on), as a hacked or lazy server would.
+ *   4. THEN the admin removes the colleague with a signed member list (version 3). An honest Authority Server closes the approved
+ *      proposal at once (its only approval came from the colleague; asserted). Then it is made to NOT enforce the removal (its
+ *      membership row of the colleague is switched back on and the proposal put back as it was), as a hacked or lazy server would.
  *   5. THEN the owner's MCP server starts again, meets the committed proposal and refuses to run it: the colleague is not on the
  *      member list it has verified now. Nothing ran. (Server first: the Authority Server is asked first and, not enforcing the removal,
  *      issues a ticket; the gateway's own check is the last guard and does not use it.)
@@ -366,13 +367,27 @@ test('a colleague removed from the signed member list no longer counts at the ow
       expect(await recordTitles(gwA.dataDir), 'the owner\'s MCP server was down: nothing ran yet').not.toContain('Invoice after removal');
 
       // 4. THEN the admin removes the colleague (signed list version 3), and the Authority Server is made not to enforce it
-      // (the colleague's membership row is switched back on): only the owner's gateway can stop what happens next.
+      // (the colleague's membership row is switched back on, and the approved proposal it closed at the removal is put back as it
+      // was): only the owner's gateway can stop what happens next.
       const bobDidOnList = (await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1')).json?.members?.find((m: { name: string }) => m.name === bob.name)?.did as string | undefined;
       expect(bobDidOnList, 'the colleague is on the verified list').toBeTruthy();
+      expect((await db.query(`select status from proposals where id = $1`, [secondId])).rows[0].status, 'approved, waiting for the owner\'s gateway').toBe('committed');
+      const snapshot = `e2e_p4_${Date.now()}`;
+      await db.query(`create table ${snapshot} as select * from proposals where id = $1`, [secondId]);
       const removed = await call(gwA, 'POST', `/api/team-changes/${teamId}/remove`, withCheck({ did: bobDidOnList }));
       expect(removed.status, showRes(removed)).toBe(200);
       expect((await db.query(`select version from team_member_lists where team_id = $1 order by version`, [teamId])).rows.map((r: { version: number }) => r.version)).toEqual([1, 2, 3]);
+      // An honest Authority Server closes the approved proposal at the removal: its only approval came from the removed colleague
+      // (AS 0.6.x, security review 4b; the approved sentence of the ticket route).
+      const closedAtRemoval = (await db.query(`select status, refusal from proposals where id = $1`, [secondId])).rows[0] as { status: string; refusal: { code?: string; message?: string } | null };
+      expect(closedAtRemoval.status, 'the honest server closed it at the removal').toBe('refused');
+      expect(closedAtRemoval.refusal?.message).toBe('An approval on this action came from someone who is no longer in the team, so it no longer counts. Nothing ran.');
+      // The dishonest server: the removal is not applied, the proposal is as it was before it.
       await db.query(`update group_members set status = 'active', disabled_at = null, disabled_by = null where group_id = $1 and user_id = $2`, [teamId, bob.userId]);
+      await db.query(`delete from proposals where id = $1`, [secondId]);
+      await db.query(`insert into proposals select * from ${snapshot}`);
+      await db.query(`drop table ${snapshot}`);
+      expect((await db.query(`select status from proposals where id = $1`, [secondId])).rows[0].status).toBe('committed');
       const ownerTrust = await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1');
       expect(JSON.stringify(ownerTrust.json?.members ?? []), 'the owner\'s gateway no longer lists the colleague').not.toContain(bob.name);
 

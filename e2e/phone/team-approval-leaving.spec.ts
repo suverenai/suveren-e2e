@@ -424,8 +424,23 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     const benNow = (await db.query(`select status, disabled_by from group_members where group_id = $1 and user_id = $2`, [teamId, bob.userId])).rows[0];
     expect(benNow.status).toBe('disabled');
     expect(benNow.disabled_by, 'removed by the admin').toBe(alice.userId);
+    // AS 0.6.x (security review 4b): the approved action whose only approval was Ben's is closed AT THE REMOVAL, with the approved
+    // sentence, before any gateway asks for its ticket.
+    const p1AtRemoval = (await db.query(`select status, refusal from proposals where id = $1`, [p1])).rows[0] as { status: string; refusal: { code?: string; message?: string } | null };
+    expect(p1AtRemoval.status, 'closed at the removal, not left for the ticket').toBe('refused');
+    expect(p1AtRemoval.refusal?.message).toBe('An approval on this action came from someone who is no longer in the team, so it no longer counts. Nothing ran.');
+    // Walkthrough finding 7: the waiting action no longer names Ben among the people who may decide it; Cora can, so it stays open.
+    const p2AtRemoval = await proposalRow(p2);
+    expect(p2AtRemoval.status).toBe('pending');
+    expect(p2AtRemoval.pending_approvers, 'only Cora may decide it now').toEqual([carol.userId]);
 
     await ownerMcpUp();
+    // What the AI is told about the waiting action: one colleague can approve it, not two.
+    const p2Said = await callTool(agent!, 'check-pending-commitments', { proposal_id: p2 });
+    T(`2 the AI is told about the waiting action: ${p2Said.text.slice(0, 300)}`);
+    expect(p2Said.text, 'still waiting').toMatch(/PENDING/);
+    expect(p2Said.text, 'one colleague left who can approve').toMatch(/\b1 colleague\b/);
+    expect(p2Said.text, 'never the removed one counted').not.toMatch(/2 colleagues/);
     // The approved action does not run: the Authority Server no longer counts Ben's decision at the ticket. It does NOT close the action for
     // good: Cora can still decide it, so the proposal falls back to waiting (Ben's approval taken back) and nothing ran.
     await new Promise((r) => setTimeout(r, 20_000));
@@ -514,6 +529,15 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     const coraNow = (await db.query(`select status, disabled_by from group_members where group_id = $1 and user_id = $2`, [teamId, carol.userId])).rows[0];
     expect(coraNow.status).toBe('disabled');
     expect(coraNow.disabled_by).toBe('self');
+    // AS 0.6.x: her leave closes what her approval carried (4b) and what she alone could still decide (finding 7).
+    const p2bAtLeave = (await db.query(`select status, refusal from proposals where id = $1`, [p2b])).rows[0] as { status: string; refusal: { message?: string } | null };
+    expect(p2bAtLeave.status, 'the action only Cora approved is closed at her leave').toBe('refused');
+    expect(p2bAtLeave.refusal?.message).toBe('An approval on this action came from someone who is no longer in the team, so it no longer counts. Nothing ran.');
+    const p3AtLeave = (await db.query(`select status, refusal, pending_approvers from proposals where id = $1`, [p3])).rows[0] as { status: string; refusal: { code?: string; message?: string } | null; pending_approvers: string[] | null };
+    expect(p3AtLeave.status, 'the waiting action nobody left can approve is closed').toBe('refused');
+    expect(p3AtLeave.refusal?.code).toBe('APPROVAL_IMPOSSIBLE');
+    expect(p3AtLeave.pending_approvers ?? []).toEqual([]);
+    const p3Reason = p3AtLeave.refusal?.message ?? '';
     expect(await versions(), 'a leave is not a list version: the admin has not signed anything').toEqual([1, 2, 3, 4]);
 
     await ownerMcpUp();
@@ -521,6 +545,12 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(await recordTitles(gwA.dataDir), 'the action approved by a colleague who then left did not run').not.toContain('Invoice two');
     expect(await receipts(), 'no ticket on a leaver\'s decision').toBe(ticketsBefore2);
     expect((await proposalRow(p2b)).status).not.toBe('executed');
+    // What the AI is told about the waiting action that was closed: the Authority Server's reason, nothing ran, never a success.
+    const p3Said = await callTool(agent!, 'check-pending-commitments', { proposal_id: p3 });
+    T(`3 the AI is told about the closed waiting action: ${p3Said.text.slice(0, 400)}`);
+    expect(p3Said.text, 'the Authority Server\'s reason reaches the AI').toContain(p3Reason);
+    expect(p3Said.text).toMatch(/Nothing ran/);
+    expect(p3Said.text).not.toMatch(/PENDING|EXECUTED/);
 
     // The team's settings no longer accept someone who left as an approver, so no mandate can name her.
     const putCora = await http(stack.asUrl, 'PUT', `/api/groups/${teamId}/profile-config/${encodeURIComponent(charge)}`, {
@@ -537,13 +567,15 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(big6.text, 'refused with the Authority Server\'s reason').toContain("Nobody who is still in the team can approve this. The team admin adds an approver in the team's settings.");
     expect(big6.text).not.toMatch(/Proposal ID/);
     expect(await receipts(), 'no ticket was counted for it').toBe(ticketsBefore2);
-    // Cora's own decision on an action that still waited for her is refused by the Authority Server.
+    // Cora's own decision on the action that waited for her is refused by the Authority Server.
     const prop3 = await http(stack.asUrl, 'GET', `/api/proposals/${p3}`, { apiKey: alice.apiKey });
     const fp3 = (prop3.json?.proposal?.contentHash ?? prop3.json?.contentHash) as string | undefined;
     expect(fp3, show(prop3).slice(0, 200)).toMatch(/^sha256:/);
     const coraTries = await http(stack.asUrl, 'POST', `/api/proposals/${p3}/approve`, { apiKey: carol.apiKey, body: { domain: 'owner', proposalContentHash: fp3 } });
     expect(coraTries.status, show(coraTries)).toBeGreaterThanOrEqual(400);
-    expect(codeOf(coraTries), show(coraTries)).toBe('DECIDER_INVALID');
+    expect(coraTries.status).toBeLessThan(500);
+    // It was closed at her leave (above), so the answer is that it is decided, not that she may not decide.
+    expect(codeOf(coraTries), show(coraTries)).toBe('PROPOSAL_ALREADY_DECIDED');
     // The gateway's own refresh brings the leave in: it counts before the admin signed anything.
     const fresh = await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1');
     expect(fresh.json.state, showRes(fresh)).toBe('verified');
