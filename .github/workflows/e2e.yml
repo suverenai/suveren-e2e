@@ -382,6 +382,16 @@ jobs:
         # ci/shard.mjs: this shard's part (vitest --shard); unsharded, ci/selected.sh as before.
         run: node ci/shard.mjs vitest npx vitest run
 
+      # The gateway page every later suite gets is React's production build, as released (a plain `pnpm build`): the
+      # development build carries "Download the React DevTools", the production build does not. A gateway built with
+      # NODE_ENV=test (vitest's own setting) was the development build; the phone suite tested it on a sharded leg.
+      - name: Gateway page is the production build
+        if: matrix.as_mode == 'source' && !cancelled()
+        working-directory: suveren-gateway/apps/ui/dist
+        run: |
+          if grep -rl "Download the React DevTools" .; then echo "::error::the gateway page above is React's development build"; exit 1; fi
+          echo "production build: no development-only React code in $(ls assets/*.js | wc -l) script(s)"
+
       # The browser journeys cover ground the vitest suite cannot reach:
       # authorization through the real wizard, revocation from the UI, the
       # group journey, and — only here — a genuine TTL expiry against a
