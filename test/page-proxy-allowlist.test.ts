@@ -10,6 +10,7 @@
  *   3. Every route the page reads still reaches the Authority Server and answers as before; the writes the page makes are
  *      forwarded (their answer comes from the Authority Server, not `not_proxied`).
  *
+ * Not covered here: a gateway with an unlock password or a device chain (the e2e Playwright legs use the page there).
  * Skips against a gateway without the allowlist.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -75,7 +76,11 @@ describe.skipIf(!available)("the page's /api proxy forwards only the page's own 
     ['POST', '/api/authorizations/a1/delete'],
     ['GET', '/api/admin/users'],
     ['POST', '/api/auth/session'],
-    ['GET', '/api/as/mandate'],
+    ['POST', '/api/as/mandate'],
+    ['PUT', '/api/users/me/pubkey'],
+    ['PUT', '/api/groups/g1/profile-config/p1'],
+    ['POST', '/api/groups/g1/invite'],
+    ['GET', '/api/proposals/committed'],
   ])('%s %s is answered by the gateway and never forwarded', async (method, path) => {
     const r = await call(method, path);
     expect(r.status, r.text).toBe(404);
@@ -114,16 +119,17 @@ describe.skipIf(!available)("the page's /api proxy forwards only the page's own 
       ['GET', `/api/groups/${teamId}/mandates`],
       ['GET', `/api/groups/${teamId}/tickets`],
       ['GET', `/api/groups/${teamId}/earlier-rules`],
-      ['POST', `/api/groups/${teamId}/invite`],
       ['GET', `/api/groups/${teamId}/profile-config/${profileId}`],
       ['GET', `/api/groups/${teamId}/profile-config/${profileId}/approvers/pubkeys`],
       ['GET', `/api/profiles/${profileId}`],
-      ['GET', `/api/users/${encodeURIComponent(person.user.id)}/pubkey`],
       ['PUT', '/api/users/me/identity-disclosure', { always: false }],
       ['GET', '/api/authorizations/none'],
       ['POST', '/api/authorizations/none/revoke', { reason: 'e2e' }],
       ['GET', '/api/proposals/none'],
       ['POST', '/api/proposals/none/reject', {}],
+      ['POST', '/api/proposals/none/withdraw', {}],
+      ['POST', `/api/groups/${teamId}/earlier-rules/dismiss`],
+      ['DELETE', '/api/groups/join'],
       ['GET', '/api/groups/create/preview'],
       ['GET', '/api/groups/join/preview?inviteCode=none'],
       ['POST', `/api/groups/${teamId}/leave`],
