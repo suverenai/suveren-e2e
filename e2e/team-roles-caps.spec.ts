@@ -688,6 +688,8 @@ test.describe('Team approval from a row (UI spec §12.2)', () => {
       approvalRecordId = p.approvedBy?.[team.lisa.id]?.receiptId ?? '';
     }).toPass({ timeout: 30_000 });
     expect(approvalRecordId).not.toBe('');
+    // Nothing has run yet: Lisa's card waits, and says the owner's gateway runs it now (approved by the owner, 2026-12-29).
+    await expect(page.getByTestId('decision-waiting')).toContainText("'s gateway runs it now", { timeout: 15_000 });
 
     // One approval, one ticket, one id everywhere (0.59 Touch ID kit walk: Ben's stamp showed his approval record's id as
     // "Ticket …", Anna's Tickets page another id). Tom's side asks for the ticket of the approved proposal, as his gateway
