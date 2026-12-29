@@ -82,9 +82,13 @@ describe('cumulative_usage on the mandate summary', () => {
     expect(usage).toContainEqual(expect.objectContaining({ field: 'transaction_count_daily_max', action_type: 'subscribe', used: 2, limit: 3 }));
   });
 
-  it('is not given to someone outside the mandate\'s group; the rest of the summary is unchanged', async () => {
-    const body = (await summary(stranger)) as Record<string, unknown>;
+  // AS security review A6-8 (AS 0.6.2): someone outside the mandate's group gets no summary at all (404, as for an unknown id),
+  // so neither the usage nor the rest (owner, group, mode) of another tenant's mandate.
+  it('is not given to someone outside the mandate\'s group: 404, like an unknown id', async () => {
+    const res = await fetch(`${SP_URL}/api/authorizations/${authorizationId}`, { headers: { 'X-API-Key': stranger } });
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as Record<string, unknown>;
     expect(body.cumulative_usage).toBeUndefined();
-    expect(body.authorization_id).toBe(authorizationId);
+    expect(body.authorization_id).toBeUndefined();
   });
 });
