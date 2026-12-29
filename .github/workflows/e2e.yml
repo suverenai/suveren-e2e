@@ -171,26 +171,9 @@ jobs:
     # server (ProcessManager.provisionAsStorage); the browser journeys use it
     # directly. SUVEREN_SEED_DEV_USERS seeds the fixed test operator the suites
     # sign in with — test-only, refused by the AS in the self-hosted edition.
-    services:
-      postgres:
-        # The official Postgres image from AWS's public mirror of Docker Official Images (same digest as Docker Hub's
-        # postgres:16, checked 2026-12-16). Docker Hub refused anonymous pulls from the runners ("toomanyrequests") and
-        # failed whole legs at "Initialize containers".
-        # Image legs only: the container Authority Server reaches this Postgres through host.docker.internal. The shards
-        # from source use the runner's own Postgres 16 (step "Postgres 16 on the runner"): twelve shards pulling at once
-        # hit AWS's anonymous limit too ("toomanyrequests: Data limit exceeded", run 52166808437). An empty image skips
-        # the service.
-        image: ${{ matrix.as_mode == 'image' && 'public.ecr.aws/docker/library/postgres:16' || '' }}
-        env:
-          POSTGRES_PASSWORD: e2e
-          POSTGRES_DB: suveren_as
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+    # Every leg uses the runner's own Postgres 16 (step "Postgres 16 on the runner"), so nothing is pulled. Image pulls
+    # from a shared runner IP were refused at both registries: Docker Hub ("toomanyrequests") and AWS's public mirror
+    # ("toomanyrequests: Data limit exceeded", nightlies 51790923110 and 52110958542, run 52166808437).
     env:
       SUVEREN_DB_URL: postgres://postgres:e2e@localhost:5432/suveren_as
       SUVEREN_SEED_DEV_USERS: '1'
@@ -199,18 +182,36 @@ jobs:
       E2E_VITEST_SHARDS: ${{ matrix.vitest_shards }}
 
     steps:
-      # The same server as the image legs' container: Postgres 16, its default settings, a cluster in en_US.UTF-8 (the
-      # official image's locale, so text sorts the same), user postgres with password e2e, database suveren_as, on
-      # localhost:5432. The runner image ships it, so nothing is pulled.
+      # Postgres 16 as the official postgres:16 image runs it: its default settings, a cluster in en_US.UTF-8 (the image's
+      # locale, so text sorts the same), user postgres with password e2e, database suveren_as, on localhost:5432. The
+      # runner image ships it, so nothing is pulled. The step fails if the runner's major version is not 16.
+      # Image legs: the Authority Server container reaches it through host.docker.internal, which is the docker0
+      # bridge address on Linux (--add-host=host.docker.internal:host-gateway, src/helpers/as-image.ts). So the server
+      # also listens there, and accepts password logins from the default bridge network only.
       - name: Postgres 16 on the runner
-        if: matrix.as_mode == 'source'
         run: |
           sudo locale-gen en_US.UTF-8
+          pg_lsclusters
           if pg_lsclusters -h | grep -q '^16 main '; then sudo pg_dropcluster --stop 16 main; fi
-          sudo pg_createcluster 16 main --locale=en_US.UTF-8 --encoding=UTF8 --port=5432 --start
+          sudo pg_createcluster 16 main --locale=en_US.UTF-8 --encoding=UTF8 --port=5432
+          if [ "${{ matrix.as_mode }}" = image ]; then
+            BRIDGE=$(ip -4 -o addr show docker0 | awk '{print $4}')
+            [ -n "$BRIDGE" ] || { echo "::error::no docker0 bridge on this runner"; exit 1; }
+            echo "docker0: $BRIDGE"
+            sudo -u postgres tee /etc/postgresql/16/main/conf.d/e2e-docker.conf >/dev/null <<< "listen_addresses = 'localhost,${BRIDGE%/*}'"
+            echo "host all all $(python3 -c "import ipaddress,sys; print(ipaddress.ip_interface(sys.argv[1]).network)" "$BRIDGE") scram-sha-256" \
+              | sudo tee -a /etc/postgresql/16/main/pg_hba.conf >/dev/null
+          fi
+          sudo pg_ctlcluster 16 main start
           pg_isready -h localhost -p 5432 -t 30
           sudo -u postgres psql -v ON_ERROR_STOP=1 -c "ALTER USER postgres PASSWORD 'e2e'" -c "CREATE DATABASE suveren_as"
           psql "$SUVEREN_DB_URL" -v ON_ERROR_STOP=1 -tAc "SELECT version(), datcollate FROM pg_database WHERE datname = current_database()"
+          major=$(psql "$SUVEREN_DB_URL" -tAc "SHOW server_version_num")
+          [ "${major:0:2}" = 16 ] || { echo "::error::the runner's Postgres is $major, not 16"; exit 1; }
+          if [ "${{ matrix.as_mode }}" = image ]; then
+            # The container's way in (the bridge address, password login), checked before any test relies on it.
+            PGPASSWORD=e2e psql -h "${BRIDGE%/*}" -U postgres -d suveren_as -v ON_ERROR_STOP=1 -tAc "SELECT 'reachable on the docker bridge'"
+          fi
 
       # Read by the Authority Server and the gateway the suite spawns (the
       # harness passes its whole environment on). Exported only for the "on"
@@ -358,8 +359,10 @@ jobs:
       # Before vitest, not just before the browser journeys: report-e2e.test.ts
       # lays out the gateway's rendered report and UI in Chromium inside the
       # vitest run, and fails (it does not skip) without a browser.
+      # The same apt mirror as WebKit's below, so the same own limit (about 30 s normally, run 52219167995).
       - name: Install Playwright browser
         working-directory: hap-e2e
+        timeout-minutes: 10
         run: npx playwright install --with-deps chromium
 
       - name: Run E2E
@@ -401,19 +404,35 @@ jobs:
       # Runs even when an earlier step failed: it has its own stack and ports,
       # so a vitest failure does not hide the phone result.
       # Image legs: only with a selection (image_specs) that names phone specs; without one it is skipped there.
-      - name: Run phone app journeys
+      # Which shard runs the phone suite. Only that one installs WebKit (apt took 15 minutes on one runner, run
+      # 52186742930).
+      - name: Phone app journeys on this shard?
+        id: phone
         if: matrix.device_keys == 'on' && (matrix.as_mode == 'source' || needs.legs.outputs.image_specs != '') && !cancelled()
+        working-directory: hap-e2e
+        run: |
+          rc=0; node ci/shard.mjs phone --check || rc=$?
+          if [ "$rc" = 10 ]; then echo "The phone suite runs on another shard."; echo "run=no" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "$rc" = 0 ] || exit "$rc"
+          echo "run=yes" >> "$GITHUB_OUTPUT"
+
+      # Its own limit: a slow apt mirror once took 29 minutes here and ran the whole job into its timeout (run
+      # 51341856607), and 15 minutes in run 52186742930. It normally takes under a minute (about 40 s in run
+      # 52219167995). Past 10 minutes it fails here, by name: a runner capacity failure to rerun.
+      - name: Install Playwright WebKit (phone app journeys)
+        if: steps.phone.outputs.run == 'yes' && !cancelled()
+        working-directory: hap-e2e
+        timeout-minutes: 10
+        run: npx playwright install --with-deps webkit
+
+      - name: Run phone app journeys
+        if: steps.phone.outputs.run == 'yes' && !cancelled()
         working-directory: hap-e2e
         env:
           HAP_E2E_PHONE_STRICT: '1'
           # Its own report folder, so the browser journeys' report is kept.
           PLAYWRIGHT_HTML_REPORT: playwright-report/phone
         run: |
-          # Only the shard that runs the phone suite installs WebKit (apt took 15 minutes on one runner, run 52186742930).
-          rc=0; node ci/shard.mjs phone --check || rc=$?
-          if [ "$rc" = 10 ]; then echo "The phone suite runs on another shard."; exit 0; fi
-          [ "$rc" = 0 ] || exit "$rc"
-          npx playwright install --with-deps webkit
           # The phone suite's own setup builds the Authority Server and the phone app, but uses the gateway already built.
           # Unsharded, that is the browser journeys' build (e2e/fixtures.ts), a production build as released (a plain
           # `pnpm build`, publish-npm.yml). On a shard the gateway is either unbuilt (the shard without vitest) or built
