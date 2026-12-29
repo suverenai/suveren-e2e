@@ -25,6 +25,7 @@ import { ControlPlaneClient, PROFILES_DIR, GW_DIR, newSecret, startControlPlane,
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(19858);
 const CP_PORT = e2ePort(19859);
@@ -72,6 +73,7 @@ async function signedIn(): Promise<Page> {
   await page.locator('input[type="password"]').fill(user.apiKey);
   await page.locator('button:has-text("Sign In")').click();
   await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+  await settleAfterSignIn(page);
   return page;
 }
 

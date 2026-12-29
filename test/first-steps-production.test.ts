@@ -27,6 +27,7 @@ import { localProfilesForAs } from '../src/helpers/local-profiles.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(18890);
 const CP_PORT = e2ePort(18891);
@@ -126,6 +127,7 @@ describe.skipIf(!available)('first steps and the mandate duration on a productio
     await page.locator('input[type="password"]').fill(user.apiKey);
     await page.locator('button:has-text("Sign In")').click();
     await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+    await settleAfterSignIn(page);
   }, 300_000);
 
   afterAll(async () => {

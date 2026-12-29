@@ -25,6 +25,7 @@ export default defineConfig({
       'test/conformance-map.test.ts',
       'test/as-dir.test.ts',
       'test/vies-checked-day.test.ts',
+      'test/vapid-key.test.ts',
     ],
     testTimeout: 30_000,
     sequence: { concurrent: false },

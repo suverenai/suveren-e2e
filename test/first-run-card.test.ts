@@ -27,6 +27,7 @@ import { ControlPlaneClient, PROFILES_DIR, newSecret, startControlPlane, startMc
 import { localProfilesForAs } from '../src/helpers/local-profiles.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(19700);
 const CP_PORT = e2ePort(19701);
@@ -108,6 +109,7 @@ describe.skipIf(!available)('first-run card (real AS + gateway UI + simulation m
     await page.locator('input[type="password"]').fill(user.apiKey);
     await page.locator('button:has-text("Sign In")').click();
     await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+    await settleAfterSignIn(page);
   }, 300_000);
 
   afterAll(async () => {

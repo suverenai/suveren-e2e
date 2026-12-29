@@ -18,6 +18,7 @@ import { ViesStub } from '../src/helpers/vies-stub.js';
 import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
 import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const SHOTS = process.env.HAP_E2E_SHOTS_DIR;
 const MASTER_DATA = `${P}/master-data@0.1`;
@@ -52,6 +53,7 @@ async function openCard(): Promise<{ page: Page; tile: ReturnType<Page['locator'
   await page.locator('input[type="password"]').fill(s.apiKey);
   await page.locator('button:has-text("Sign In")').click();
   await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+  await settleAfterSignIn(page);
   await page.locator('.sidebar a[href="/approvals"]').click();
   await page.waitForURL('**/approvals');
   await openFirstApprovalInPanel(page);

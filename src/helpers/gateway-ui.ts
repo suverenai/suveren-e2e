@@ -91,3 +91,41 @@ export async function openFirstApprovalInPanel(page: Page): Promise<void> {
   }
   await shown.waitFor({ state: 'visible', timeout: 20_000 });
 }
+
+/**
+ * This browser signs in on the gateway page with the password once, then has no page session again, so the next load
+ * shows the unlock form. Since gateway 0.59 (security review 1b, gateway #370) a touch opens the page only in a browser
+ * that signed in there with the password before: the password sign-in gives it an HttpOnly `suveren_touch_<port>`
+ * cookie and a key in local storage, and only then does the unlock form offer "Unlock with Touch ID". A person does the
+ * same once per browser after the update. Only the page session cookie is dropped (the page keeps its header token in
+ * memory, so the next load has none); the vault and the touch secrets stay as they were.
+ */
+export async function passwordOnceInThisBrowser(page: Page, gatewayUrl: string, password: string): Promise<void> {
+  await page.goto(`${gatewayUrl}/login`);
+  await page.locator('#unlock-password').fill(password, { timeout: 30_000 });
+  await page.locator('#unlock-password').press('Enter');
+  await page.locator('.page-title').first().waitFor({ state: 'visible', timeout: 30_000 });
+  // The touch cookie has Path=/auth: cookies(url) returns only cookies whose path matches that URL, so ask for an /auth URL.
+  const touch = (await page.context().cookies(`${gatewayUrl}/auth/platform/status`)).filter((c) => c.name.startsWith('suveren_touch_'));
+  if (touch.length === 0) throw new Error('the password sign-in gave this browser no suveren_touch_<port> cookie');
+  await page.context().clearCookies({ name: 'suveren_page_session' });
+}
+
+/**
+ * After an account-key sign-in, wait for a real page. A gateway with device keys on and no unlock password yet offers the
+ * password ONCE after that sign-in ("Set an unlock password", suveren-gateway apps/ui/src/App.tsx). It is an offer, not a
+ * gate: leave it by an in-page navigation to the dashboard, as e2e/fixtures.ts `settleAfterSignIn` does (a full page load
+ * would drop the key, which lives only in the page's memory). On other gateways the page goes on to the dashboard itself.
+ */
+export async function settleAfterSignIn(page: Page): Promise<void> {
+  const offer = page.getByRole('heading', { name: 'Set an unlock password' });
+  const real = page.locator('.page-title');
+  await Promise.race([
+    offer.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {}),
+    real.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {}),
+  ]);
+  if (await offer.isVisible().catch(() => false)) {
+    await page.evaluate(() => { history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate')); });
+  }
+  await real.first().waitFor({ state: 'visible', timeout: 15_000 });
+}

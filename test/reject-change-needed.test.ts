@@ -28,6 +28,7 @@ import {
   grantRecordsMandate, newSecret, startControlPlane, startMcpServer, textOf, type StackOptions,
 } from '../src/helpers/gateway-stack.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(19860);
 const CP_PORT = e2ePort(19861);
@@ -80,6 +81,7 @@ async function approvalsPage(): Promise<Page> {
   await page.locator('input[type="password"]').fill(user.apiKey);
   await page.locator('button:has-text("Sign In")').click();
   await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+  await settleAfterSignIn(page);
   await page.locator('.sidebar a[href="/approvals"]').click();
   await page.waitForURL('**/approvals');
   return page;
