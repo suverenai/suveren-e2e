@@ -105,7 +105,8 @@ export async function passwordOnceInThisBrowser(page: Page, gatewayUrl: string, 
   await page.locator('#unlock-password').fill(password, { timeout: 30_000 });
   await page.locator('#unlock-password').press('Enter');
   await page.locator('.page-title').first().waitFor({ state: 'visible', timeout: 30_000 });
-  const touch = (await page.context().cookies(gatewayUrl)).filter((c) => c.name.startsWith('suveren_touch_'));
+  // The touch cookie has Path=/auth: cookies(url) returns only cookies whose path matches that URL, so ask for an /auth URL.
+  const touch = (await page.context().cookies(`${gatewayUrl}/auth/platform/status`)).filter((c) => c.name.startsWith('suveren_touch_'));
   if (touch.length === 0) throw new Error('the password sign-in gave this browser no suveren_touch_<port> cookie');
   await page.context().clearCookies({ name: 'suveren_page_session' });
 }
