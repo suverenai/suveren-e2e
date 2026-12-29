@@ -281,14 +281,18 @@ describe.skipIf(SKIP_IMAGE)('Upgrade from a gateway with no pairing record, swit
     try {
       const listed = textOf(await client.callTool({ name: 'list-authorizations', arguments: { domain: 'records' } }));
       expect(listed, "an AS1 grant is still advertised to the agent after switching to AS2").not.toContain(INTENT);
-      // With no pairing record there is nothing to compare at boot; the
-      // post-sign-in resync with AS2 is what purges the AS1 entry (AS2 does
-      // not know that grant). Allow it a bounded moment, then require it gone.
-      const storedGates = async () =>
-        ((await (await fetch(`http://localhost:${ports.mcp}/health`)).json()) as { storedGates: number }).storedGates;
-      const deadline = Date.now() + 20_000;
-      while ((await storedGates()) > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 500));
-      expect(await storedGates(), 'AS1 gate entries survived the switch to AS2').toBe(0);
+      // With no pairing record there is nothing to compare at boot. AS2 does not know the AS1 grant, but that answer is unsigned:
+      // a server saying "I do not know this mandate" never deletes the person's stored intent (recheck R4 F2, gateway
+      // fix/resync-keep-unknown-mandate). The entry stays on disk, unused: the resync reports it kept, it is not advertised, and
+      // a write under it is refused (checked again after the resync).
+      const resync = await fetch(`http://localhost:${ports.mcp}/internal/resync-gates`, { method: 'POST', headers: { 'X-Internal-Secret': secret } });
+      expect(resync.status).toBe(200);
+      const body = (await resync.json()) as { synced?: number; orphaned?: number; kept?: number };
+      expect(body, JSON.stringify(body)).toMatchObject({ synced: 0, orphaned: 0, kept: 1 });
+      const storedGates = ((await (await fetch(`http://localhost:${ports.mcp}/health`)).json()) as { storedGates: number }).storedGates;
+      expect(storedGates, 'the AS1 intent was deleted on AS2\'s word alone').toBe(1);
+      const again = textOf(await client.callTool({ name: 'list-authorizations', arguments: { domain: 'records' } }));
+      expect(again, 'an AS1 grant is advertised after the resync with AS2').not.toContain(INTENT);
     } finally {
       await client.close().catch(() => {});
     }
