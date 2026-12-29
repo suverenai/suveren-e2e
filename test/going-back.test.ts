@@ -281,7 +281,15 @@ async function noteTitles(c: Client): Promise<string[]> {
   return [...r.text.matchAll(/"title"\s*:\s*"([^"]*)"/g)].map((m) => m[1]);
 }
 async function write(c: Client, title: string): Promise<string> {
-  const w = await callTool(c, 'records__create_record', { title, content: `${title}.`, type: 'note' });
+  // Unlocking the page while the vault is already open makes the gateway sign in again by its device key; in that moment
+  // the MCP server holds no session and tells the AI it is reconnecting, that nothing ran, and to try again
+  // (session-reasons.ts `reconnecting`, locked-notice.ts). An AI that follows that does what this does: it tries again.
+  // Only that notice is retried, and only for 90 s; every other answer is checked as before.
+  let w = await callTool(c, 'records__create_record', { title, content: `${title}.`, type: 'note' });
+  for (const end = Date.now() + 90_000; w.isError && /reconnecting by itself\. Nothing ran\./.test(w.text) && Date.now() < end;) {
+    await new Promise((r) => setTimeout(r, 3_000));
+    w = await callTool(c, 'records__create_record', { title, content: `${title}.`, type: 'note' });
+  }
   expect(w.isError, w.text).toBe(false);
   const id = /Proposal ID: (\S+?)\./.exec(w.text)?.[1];
   expect(id, `the write did not wait for approval: ${w.text}`).toBeTruthy();
