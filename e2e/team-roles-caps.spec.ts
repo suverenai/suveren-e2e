@@ -712,5 +712,7 @@ test.describe('Team approval from a row (UI spec §12.2)', () => {
     }).toPass({ timeout: 30_000 });
     expect(stampText).not.toContain(approvalRecordId.slice(0, 8));
     expect(stampText).not.toMatch(/Ticket/);
+    // The line the owner approved (2026-12-29): "<Owner>'s gateway runs it now" ("The owner's …" when no name is known).
+    expect(stampText).toMatch(/'s gateway runs it now/);
   });
 });
