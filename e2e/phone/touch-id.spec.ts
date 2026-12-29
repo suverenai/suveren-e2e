@@ -28,6 +28,7 @@ import { connectDb, enrolmentCode, newPerson, until, stackFromEnv, type PhoneSta
 import { GatewayClient } from '../../src/helpers/gateway-client';
 import { RECORDS_INTEGRATION, recordTitles } from '../../src/helpers/gateway-stack';
 import { expectStampCentred, expectStampCentredAtSizes, expectButtonTextFits } from './stamp-centre';
+import { passwordOnceInThisBrowser } from '../../src/helpers/gateway-ui';
 
 const helper = process.env.HAP_E2E_HELPER_APP;
 const unavailable = process.env.HAP_E2E_PHONE_UNAVAILABLE ?? process.env.HAP_E2E_PHONE_GW_UNAVAILABLE;
@@ -108,7 +109,11 @@ test('Touch ID on the gateway page: set-up, unlock, give, the card in place, an 
   const internal = new GatewayClient(MCP_URL, process.env.HAP_E2E_PHONE_GW_SECRET);
   await internal.addIntegration(RECORDS_INTEGRATION as Parameters<GatewayClient['addIntegration']>[0]);
 
-  // The page: unlocked with Touch ID (no password typed).
+  // Since gateway 0.59 (#370) a touch opens the page only in a browser that signed in there with the password before:
+  // this browser does so once, as a person does after the update; then its page session is gone again.
+  await passwordOnceInThisBrowser(page, gw, PASSWORD);
+
+  // The page: unlocked with Touch ID (no password typed this time).
   await page.goto(gw);
   await expect(page.getByRole('button', { name: 'Unlock with Touch ID' })).toBeVisible({ timeout: 30_000 });
   await shot('t1-unlock-screen');

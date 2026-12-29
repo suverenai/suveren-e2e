@@ -30,6 +30,7 @@ import { join, } from 'node:path';
 import { ProcessManager } from '../../src/helpers/process-manager';
 import { newSecret, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
 import { connectDb, enrolmentCode, newPerson, stackFromEnv, type PhoneStack, type Person } from '../../src/helpers/phone-app';
+import { passwordOnceInThisBrowser } from '../../src/helpers/gateway-ui';
 
 const unavailable = process.env.HAP_E2E_PHONE_UNAVAILABLE ?? process.env.HAP_E2E_PHONE_GW_UNAVAILABLE;
 const helper = process.env.HAP_E2E_HELPER_APP;
@@ -221,6 +222,9 @@ test('DEC-98: every main page loads in one go under a slow network (CLS < 0.05),
   if (helper) {
     const en = await fetch(`${gw}/auth/platform/enable`, { method: 'POST', headers, body: JSON.stringify({ password: PASSWORD }) });
     expect(en.status, await en.clone().text()).toBe(200);
+    // Since gateway 0.59 (#370) the unlock form offers Touch ID only in a browser that signed in there with the password
+    // before: this browser does so once (at full speed, before the measuring starts), then has no page session again.
+    await passwordOnceInThisBrowser(page, gw, PASSWORD);
   }
 
   await watchPage(page);
