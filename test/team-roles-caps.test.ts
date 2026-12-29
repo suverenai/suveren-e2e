@@ -400,6 +400,41 @@ describe.skipIf(!hasTeamRolesCaps)('Proposer exclusion — the proposer cannot a
     expect(approved.body.status).toBe('committed');
     expect(approved.body.approvedCount).toBe(1);
   });
+
+  // AS 0.6.1: the account that FILED the proposal (a teammate, filing under the grantor's mandate, as a team member's gateway
+  // does) is refused as its approver, and is never counted. Before 0.6.1 the check read the team's row as "not a team" and let
+  // the filer's approval commit the proposal. Real accounts in a real team: nothing here stands in for the group's stored shape.
+  it('a teammate who filed under the grantor\'s mandate cannot approve their own filing; only another teammate\'s approval counts', async () => {
+    const cfg = await putProfileConfig(grantor.apiKey, teamGroupId, PURCHASE_ID, {
+      approvers: [grantor.id, approverA.id, approverB.id],
+      grantors: [grantor.id],
+      approvals: 1,
+      caps: { spend_max: { value: 100, kind: 'approval' } },
+    });
+    expect(cfg.status).toBe(200);
+    const executionContext = { spend: 260, currency: 'EUR', category: 'office', action_type: 'purchase' };
+    const filed = await api('POST', '/api/proposals', approverA.apiKey, {
+      authorization_id: authorizationIdB,
+      profile_id: PURCHASE_ID,
+      created_by: grantor.id,
+      tool: 'purchase__order',
+      tool_args: { item: 'Filed by a teammate', spend: 260 },
+      execution_context: executionContext,
+      pending_approvers: [approverA.id, approverB.id],
+    });
+    expect(filed.status, JSON.stringify(filed.body)).toBe(201);
+    const proposal = filed.body.proposal as { id: string };
+
+    const own = await api('POST', `/api/proposals/${proposal.id}/approve`, approverA.apiKey);
+    expect(own.status, JSON.stringify(own.body)).toBe(403);
+    expect((own.body as { errors?: Array<Record<string, unknown>> }).errors?.[0]?.code).toBe('APPROVER_IS_PROPOSER');
+
+    // Another teammate's approval commits it, and it is the only one counted (the filer's was never recorded).
+    const other = await api('POST', `/api/proposals/${proposal.id}/approve`, approverB.apiKey);
+    expect(other.status, JSON.stringify(other.body)).toBe(200);
+    expect(other.body.status).toBe('committed');
+    expect(other.body.approvedCount).toBe(1);
+  });
 });
 
 // ── 4. No approvers → every cap is hard; an impossible approver set refuses the TICKET, no dead proposal (sales@0.4) ─
