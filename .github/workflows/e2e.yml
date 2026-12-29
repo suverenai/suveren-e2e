@@ -208,10 +208,6 @@ jobs:
           psql "$SUVEREN_DB_URL" -v ON_ERROR_STOP=1 -tAc "SELECT version(), datcollate FROM pg_database WHERE datname = current_database()"
           major=$(psql "$SUVEREN_DB_URL" -tAc "SHOW server_version_num")
           [ "${major:0:2}" = 16 ] || { echo "::error::the runner's Postgres is $major, not 16"; exit 1; }
-          if [ "${{ matrix.as_mode }}" = image ]; then
-            # The container's way in (the bridge address, password login), checked before any test relies on it.
-            PGPASSWORD=e2e psql -h "${BRIDGE%/*}" -U postgres -d suveren_as -v ON_ERROR_STOP=1 -tAc "SELECT 'reachable on the docker bridge'"
-          fi
 
       # Read by the Authority Server and the gateway the suite spawns (the
       # harness passes its whole environment on). Exported only for the "on"
@@ -331,6 +327,19 @@ jobs:
             docker build -t suveren-as:e2e --build-arg "$NODE_ARG" .
           fi
           docker image inspect --format '{{.Id}}' suveren-as:e2e
+
+      # The container's way to the runner's Postgres, checked from a container before any test relies on it: the same
+      # --add-host as src/helpers/as-image.ts, the password login, from the bridge network. (From the runner itself the
+      # bridge address is reached from the runner's own address, which pg_hba.conf rightly does not admit.)
+      - name: Postgres reachable from a container (image leg)
+        if: matrix.as_mode == 'image'
+        working-directory: suveren-authority-server
+        run: |
+          docker run --rm --add-host=host.docker.internal:host-gateway --entrypoint node suveren-as:e2e -e '
+            const { Client } = require(require.resolve("pg", { paths: [process.cwd(), "/app", "/app/apps/as"] }));
+            const c = new Client({ connectionString: "postgres://postgres:e2e@host.docker.internal:5432/suveren_as" });
+            c.connect().then(() => c.query("SELECT 1")).then(() => { console.log("Postgres reachable from a container"); return c.end(); })
+              .catch((e) => { console.error("::error::Postgres not reachable from a container: " + e.message); process.exit(1); });'
 
       - name: Install — records MCP
         working-directory: hap-records-mcp
