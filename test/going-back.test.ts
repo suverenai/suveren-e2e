@@ -313,10 +313,21 @@ async function approveOnPage(page: Page, id: string): Promise<void> {
   await card.waitFor({ state: 'visible', timeout: 30_000 });
   // Since B3 an approval on the page needs this computer's check: where the check is the unlock password the card asks for it
   // (a Touch ID computer is asked by the helper, which the debug build answers without a prompt). An older release has no field.
+  // The card asks the gateway which check this computer has before it draws the field, and the button stays disabled until
+  // then. A 3-second look missed the field once on a Windows runner and the button stayed disabled. So wait for the card to settle:
+  // either the password field shows, or the button is enabled without one (an older release, a Touch ID computer).
   const field = card.locator('input[type="password"]');
-  if (await field.isVisible({ timeout: 3_000 }).catch(() => false)) await field.fill(PASSWORD);
+  const approve = card.getByTestId('btn-approve');
+  const settled = await until('the approval card shows its check', async () => {
+    if (await field.isVisible().catch(() => false)) return 'field';
+    if (await approve.isEnabled().catch(() => false)) return 'button';
+    return undefined;
+  }, 30_000, 250).catch(async (e) => {
+    throw new Error(`${String(e)}\nThe card said: ${(await card.innerText().catch(() => '(unreadable)')).replace(/\s+/g, ' ').slice(0, 600)}`);
+  });
+  if (settled === 'field') await field.fill(PASSWORD);
   // click() waits until the button is visible, stable and enabled.
-  await card.getByTestId('btn-approve').click({ timeout: 30_000 });
+  await approve.click({ timeout: 30_000 });
 }
 
 async function approvedAndRan(c: Client, page: Page, id: string, title: string, authorizationId: string): Promise<void> {
