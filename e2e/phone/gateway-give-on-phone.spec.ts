@@ -273,7 +273,9 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
   await expect(page.getByTestId('give-done')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('give-done').getByText('Signed')).toBeVisible();
   await page.getByTestId('give-done').getByTestId('give-touch-close').click();
-  await page.waitForURL((u) => u.toString().includes('/mandates'), { timeout: 15_000 });
+  // The give page itself is /mandates/new/sign, which already contains '/mandates': wait for the list, or the check below
+  // can read the URL before Close has navigated (seen once in CI: highlight null).
+  await page.waitForURL((u) => u.pathname === '/mandates', { timeout: 15_000 });
   // The list opens on THIS mandate: Close carries its authorization id, and the list marks that card. (The card shows
   // the profile, not the title, so the title is no identity here.)
   expect(new URL(page.url()).searchParams.get('highlight')).toBe(c.give.place.authorization_id);

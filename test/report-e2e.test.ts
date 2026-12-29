@@ -69,6 +69,7 @@ import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { asHostNamed } from '../src/helpers/as-host.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(19600);
 const CP_PORT = e2ePort(19601);
@@ -1551,6 +1552,7 @@ loose text
       await page.locator('input[type="password"]').fill(user.apiKey);
       await page.locator('button:has-text("Sign In")').click();
       await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+      await settleAfterSignIn(page);
       await page.locator('.sidebar a[href="/"]').first().dispatchEvent('click');
       await page.getByTestId('report-line').waitFor({ timeout: 20_000 });
       const line = await page.getByTestId('report-line').innerText();
@@ -1593,6 +1595,7 @@ loose text
     await page.locator('input[type="password"]').fill(user.apiKey);
     await page.locator('button:has-text("Sign In")').click();
     await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+    await settleAfterSignIn(page);
     await page.locator('.sidebar a[href="/reports"]').click();
     await page.locator('iframe.reports-iframe').waitFor({ timeout: 20_000 });
     // A marker in the page's own JS heap: a full page load (the old target=_top

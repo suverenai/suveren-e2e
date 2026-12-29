@@ -2,6 +2,7 @@ import { execSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AS_DIR } from './as-dir';
+import { assertReleasedBuild, buildGatewayAsReleased } from './released-build';
 import { beginRun, finishRun } from './process-registry';
 import { AS_IMAGE_MODE, asImage, describeImage } from './as-image';
 
@@ -43,6 +44,8 @@ export default async function setup(): Promise<() => Promise<void>> {
 async function build(): Promise<void> {
   if (process.env.HAP_E2E_SKIP_BUILD === '1') {
     console.error('[E2E] HAP_E2E_SKIP_BUILD=1 — reusing existing build output.');
+    // Reused output must still be the page as released, not a development build left from an earlier run.
+    assertReleasedBuild(join(ROOT, 'suveren-gateway'));
     if (AS_IMAGE_MODE) console.error(`[E2E] Authority Server: self-hosted image ${asImage()} (${describeImage()}).`);
     process.env.HAP_E2E_PREBUILT = '1';
     return;
@@ -51,11 +54,9 @@ async function build(): Promise<void> {
   const started = Date.now();
 
   console.error('[E2E] Building Suveren gateway (once for the whole run)...');
-  execSync('pnpm build', {
-    cwd: join(ROOT, 'suveren-gateway'),
-    stdio: 'pipe',
-    timeout: 300_000,
-  });
+  // As released, never with vitest's NODE_ENV=test (see released-build.ts).
+  buildGatewayAsReleased(join(ROOT, 'suveren-gateway'), 300_000);
+  console.error("[E2E] Gateway page: React's production build, as released.");
 
   // E2E_AS_MODE=image: the Authority Server is the shipped image (as-image.ts), so there is nothing to build from
   // source. Say exactly which image runs, and fail now if it does not exist.

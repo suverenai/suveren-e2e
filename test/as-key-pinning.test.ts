@@ -20,15 +20,24 @@
  * mandate for the same operator, signed with its own key, and accepts the
  * gateway's credentials — everything a server at that URL controls — and it is what
  * makes the refusal meaningful — without the pin, every signature it hands out
- * verifies against the key it also hands out.
+ * verifies against the key it also hands out. It runs on the database of the
+ * server it replaces (an operator who rebuilt the server with a new key), so it
+ * knows the session the gateway already holds.
+ *
+ * Before the swap, one restart with the SAME key and an EMPTY store: a server
+ * that no longer knows the gateway's session. The gateway locks as an ended
+ * sign-in (fail closed), and signing in again is allowed, because the key is the
+ * pinned one. That is what tells a lost session from a different server.
  *
  * Two harness choices, stated so nobody mistakes them for the product path:
- *  - The MCP server is restarted after the swap. It caches the AS key for five
- *    minutes; the restart stands in for that expiry (and for a reboot).
- *  - After that restart the MCP server is given the operator's API key over the
- *    internal channel, standing in for "the substituted server accepts whatever
- *    credentials the gateway presents". A fresh in-memory AS knows no sessions,
- *    so without it every call would fail on authentication, not on the key.
+ *  - The MCP server is restarted alone after each swap. It caches the AS key for
+ *    five minutes; the restart stands in for that expiry. Since gateway #366 an
+ *    open control plane gives a restarted MCP server the session, the vault key
+ *    and the after-sign-in work (gate re-sync) again at once, as if it had never
+ *    stopped. (The shipped bundle restarts both processes together.)
+ *  - After the key swap the MCP server is also given the operator's API key over
+ *    the internal channel, so its calls are accepted whichever credential it
+ *    holds at that moment (the session the control plane hands over, or not yet).
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execSync } from 'node:child_process';
@@ -151,19 +160,51 @@ describe.skipIf(SKIP_IMAGE)('Sign-in pins the Authority Server key', () => {
   }, 120_000);
 });
 
+describe.skipIf(SKIP_IMAGE)('The paired server again, with an empty store: same key, the session is gone', () => {
+  beforeAll(async () => {
+    if (agent) { await agent.close().catch(() => {}); agent = null; }
+    await pm.stopProcess('mcp', { confirmDownUrl: `http://localhost:${MCP_PORT}/health` });
+    await pm.stopProcess('as', { confirmDownUrl: `${AS_URL}/api/as/pubkey` });
+    await pm.startSP(AS_PORT, { env: asKeyEnv(PAIRED_KEY) });
+    expect(await pubkeyOf(AS_URL)).toBe(PAIRED_KEY.publicKeyHex);
+    await startMcpServer(pm, stack);
+  }, 180_000);
+
+  it('the restarted MCP server is given the session again; the server refuses it (401) and the gateway locks', async () => {
+    // Expected since gateway #366: the control plane hands the restarted MCP server the session it holds and re-syncs
+    // the gates with it. This server does not know that session and answers 401, which the gateway takes as an ended
+    // sign-in and locks, the same as an MCP server that never stopped does at its next call. Fail closed: nothing runs
+    // on a session the server at that URL no longer accepts, and the person is asked to sign in again.
+    const h = await cp.waitForHealth((x) => x.session.state === 'locked', 30_000);
+    expect(h.vaultUnlocked).toBe(false);
+    expect(h.session.lockedReason).toBe('expired');
+  }, 60_000);
+
+  it('signing in again is allowed: the key is still the pinned one, and the pin is unchanged', async () => {
+    const login = await cp.login(SEED_API_KEY);
+    expect(login.status, JSON.stringify(login.body)).toBe(200);
+    expect(readPairingFile(dataDir)?.publicKeyHex).toBe(PAIRED_KEY.publicKeyHex);
+    expect((await cp.health()).vaultUnlocked).toBe(true);
+  }, 30_000);
+});
+
 describe.skipIf(SKIP_IMAGE)('A different signing key at the same URL', () => {
   beforeAll(async () => {
-    // Stop the MCP server FIRST. Its 5-second proposal poll would otherwise
-    // reach the restarted AS with the old session, get a genuine 401 and lock
-    // the gateway as 'expired' before the key mismatch is ever looked at —
-    // correct behaviour, but it is not the case this suite is about.
+    // Stop the MCP server FIRST, so the swap happens while it is down and the
+    // restart below is what makes it fetch the server's key again.
     if (agent) { await agent.close().catch(() => {}); agent = null; }
     await pm.stopProcess('mcp', { confirmDownUrl: `http://localhost:${MCP_PORT}/health` });
 
-    // Same port, same URL, different key, fresh store — and a server that is
-    // internally consistent: it will sign its own mandate for this operator.
+    // Same port, same URL, different key, the SAME database — a server that is
+    // internally consistent: it will sign its own mandate for this operator, and
+    // it knows the session the gateway holds. Since gateway #366 the restarted
+    // MCP server gets that session from the control plane at once and re-syncs
+    // its gates with it; a server that refused the session would lock the gateway
+    // as 'expired' before the key is ever looked at (the case above).
+    const pairedDb = pm.asDatabaseUrl();
+    expect(pairedDb, 'this suite needs SUVEREN_DB_URL: the substituted server runs on the paired server\'s database').not.toBeNull();
     await pm.stopProcess('as', { confirmDownUrl: `${AS_URL}/api/as/pubkey` });
-    await pm.startSP(AS_PORT, { env: asKeyEnv(OTHER_KEY) });
+    await pm.startSP(AS_PORT, { env: { ...asKeyEnv(OTHER_KEY), SUVEREN_DB_URL: pairedDb! } });
     expect(await pubkeyOf(AS_URL)).toBe(OTHER_KEY.publicKeyHex);
 
     // The restart also stands in for the 5-minute key cache expiring.
@@ -180,7 +221,7 @@ describe.skipIf(SKIP_IMAGE)('A different signing key at the same URL', () => {
     );
     agent = await connectAgent();
 
-    // The CP never saw the swap: it is still unlocked from the first sign-in.
+    // The CP never saw the swap: it is still unlocked from the sign-in above.
     expect((await cp.health()).vaultUnlocked).toBe(true);
   }, 180_000);
 

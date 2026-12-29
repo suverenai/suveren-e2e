@@ -30,6 +30,7 @@ import {
 } from '../src/helpers/gateway-stack.js';
 import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(19850);
 const CP_PORT = e2ePort(19851);
@@ -102,6 +103,7 @@ async function signedIn(): Promise<Page> {
   await page.locator('input[type="password"]').fill(user.apiKey);
   await page.locator('button:has-text("Sign In")').click();
   await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+  await settleAfterSignIn(page);
   return page;
 }
 

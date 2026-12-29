@@ -31,6 +31,7 @@ import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textO
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(19830);
 const CP_PORT = e2ePort(19831);
@@ -116,6 +117,7 @@ async function cardText(): Promise<{ text: string; hasEdit: boolean }> {
     await page.locator('input[type="password"]').fill(anna.apiKey);
     await page.locator('button:has-text("Sign In")').click();
     await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+    await settleAfterSignIn(page);
     await page.locator('.sidebar a[href="/approvals"]').click();
     await page.waitForURL('**/approvals');
     await openFirstApprovalInPanel(page);

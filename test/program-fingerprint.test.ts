@@ -58,6 +58,7 @@ import { ControlPlaneClient, GW_DIR, PROFILES_DIR, newSecret, npmLimits, startCo
 import { fingerprintV1, fingerprintsOf, pairsIn, policyValue } from '../src/helpers/program-fingerprint.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { fetchResilient } from '../src/helpers/http.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 // 18760–18769 belong to this file.
 const AS_PORT = e2ePort(18760);
@@ -306,6 +307,7 @@ describe.skipIf(!CAN_SUDO)('a program that changed after IT recorded it', () => 
       await page.locator('input[type="password"]').fill(user.apiKey);
       await page.locator('button:has-text("Sign In")').click();
       await page.waitForURL((url) => !url.toString().includes('/login'), { timeout: 30_000 });
+      await settleAfterSignIn(page);
       await page.waitForLoadState('networkidle');
       await page.click('.sidebar-item:has-text("Connectors")');
       await page.waitForURL('**/integrations');

@@ -400,6 +400,53 @@ describe.skipIf(!hasTeamRolesCaps)('Proposer exclusion — the proposer cannot a
     expect(approved.body.status).toBe('committed');
     expect(approved.body.approvedCount).toBe(1);
   });
+
+  // AS 0.6.1 refused a teammate who FILED under the grantor's mandate as that filing's approver. Since AS 0.6.2 (security
+  // review A3-1, decided by the owner: only the mandate's owner's AI uses a mandate, colleagues only approve) the teammate
+  // cannot file under it at all, so there is no such filing to approve. The proposer exclusion for the one who may file, the
+  // owner, is the test above. Real accounts in a real team: nothing here stands in for the group's stored shape.
+  it('a teammate cannot file under the grantor\'s mandate (AS 0.6.2): the filing is refused', async () => {
+    const cfg = await putProfileConfig(grantor.apiKey, teamGroupId, PURCHASE_ID, {
+      approvers: [grantor.id, approverA.id, approverB.id],
+      grantors: [grantor.id],
+      approvals: 1,
+      caps: { spend_max: { value: 100, kind: 'approval' } },
+    });
+    expect(cfg.status).toBe(200);
+    // A mandate given AFTER this approver list (a mandate keeps the approvers of the day it was given): with the one from
+    // beforeAll the filing would also fail for a lack of approvers (PROPOSAL_APPROVERS_INVALID). Here the only reason left
+    // is that the filer is not the mandate's owner.
+    const given = await api('POST', '/api/as/mandate', grantor.apiKey, {
+      authorization_id: mintAuthorizationId(),
+      supported_versions: ['0.7'],
+      profile_id: PURCHASE_ID,
+      profile_hash: profileHashFor(PURCHASE_ID, PROFILES_DIR),
+      group_id: teamGroupId,
+      domain: 'ignored-for-teams',
+      scope_hash: computeScopeHash({}, []),
+      did: grantor.did,
+      commitment_mode: 'automatic',
+      gate_content_hashes: hashGateContent({ intent: "Buy office supplies on the team's behalf." }),
+      execution_context_hash: hashExecutionContext({ action_type: 'purchase' }),
+      bounds: { profile: PURCHASE_ID, spend_max: 500, spend_daily_max: 5000, spend_monthly_max: 50_000, transaction_count_daily_max: 50 },
+    });
+    expect(given.status, JSON.stringify(given.body)).toBe(201);
+    const authorizationId = given.body.authorization_id as string;
+    const executionContext = { spend: 260, currency: 'EUR', category: 'office', action_type: 'purchase' };
+    const filed = await api('POST', '/api/proposals', approverA.apiKey, {
+      authorization_id: authorizationId,
+      profile_id: PURCHASE_ID,
+      created_by: grantor.id,
+      tool: 'purchase__order',
+      tool_args: { item: 'Filed by a teammate', spend: 260 },
+      execution_context: executionContext,
+      pending_approvers: [approverA.id, approverB.id],
+    });
+    expect(filed.status, JSON.stringify(filed.body)).toBe(403);
+    expect((filed.body as { code?: string }).code).toBe('NOT_AUTHORIZED_FOR_MANDATE');
+
+    // The ticket side of the same rule is test/sec-as-062.test.ts (A3-1).
+  });
 });
 
 // ── 4. No approvers → every cap is hard; an impossible approver set refuses the TICKET, no dead proposal (sales@0.4) ─
