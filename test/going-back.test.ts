@@ -31,8 +31,11 @@
  *
  * Check key: on an Apple silicon Mac the gateway asks for Touch ID, so HAP_E2E_HELPER_APP must name the unlock helper's
  * DEBUG build (software backend, no prompt; `CONFIG=debug ./build-app.sh` in suveren-gateway/packages/unlock-helper/macos).
- * Elsewhere (Linux CI) the check key is the unlock password. Touch ID itself (the Secure Enclave, a real finger) is not
- * covered, nor Windows, a phone, a team, or connectors other than records.
+ * Elsewhere (Linux and Windows) the check key is the unlock password. Touch ID itself (the Secure Enclave, a real finger)
+ * is not covered, nor Windows Hello, a phone, a team, or connectors other than records.
+ *
+ * In CI: the gateway repository's workflow `upgrade-going-back.yml` runs this file on Linux, Windows and macOS, with OLD the
+ * release before the candidate (from npm) and NEW the candidate packed from the pull request.
  *
  * Every gateway process gets its own HOME, so nothing of the person's own install settings (~/Library/Application
  * Support/Suveren, ~/.suveren) is read or written.
@@ -65,6 +68,8 @@ const skipReason = !NEW || !OLD
       ? 'on an Apple silicon Mac the gateway asks for Touch ID: set HAP_E2E_HELPER_APP to the debug unlock helper'
       : LEGS.some((l) => l !== 'old' && l !== 'new') ? `HAP_E2E_GOING_BACK_LEGS must list "old" and/or "new" (got ${LEGS.join(',')})` : '';
 if (skipReason) console.error(`[going-back] SKIPPED: ${skipReason}`);
+// CI sets this: a run that was meant to test going back must not pass by skipping it.
+if (skipReason && process.env.HAP_E2E_GOING_BACK_REQUIRED === '1') throw new Error(`[going-back] required, but: ${skipReason}`);
 
 // Outside every lane of the machine map and outside the ranges other suites use.
 const AS_PORT = e2ePort(19970);
@@ -88,13 +93,17 @@ const installs: Record<'new' | 'old', { spec: string; dir: string; version: stri
 function install(which: 'new' | 'old', spec: string): void {
   const prefix = join(work, `install-${which}`);
   mkdirSync(prefix, { recursive: true });
-  execFileSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--no-save', spec], {
-    stdio: 'pipe', timeout: 300_000, env: { ...process.env, ...npmLimits() },
+  // On Windows npm is npm.cmd, which Node only starts through a shell (CVE-2024-27980); the arguments are ours, no quoting needed.
+  execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--no-save', spec], {
+    stdio: 'pipe', timeout: 300_000, env: { ...process.env, ...npmLimits() }, shell: process.platform === 'win32',
   });
   const dir = join(prefix, 'node_modules', '@suveren', 'gateway');
   const version = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version as string;
   installs[which] = { spec, dir, version };
   console.error(`[going-back] ${which.toUpperCase()} = ${spec} → installed ${version}`);
+  // CI names the version it packed; the tarball must be that build, not something npm resolved instead.
+  const expected = which === 'new' ? process.env.HAP_E2E_GOING_BACK_NEW_VERSION : process.env.HAP_E2E_GOING_BACK_OLD_VERSION;
+  if (expected && version !== expected) throw new Error(`[going-back] ${which.toUpperCase()} installed ${version}, expected ${expected}`);
 }
 
 interface Running { name: string; which: 'new' | 'old'; out: string[]; proc: ChildProcess }
@@ -105,6 +114,9 @@ async function startGateway(which: 'new' | 'old', dataDir: string, home: string)
   for (const [k, v] of Object.entries(process.env)) if (!/^(SUVEREN_|HAP_UI_DIST|NODE_EXTRA_CA_CERTS)/.test(k)) env[k] = v;
   Object.assign(env, {
     HOME: home,
+    // Windows reads the home folder from USERPROFILE, not HOME, and per-user settings from APPDATA and LOCALAPPDATA (the
+    // gateway passes these on to connectors, connector-env.ts). All three point into the test's own folder.
+    ...(process.platform === 'win32' ? { USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local') } : {}),
     npm_config_cache: process.env.npm_config_cache ?? join(homedir(), '.npm'),
     SUVEREN_DATA_DIR: dataDir,
     SUVEREN_CP_PORT: String(CP_PORT),
@@ -113,6 +125,7 @@ async function startGateway(which: 'new' | 'old', dataDir: string, home: string)
     ...npmLimits(),
     ...(HELPER ? { SUVEREN_HELPER_APP: HELPER, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' } : {}),
   });
+  if (process.platform === 'win32') for (const d of [env.APPDATA!, env.LOCALAPPDATA!]) mkdirSync(d, { recursive: true });
   const name = `gw-${which}-${Date.now()}`;
   const { dir } = installs[which];
   const proc = await pm.startManaged(name, process.execPath, [join(dir, 'server.js')], {
@@ -123,6 +136,11 @@ async function startGateway(which: 'new' | 'old', dataDir: string, home: string)
   proc.stdout?.on('data', keep);
   proc.stderr?.on('data', keep);
   await pm.waitForHealth(`${MCP}/health`, 60_000);
+  // The gateway that answers is the one this step installed (where /health names its version).
+  const said = (await (await fetch(`${GW}/health`)).json().catch(() => ({}))) as { version?: unknown };
+  if (typeof said.version === 'string' && said.version !== installs[which].version) {
+    throw new Error(`[going-back] ${which.toUpperCase()} should be ${installs[which].version}, but /health says ${said.version}`);
+  }
   return { name, which, out, proc };
 }
 
@@ -252,10 +270,24 @@ async function agent(): Promise<Client> {
   await c.connect(new SSEClientTransport(new URL(`${MCP}/sse`)));
   return c;
 }
-async function callTool(c: Client, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+async function callToolOnce(c: Client, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const r = await c.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
   const content = (r.content ?? []) as Array<{ text?: string }>;
   return { text: content.map((x) => x.text ?? '').join('\n'), isError: r.isError === true };
+}
+/**
+ * Unlocking (the page, or a start on the folder) while the vault is open makes the gateway sign in again by its device
+ * key. In that moment the MCP server holds no session and tells the AI it is reconnecting, that nothing ran, and to try
+ * again (control-plane session-reasons.ts `reconnecting`, mcp-server locked-notice.ts). An AI that follows that does what
+ * this does: it tries again. Only that notice is retried, for at most 90 s; every other answer is returned as it came.
+ */
+async function callTool(c: Client, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  let r = await callToolOnce(c, name, args);
+  for (const end = Date.now() + 90_000; r.isError && /reconnecting by itself\. Nothing ran\./.test(r.text) && Date.now() < end;) {
+    await new Promise((res) => setTimeout(res, 3_000));
+    r = await callToolOnce(c, name, args);
+  }
+  return r;
 }
 async function noteTitles(c: Client): Promise<string[]> {
   const r = await callTool(c, 'records__list_records', { limit: 1000 });
@@ -305,10 +337,21 @@ async function approveOnPage(page: Page, id: string): Promise<void> {
   await card.waitFor({ state: 'visible', timeout: 30_000 });
   // Since B3 an approval on the page needs this computer's check: where the check is the unlock password the card asks for it
   // (a Touch ID computer is asked by the helper, which the debug build answers without a prompt). An older release has no field.
+  // The card asks the gateway which check this computer has before it draws the field, and the button stays disabled until
+  // then. A 3-second look missed the field once on a Windows runner and the button stayed disabled. So wait for the card to settle:
+  // either the password field shows, or the button is enabled without one (an older release, a Touch ID computer).
   const field = card.locator('input[type="password"]');
-  if (await field.isVisible({ timeout: 3_000 }).catch(() => false)) await field.fill(PASSWORD);
+  const approve = card.getByTestId('btn-approve');
+  const settled = await until('the approval card shows its check', async () => {
+    if (await field.isVisible().catch(() => false)) return 'field';
+    if (await approve.isEnabled().catch(() => false)) return 'button';
+    return undefined;
+  }, 30_000, 250).catch(async (e) => {
+    throw new Error(`${String(e)}\nThe card said: ${(await card.innerText().catch(() => '(unreadable)')).replace(/\s+/g, ' ').slice(0, 600)}`);
+  });
+  if (settled === 'field') await field.fill(PASSWORD);
   // click() waits until the button is visible, stable and enabled.
-  await card.getByTestId('btn-approve').click({ timeout: 30_000 });
+  await approve.click({ timeout: 30_000 });
 }
 
 async function approvedAndRan(c: Client, page: Page, id: string, title: string, authorizationId: string): Promise<void> {
@@ -332,9 +375,17 @@ function snapshot(dir: string): Snapshot {
       const rel = relative(dir, p);
       // The connector programs npm installed: their content is npm's, not the gateway's data.
       if (n === 'node_modules' || /^integrations\/[^/]+\/(lib|package-lock\.json)/.test(rel)) { out.set(`${rel}/`, 'dir'); continue; }
-      const s = statSync(p);
+      // The folder is live: the gateway writes a file as <name>.tmp and renames it, so a file can be gone by the time it is
+      // looked at. Such a file is not part of the folder's state.
+      if (n.endsWith('.tmp')) continue;
+      let s;
+      try { s = statSync(p); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; }
       if (s.isDirectory()) walk(p);
-      else out.set(rel, createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 12));
+      else {
+        let bytes: Buffer;
+        try { bytes = readFileSync(p); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; }
+        out.set(rel, createHash('sha256').update(bytes).digest('hex').slice(0, 12));
+      }
     }
   })(dir);
   return out;
@@ -382,6 +433,7 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
       let person: Person;
       let authorizationId = '';
       let waiting = '';
+      let waitingFromOld = '';
       const snaps: Record<string, Snapshot> = {};
       const fail = (what: string) => `${what}\n${gw ? `${gw.which.toUpperCase()} gateway said:\n  ${trouble(gw).slice(-25).join('\n  ')}` : ''}`;
 
@@ -405,6 +457,15 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
       }, 600_000);
 
       if (leg === 'old') {
+        it('on OLD, before the update: one write approved (ticket, written once), a second write left waiting', async () => {
+          page = await openPage();
+          const first = await write(ai, `Approved on OLD ${installs.old.version}`);
+          await approvedAndRan(ai, page, first, `Approved on OLD ${installs.old.version}`, authorizationId);
+          waitingFromOld = await write(ai, 'Waiting across the update');
+          expect((await callTool(ai, 'check-pending-commitments', { proposal_id: waitingFromOld })).text).toMatch(/pending/i);
+          await page.context().close();
+        }, 300_000);
+
         it('the person updates to NEW: it starts on the same folder, unlocks with the password, signs in by device key', async () => {
           await ai.close().catch(() => undefined);
           await stopGateway(gw);
@@ -416,13 +477,22 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
           ai = await agent();
           await until('the mandate is live on NEW', async () => /records@/.test((await callTool(ai, 'list-authorizations', {})).text), 120_000, 2_000);
         }, 300_000);
+
+        it('on NEW: the note written on OLD is listed, and the write that waited across the update is approved and runs once', async () => {
+          expect(await noteTitles(ai), fail('the note written on OLD is readable on NEW')).toContain(`Approved on OLD ${installs.old.version}`);
+          const pending = await callTool(ai, 'check-pending-commitments', { proposal_id: waitingFromOld });
+          expect(pending.text, fail(`the waiting proposal on NEW: ${pending.text}`)).toMatch(/pending/i);
+          page = await openPage();
+          await approvedAndRan(ai, page, waitingFromOld, 'Waiting across the update', authorizationId);
+          await page.context().close();
+        }, 300_000);
       }
 
       it('on NEW: one write approved (ticket, written once), a second write left waiting', async () => {
         expect(gw.which).toBe('new');
         page = await openPage();
-        const first = await write(ai, `Approved on ${installs.new.version}`);
-        await approvedAndRan(ai, page, first, `Approved on ${installs.new.version}`, authorizationId);
+        const first = await write(ai, `Approved on NEW ${installs.new.version}`);
+        await approvedAndRan(ai, page, first, `Approved on NEW ${installs.new.version}`, authorizationId);
         waiting = await write(ai, 'Waiting across the downgrade');
         const pending = await callTool(ai, 'check-pending-commitments', { proposal_id: waiting });
         expect(pending.text).toMatch(/pending/i);
@@ -460,7 +530,7 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
           return /records@/.test(r.text) ? r : undefined;
         }, 120_000, 2_000).catch((e) => { throw new Error(fail(String(e))); });
         expect(listed.isError).toBe(false);
-        expect(await noteTitles(ai), fail('the note written on NEW is readable on OLD')).toContain(`Approved on ${installs.new.version}`);
+        expect(await noteTitles(ai), fail('the note written on NEW is readable on OLD')).toContain(`Approved on NEW ${installs.new.version}`);
       }, 180_000);
 
       it('OLD: the write that waited across the downgrade is approved on the page, gets its ticket and runs once', async () => {
@@ -471,8 +541,8 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
       }, 300_000);
 
       it('OLD: a fresh write made on OLD is approved and runs with its own ticket', async () => {
-        const id = await write(ai, `Fresh on ${installs.old.version}`);
-        await approvedAndRan(ai, page, id, `Fresh on ${installs.old.version}`, authorizationId);
+        const id = await write(ai, `Fresh on OLD ${installs.old.version}`);
+        await approvedAndRan(ai, page, id, `Fresh on OLD ${installs.old.version}`, authorizationId);
         snaps.backOnOld = snapshot(dataDir);
       }, 300_000);
 

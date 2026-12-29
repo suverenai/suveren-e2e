@@ -37,12 +37,19 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+const IS_WINDOWS = process.platform === 'win32';
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 // ─── Process groups ─────────────────────────────────────────────────────────
 
 /** True while any process of the group led by `pid` exists. */
 export function groupAlive(pid: number): boolean {
+  // Windows has no process groups and no signals: the leader's existence is all Node can see. A tree is ended as a
+  // whole by `taskkill /T` (signalGroup), which reaches the children while the leader is still alive.
+  if (IS_WINDOWS) {
+    try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; }
+  }
   try {
     process.kill(-pid, 0);
     return true;
@@ -52,6 +59,13 @@ export function groupAlive(pid: number): boolean {
 }
 
 function signalGroup(pid: number, sig: NodeJS.Signals): void {
+  if (IS_WINDOWS) {
+    if (sig === 'SIGCONT') return; // nothing is ever frozen on Windows
+    // No SIGTERM on Windows (Node's kill() ends the process at once), and a console program without a window ignores
+    // the close request plain `taskkill` sends. So both stop signals end the whole tree with /F, as Task Manager does.
+    try { execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', timeout: 30_000 }); } catch { /* already gone */ }
+    return;
+  }
   try {
     process.kill(-pid, sig);
   } catch {
