@@ -145,6 +145,10 @@ describe('a blank write argument is not a stated value (real stack, made-up area
     const mIndex = JSON.parse(readFileSync(join(manifests, 'index.json'), 'utf8'));
     mIndex.integrations.venue = 'venue.json';
     writeFileSync(join(manifests, 'index.json'), JSON.stringify(mIndex, null, 2));
+    // The gateway reads the shipped connector lock and file list beside the manifests folder
+    // (<manifests>/../connector-locks); since gateway 1.0 the file check is enforced, so a copy of the
+    // manifests needs the lock folder beside it, as an operator's own manifests folder would.
+    cpSync(join(MANIFESTS_DIR, '..', 'connector-locks'), join(work, 'connector-locks'), { recursive: true });
 
     pm.buildGateway();
     const asProfiles = localProfilesForAs(profiles);
