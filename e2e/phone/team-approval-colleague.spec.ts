@@ -21,6 +21,9 @@
  * the enrolment code is a dashboard session row; the mandate is prepared and signed through the page's own routes; the second
  * person's identity code is read from their page by the test (two people reading codes to each other in person).
  *
+ *   R3-1: the colleague's gateway runs no preview or request-context read for the owner's request (its connectors hold the
+ *      colleague's own records); the owner's gateway still reads on her own computer.
+ *
  * Not covered: a phone; Windows Hello; the colleague's refusal after removal (S2).
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -440,6 +443,16 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       const card = await openCard(pageB, proposalId!);
       await expect(card.getByTestId('btn-reject')).toBeEnabled({ timeout: 30_000 });
       await shotB('5-the-card-of-the-owners-action');
+      // R3-1 (re-check 2026-12-29): the colleague's gateway runs no read for the owner's request. Its connectors hold the COLLEAGUE's
+      // records (here: Bob's own records data folder), not the ones the action runs on; the card shows only what is bound.
+      const colleaguePreview = await call(gwB, 'GET', `/proposal-status/${proposalId}/preview`);
+      expect(colleaguePreview.json, showRes(colleaguePreview)).toEqual({ status: 'unavailable', reason: 'not_this_computer' });
+      const colleagueContext = await call(gwB, 'GET', `/proposal-status/${proposalId}/request-context`);
+      expect(colleagueContext.json, showRes(colleagueContext)).toEqual({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } });
+      // the owner's own gateway still reads on her own computer
+      const ownerPreview = await call(gwA, 'GET', `/proposal-status/${proposalId}/preview`);
+      expect(ownerPreview.status, showRes(ownerPreview)).toBe(200);
+      expect(ownerPreview.json?.reason, showRes(ownerPreview)).not.toBe('not_this_computer');
       await giveCheck(card);
       await card.getByTestId('btn-approve').click();
       await until('the colleague\'s decision was counted and the action ran', async () => ((await recordTitles(gwA.dataDir)).includes('Big invoice') ? true : undefined), 120_000, 1_000);
