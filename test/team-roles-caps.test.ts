@@ -401,10 +401,11 @@ describe.skipIf(!hasTeamRolesCaps)('Proposer exclusion — the proposer cannot a
     expect(approved.body.approvedCount).toBe(1);
   });
 
-  // AS 0.6.1: the account that FILED the proposal (a teammate, filing under the grantor's mandate, as a team member's gateway
-  // does) is refused as its approver, and is never counted. Before 0.6.1 the check read the team's row as "not a team" and let
-  // the filer's approval commit the proposal. Real accounts in a real team: nothing here stands in for the group's stored shape.
-  it('a teammate who filed under the grantor\'s mandate cannot approve their own filing; only another teammate\'s approval counts', async () => {
+  // AS 0.6.1 refused a teammate who FILED under the grantor's mandate as that filing's approver. Since AS 0.6.2 (security
+  // review A3-1, decided by the owner: only the mandate's owner's AI uses a mandate, colleagues only approve) the teammate
+  // cannot file under it at all, so there is no such filing to approve. The proposer exclusion for the one who may file, the
+  // owner, is the test above. Real accounts in a real team: nothing here stands in for the group's stored shape.
+  it('a teammate cannot file under the grantor\'s mandate (AS 0.6.2): the filing is refused', async () => {
     const cfg = await putProfileConfig(grantor.apiKey, teamGroupId, PURCHASE_ID, {
       approvers: [grantor.id, approverA.id, approverB.id],
       grantors: [grantor.id],
@@ -412,8 +413,9 @@ describe.skipIf(!hasTeamRolesCaps)('Proposer exclusion — the proposer cannot a
       caps: { spend_max: { value: 100, kind: 'approval' } },
     });
     expect(cfg.status).toBe(200);
-    // A mandate given AFTER this approver list: a mandate keeps the approvers of the day it was given, so the one from
-    // beforeAll (grantor + approverA) leaves no one but the filer to approve and the filing is refused (PROPOSAL_APPROVERS_INVALID).
+    // A mandate given AFTER this approver list (a mandate keeps the approvers of the day it was given): with the one from
+    // beforeAll the filing would also fail for a lack of approvers (PROPOSAL_APPROVERS_INVALID). Here the only reason left
+    // is that the filer is not the mandate's owner.
     const given = await api('POST', '/api/as/mandate', grantor.apiKey, {
       authorization_id: mintAuthorizationId(),
       supported_versions: ['0.7'],
@@ -440,18 +442,10 @@ describe.skipIf(!hasTeamRolesCaps)('Proposer exclusion — the proposer cannot a
       execution_context: executionContext,
       pending_approvers: [approverA.id, approverB.id],
     });
-    expect(filed.status, JSON.stringify(filed.body)).toBe(201);
-    const proposal = filed.body.proposal as { id: string };
+    expect(filed.status, JSON.stringify(filed.body)).toBe(403);
+    expect((filed.body as { code?: string }).code).toBe('NOT_AUTHORIZED_FOR_MANDATE');
 
-    const own = await api('POST', `/api/proposals/${proposal.id}/approve`, approverA.apiKey);
-    expect(own.status, JSON.stringify(own.body)).toBe(403);
-    expect((own.body as { errors?: Array<Record<string, unknown>> }).errors?.[0]?.code).toBe('APPROVER_IS_PROPOSER');
-
-    // Another teammate's approval commits it, and it is the only one counted (the filer's was never recorded).
-    const other = await api('POST', `/api/proposals/${proposal.id}/approve`, approverB.apiKey);
-    expect(other.status, JSON.stringify(other.body)).toBe(200);
-    expect(other.body.status).toBe('committed');
-    expect(other.body.approvedCount).toBe(1);
+    // The ticket side of the same rule is test/sec-as-062.test.ts (A3-1).
   });
 });
 
