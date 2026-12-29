@@ -21,6 +21,8 @@ import { typeTitle } from '../src/helpers/give-page';
 import { e2ePort, worldDbName, PORT_OFFSET } from '../src/helpers/ports.js';
 import { AS_IMAGE_MODE, imageAsReady, pauseImageAs, registerAccount, startImageAs, unpauseImageAs } from '../src/helpers/as-image.js';
 import { asKeyEnv, ed25519Keypair, npmLimits } from '../src/helpers/gateway-stack.js';
+import { buildGatewayAsReleased } from '../src/helpers/released-build.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui.js';
 import pg from 'pg';
 
 /**
@@ -311,7 +313,8 @@ async function startServersInner(): Promise<void> {
   await assertPortFree(GW_CP_PORT, 'the gateway control plane');
 
   console.error('[E2E] Building gateway...');
-  execSync('pnpm build', { cwd: GW_DIR, stdio: 'pipe', timeout: 180_000 });
+  // As released, and checked to be React's production build (src/helpers/released-build.ts).
+  buildGatewayAsReleased(GW_DIR, 180_000);
   if (!AS_IMAGE_MODE) {
     console.error('[E2E] Building Authority Server...');
     execSync('npm run build', {
@@ -493,22 +496,8 @@ export async function authenticatedPage(browser: Browser, apiKey: string, baseUR
   return page;
 }
 
-/**
- * After an account-key sign-in, wait for a real page. With SUVEREN_DEVICE_KEYS=on and no unlock password yet the page offers the
- * password ONCE (screen 1, "never forced"). It is an offer, not a gate: leave it by an in-page navigation (a reload offers it again).
- */
-export async function settleAfterSignIn(page: Page): Promise<void> {
-  const offer = page.getByRole('heading', { name: 'Set an unlock password' });
-  await Promise.race([
-    offer.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {}),
-    page.locator('.page-title').waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {}),
-  ]);
-  if (await offer.isVisible().catch(() => false)) {
-    await page.evaluate(() => { history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate')); });
-  }
-  // Wait for the post-login navigation to settle on a real page.
-  await expect(page.locator('.page-title')).toBeVisible({ timeout: 15_000 });
-}
+// One helper for the vitest browser tests and these journeys (src/helpers/gateway-ui.ts).
+export { settleAfterSignIn };
 
 /**
  * Sign in to the gateway through the browser login form.

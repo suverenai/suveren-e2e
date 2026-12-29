@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -16,9 +16,14 @@ export function buildGatewayAsReleased(gatewayDir: string, timeout: number): voi
   const env = { ...process.env };
   delete env.NODE_ENV;
   execSync('pnpm build', { cwd: gatewayDir, stdio: 'pipe', timeout, env });
+  assertReleasedBuild(gatewayDir);
+}
+
+/** Fail unless the built gateway page is React's production build, as released. Also for build output that is reused. */
+export function assertReleasedBuild(gatewayDir: string): void {
   // Proof: React's development build carries this sentence; the production build does not.
   const assets = join(gatewayDir, 'apps', 'ui', 'dist', 'assets');
-  const scripts = readdirSync(assets).filter((f) => f.endsWith('.js'));
+  const scripts = existsSync(assets) ? readdirSync(assets).filter((f) => f.endsWith('.js')) : [];
   if (scripts.length === 0) throw new Error(`no gateway page scripts in ${assets}`);
   for (const f of scripts) {
     if (readFileSync(join(assets, f), 'utf8').includes('Download the React DevTools')) {
