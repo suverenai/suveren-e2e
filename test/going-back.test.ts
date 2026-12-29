@@ -270,10 +270,24 @@ async function agent(): Promise<Client> {
   await c.connect(new SSEClientTransport(new URL(`${MCP}/sse`)));
   return c;
 }
-async function callTool(c: Client, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+async function callToolOnce(c: Client, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
   const r = await c.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
   const content = (r.content ?? []) as Array<{ text?: string }>;
   return { text: content.map((x) => x.text ?? '').join('\n'), isError: r.isError === true };
+}
+/**
+ * Unlocking (the page, or a start on the folder) while the vault is open makes the gateway sign in again by its device
+ * key. In that moment the MCP server holds no session and tells the AI it is reconnecting, that nothing ran, and to try
+ * again (control-plane session-reasons.ts `reconnecting`, mcp-server locked-notice.ts). An AI that follows that does what
+ * this does: it tries again. Only that notice is retried, for at most 90 s; every other answer is returned as it came.
+ */
+async function callTool(c: Client, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  let r = await callToolOnce(c, name, args);
+  for (const end = Date.now() + 90_000; r.isError && /reconnecting by itself\. Nothing ran\./.test(r.text) && Date.now() < end;) {
+    await new Promise((res) => setTimeout(res, 3_000));
+    r = await callToolOnce(c, name, args);
+  }
+  return r;
 }
 async function noteTitles(c: Client): Promise<string[]> {
   const r = await callTool(c, 'records__list_records', { limit: 1000 });
@@ -281,15 +295,7 @@ async function noteTitles(c: Client): Promise<string[]> {
   return [...r.text.matchAll(/"title"\s*:\s*"([^"]*)"/g)].map((m) => m[1]);
 }
 async function write(c: Client, title: string): Promise<string> {
-  // Unlocking the page while the vault is already open makes the gateway sign in again by its device key; in that moment
-  // the MCP server holds no session and tells the AI it is reconnecting, that nothing ran, and to try again
-  // (session-reasons.ts `reconnecting`, locked-notice.ts). An AI that follows that does what this does: it tries again.
-  // Only that notice is retried, and only for 90 s; every other answer is checked as before.
-  let w = await callTool(c, 'records__create_record', { title, content: `${title}.`, type: 'note' });
-  for (const end = Date.now() + 90_000; w.isError && /reconnecting by itself\. Nothing ran\./.test(w.text) && Date.now() < end;) {
-    await new Promise((r) => setTimeout(r, 3_000));
-    w = await callTool(c, 'records__create_record', { title, content: `${title}.`, type: 'note' });
-  }
+  const w = await callTool(c, 'records__create_record', { title, content: `${title}.`, type: 'note' });
   expect(w.isError, w.text).toBe(false);
   const id = /Proposal ID: (\S+?)\./.exec(w.text)?.[1];
   expect(id, `the write did not wait for approval: ${w.text}`).toBeTruthy();
@@ -369,9 +375,17 @@ function snapshot(dir: string): Snapshot {
       const rel = relative(dir, p);
       // The connector programs npm installed: their content is npm's, not the gateway's data.
       if (n === 'node_modules' || /^integrations\/[^/]+\/(lib|package-lock\.json)/.test(rel)) { out.set(`${rel}/`, 'dir'); continue; }
-      const s = statSync(p);
+      // The folder is live: the gateway writes a file as <name>.tmp and renames it, so a file can be gone by the time it is
+      // looked at. Such a file is not part of the folder's state.
+      if (n.endsWith('.tmp')) continue;
+      let s;
+      try { s = statSync(p); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; }
       if (s.isDirectory()) walk(p);
-      else out.set(rel, createHash('sha256').update(readFileSync(p)).digest('hex').slice(0, 12));
+      else {
+        let bytes: Buffer;
+        try { bytes = readFileSync(p); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; throw e; }
+        out.set(rel, createHash('sha256').update(bytes).digest('hex').slice(0, 12));
+      }
     }
   })(dir);
   return out;
