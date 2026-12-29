@@ -101,6 +101,9 @@ function install(which: 'new' | 'old', spec: string): void {
   const version = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version as string;
   installs[which] = { spec, dir, version };
   console.error(`[going-back] ${which.toUpperCase()} = ${spec} → installed ${version}`);
+  // CI names the version it packed; the tarball must be that build, not something npm resolved instead.
+  const expected = which === 'new' ? process.env.HAP_E2E_GOING_BACK_NEW_VERSION : process.env.HAP_E2E_GOING_BACK_OLD_VERSION;
+  if (expected && version !== expected) throw new Error(`[going-back] ${which.toUpperCase()} installed ${version}, expected ${expected}`);
 }
 
 interface Running { name: string; which: 'new' | 'old'; out: string[]; proc: ChildProcess }
@@ -111,8 +114,9 @@ async function startGateway(which: 'new' | 'old', dataDir: string, home: string)
   for (const [k, v] of Object.entries(process.env)) if (!/^(SUVEREN_|HAP_UI_DIST|NODE_EXTRA_CA_CERTS)/.test(k)) env[k] = v;
   Object.assign(env, {
     HOME: home,
-    // Windows reads the home folder from USERPROFILE, not HOME.
-    ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
+    // Windows reads the home folder from USERPROFILE, not HOME, and per-user settings from APPDATA and LOCALAPPDATA (the
+    // gateway passes these on to connectors, connector-env.ts). All three point into the test's own folder.
+    ...(process.platform === 'win32' ? { USERPROFILE: home, APPDATA: join(home, 'AppData', 'Roaming'), LOCALAPPDATA: join(home, 'AppData', 'Local') } : {}),
     npm_config_cache: process.env.npm_config_cache ?? join(homedir(), '.npm'),
     SUVEREN_DATA_DIR: dataDir,
     SUVEREN_CP_PORT: String(CP_PORT),
@@ -121,6 +125,7 @@ async function startGateway(which: 'new' | 'old', dataDir: string, home: string)
     ...npmLimits(),
     ...(HELPER ? { SUVEREN_HELPER_APP: HELPER, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' } : {}),
   });
+  if (process.platform === 'win32') for (const d of [env.APPDATA!, env.LOCALAPPDATA!]) mkdirSync(d, { recursive: true });
   const name = `gw-${which}-${Date.now()}`;
   const { dir } = installs[which];
   const proc = await pm.startManaged(name, process.execPath, [join(dir, 'server.js')], {
@@ -131,6 +136,11 @@ async function startGateway(which: 'new' | 'old', dataDir: string, home: string)
   proc.stdout?.on('data', keep);
   proc.stderr?.on('data', keep);
   await pm.waitForHealth(`${MCP}/health`, 60_000);
+  // The gateway that answers is the one this step installed (where /health names its version).
+  const said = (await (await fetch(`${GW}/health`)).json().catch(() => ({}))) as { version?: unknown };
+  if (typeof said.version === 'string' && said.version !== installs[which].version) {
+    throw new Error(`[going-back] ${which.toUpperCase()} should be ${installs[which].version}, but /health says ${said.version}`);
+  }
   return { name, which, out, proc };
 }
 
@@ -401,6 +411,7 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
       let person: Person;
       let authorizationId = '';
       let waiting = '';
+      let waitingFromOld = '';
       const snaps: Record<string, Snapshot> = {};
       const fail = (what: string) => `${what}\n${gw ? `${gw.which.toUpperCase()} gateway said:\n  ${trouble(gw).slice(-25).join('\n  ')}` : ''}`;
 
@@ -424,6 +435,15 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
       }, 600_000);
 
       if (leg === 'old') {
+        it('on OLD, before the update: one write approved (ticket, written once), a second write left waiting', async () => {
+          page = await openPage();
+          const first = await write(ai, `Approved on OLD ${installs.old.version}`);
+          await approvedAndRan(ai, page, first, `Approved on OLD ${installs.old.version}`, authorizationId);
+          waitingFromOld = await write(ai, 'Waiting across the update');
+          expect((await callTool(ai, 'check-pending-commitments', { proposal_id: waitingFromOld })).text).toMatch(/pending/i);
+          await page.context().close();
+        }, 300_000);
+
         it('the person updates to NEW: it starts on the same folder, unlocks with the password, signs in by device key', async () => {
           await ai.close().catch(() => undefined);
           await stopGateway(gw);
@@ -435,13 +455,22 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
           ai = await agent();
           await until('the mandate is live on NEW', async () => /records@/.test((await callTool(ai, 'list-authorizations', {})).text), 120_000, 2_000);
         }, 300_000);
+
+        it('on NEW: the note written on OLD is listed, and the write that waited across the update is approved and runs once', async () => {
+          expect(await noteTitles(ai), fail('the note written on OLD is readable on NEW')).toContain(`Approved on OLD ${installs.old.version}`);
+          const pending = await callTool(ai, 'check-pending-commitments', { proposal_id: waitingFromOld });
+          expect(pending.text, fail(`the waiting proposal on NEW: ${pending.text}`)).toMatch(/pending/i);
+          page = await openPage();
+          await approvedAndRan(ai, page, waitingFromOld, 'Waiting across the update', authorizationId);
+          await page.context().close();
+        }, 300_000);
       }
 
       it('on NEW: one write approved (ticket, written once), a second write left waiting', async () => {
         expect(gw.which).toBe('new');
         page = await openPage();
-        const first = await write(ai, `Approved on ${installs.new.version}`);
-        await approvedAndRan(ai, page, first, `Approved on ${installs.new.version}`, authorizationId);
+        const first = await write(ai, `Approved on NEW ${installs.new.version}`);
+        await approvedAndRan(ai, page, first, `Approved on NEW ${installs.new.version}`, authorizationId);
         waiting = await write(ai, 'Waiting across the downgrade');
         const pending = await callTool(ai, 'check-pending-commitments', { proposal_id: waiting });
         expect(pending.text).toMatch(/pending/i);
@@ -479,7 +508,7 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
           return /records@/.test(r.text) ? r : undefined;
         }, 120_000, 2_000).catch((e) => { throw new Error(fail(String(e))); });
         expect(listed.isError).toBe(false);
-        expect(await noteTitles(ai), fail('the note written on NEW is readable on OLD')).toContain(`Approved on ${installs.new.version}`);
+        expect(await noteTitles(ai), fail('the note written on NEW is readable on OLD')).toContain(`Approved on NEW ${installs.new.version}`);
       }, 180_000);
 
       it('OLD: the write that waited across the downgrade is approved on the page, gets its ticket and runs once', async () => {
@@ -490,8 +519,8 @@ describe.skipIf(!!skipReason)(`going back: ${NEW} → ${OLD} on the same data fo
       }, 300_000);
 
       it('OLD: a fresh write made on OLD is approved and runs with its own ticket', async () => {
-        const id = await write(ai, `Fresh on ${installs.old.version}`);
-        await approvedAndRan(ai, page, id, `Fresh on ${installs.old.version}`, authorizationId);
+        const id = await write(ai, `Fresh on OLD ${installs.old.version}`);
+        await approvedAndRan(ai, page, id, `Fresh on OLD ${installs.old.version}`, authorizationId);
         snaps.backOnOld = snapshot(dataDir);
       }, 300_000);
 
