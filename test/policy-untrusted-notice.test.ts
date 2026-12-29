@@ -169,12 +169,15 @@ async function connectorsPage(): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.goto(`${CP_URL}/login?account-key`, { waitUntil: 'networkidle' });
   await page.locator('input[type="password"]').fill(user.apiKey);
+  // Wait for the page's own manifests answer, so "no notice" is said about a page that has its answer. The page asks
+  // for it once when it opens after the sign-in, and then only every 5 minutes once every connector is settled
+  // (IntegrationStatusContext): opening Connectors makes no request of its own. So listen from the sign-in on; a listener
+  // set up only before the click on Connectors waited for a request that may never come (e2e main 7c4863e9, shard 2/6).
+  const manifestsLoaded = page.waitForResponse((r) => r.url().includes('/mcp/integrations/manifests') && r.status() === 200, { timeout: 60_000 });
   await page.locator('button:has-text("Sign In")').click();
   await page.waitForURL((url) => !url.toString().includes('/login'), { timeout: 30_000 });
   await settleAfterSignIn(page);
   await page.waitForLoadState('networkidle');
-  // Wait for the page's own manifests request, so "no notice" is said about a page that has its answer.
-  const manifestsLoaded = page.waitForResponse((r) => r.url().includes('/mcp/integrations/manifests') && r.status() === 200, { timeout: 30_000 });
   await page.click('.sidebar-item:has-text("Connectors")');
   await page.waitForURL('**/integrations');
   await manifestsLoaded;
