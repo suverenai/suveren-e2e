@@ -551,6 +551,20 @@ test('removal, leave and re-adding a colleague, through real gateways', async ({
     expect(p3Said.text, 'the Authority Server\'s reason reaches the AI').toContain(p3Reason);
     expect(p3Said.text).toMatch(/Nothing ran/);
     expect(p3Said.text).not.toMatch(/PENDING|EXECUTED/);
+    // Gateway 0.59: it is told as closed, never as "was approved" (it never was) nor "ask for a higher limit" (that does not help).
+    expect(p3Said.text, 'closed, not refused after an approval').toContain(`Proposal ${p3} is CLOSED and will never run.`);
+    expect(p3Said.text).not.toMatch(/was approved|higher limit/);
+    // Asked with no id, the AI hears it as closed too (before 0.59 a closed request was left out of the listing).
+    const listed = await callTool(agent!, 'check-pending-commitments', {});
+    T(`3 the listing: ${listed.text.slice(0, 400)}`);
+    expect(listed.text, 'the listing says it is closed').toContain(`Proposal ${p3} is CLOSED and will never run.`);
+    expect(listed.text).not.toContain(`Proposal ${p3} is PENDING`);
+    // The action Cora alone approved, closed at her leave: the owner-approved next step, never "a higher limit".
+    const p2bSaid = await callTool(agent!, 'check-pending-commitments', { proposal_id: p2b });
+    T(`3 the AI is told about the approved action closed at the leave: ${p2bSaid.text.slice(0, 400)}`);
+    expect(p2bSaid.text).toContain('no longer in the team');
+    expect(p2bSaid.text).toContain('Tell the person that an approver left the team; they decide who approves it now.');
+    expect(p2bSaid.text).not.toMatch(/higher limit|EXECUTED/);
 
     // The team's settings no longer accept someone who left as an approver, so no mandate can name her.
     const putCora = await http(stack.asUrl, 'PUT', `/api/groups/${teamId}/profile-config/${encodeURIComponent(charge)}`, {
