@@ -169,18 +169,18 @@ async function connectorsPage(): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.goto(`${CP_URL}/login?account-key`, { waitUntil: 'networkidle' });
   await page.locator('input[type="password"]').fill(user.apiKey);
-  // Wait for the page's own manifests answer, so "no notice" is said about a page that has its answer. The page asks
-  // for it once when it opens after the sign-in, and then only every 5 minutes once every connector is settled
-  // (IntegrationStatusContext): opening Connectors makes no request of its own. So listen from the sign-in on; a listener
-  // set up only before the click on Connectors waited for a request that may never come (e2e main 7c4863e9, shard 2/6).
-  const manifestsLoaded = page.waitForResponse((r) => r.url().includes('/mcp/integrations/manifests') && r.status() === 200, { timeout: 60_000 });
   await page.locator('button:has-text("Sign In")').click();
   await page.waitForURL((url) => !url.toString().includes('/login'), { timeout: 30_000 });
   await settleAfterSignIn(page);
   await page.waitForLoadState('networkidle');
   await page.click('.sidebar-item:has-text("Connectors")');
   await page.waitForURL('**/integrations');
-  await manifestsLoaded;
+  // "No notice" must be said about a page that has its answer. Opening Connectors makes no request of its own (the page's
+  // IntegrationStatusContext asked once after the sign-in and then polls, every 5 minutes once all connectors are
+  // settled), so waiting for a manifests response here timed out (e2e main 7c4863e9, shard 2/6). Wait for the page
+  // instead: its title is drawn in the same render as the skeleton, and the skeleton goes only once the list is in.
+  await page.locator('h1.page-title', { hasText: 'Connectors' }).waitFor({ state: 'visible', timeout: 30_000 });
+  await page.locator('[data-testid="connectors-skeleton"]').waitFor({ state: 'detached', timeout: 30_000 });
   await page.locator('.load-gate[data-gate="loading"]').waitFor({ state: 'detached', timeout: 30_000 }).catch(() => {});
   await page.waitForLoadState('networkidle');
   return page;
@@ -197,7 +197,9 @@ async function expectNoNotice(): Promise<void> {
   const page = await connectorsPage();
   try {
     expect(await page.getByTestId('policy-file-notice').count()).toBe(0);
-    expect(await page.locator('body').innerText()).not.toContain(PAGE.body);
+    const body = await page.locator('body').innerText();
+    expect(body).not.toContain(PAGE.body);
+    expect(body, 'the page could not load its connectors, so "no notice" would say nothing').not.toContain("Couldn't load connectors");
   } finally {
     await page.close();
   }
