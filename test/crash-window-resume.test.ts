@@ -27,7 +27,7 @@ import { ProcessManager } from '../src/helpers/process-manager';
 import { SPClient } from '../src/helpers/sp-client';
 import { GatewayClient } from '../src/helpers/gateway-client';
 import {
-  GW_DIR, ROOT, RECORDS_DIST, RECORDS_INTEGRATION, RECORDS_PROFILE_ID, seedOperator,
+  GW_DIR, ROOT, RECORDS_DIST, RECORDS_INTEGRATION, RECORDS_PROFILE_ID,
   ControlPlaneClient, asKeyEnv, ed25519Keypair, grantRecordsMandate, newSecret,
   recordTitles, sleep, stackEnv, textOf, type StackOptions,
 } from '../src/helpers/gateway-stack';
@@ -153,7 +153,10 @@ beforeAll(async () => {
   }
   pm.buildGateway();
   await pm.startSP(AS_PORT, { env: asKeyEnv(KEY) });
-  ({ apiKey, did } = seedOperator(REAL_AS));
+  // a person of their own (a personal mandate: the owner alone approves); the seeded operator has no personal group
+  const user = await sp.register('CrashWindowUser', `crash-window-${Date.now()}@test.com`);
+  apiKey = user.apiKey;
+  did = user.user.did;
   relay = createServer((req, res) => { void handle(req, res); });
   await new Promise<void>((r) => relay.listen(RELAY_PORT, '127.0.0.1', () => r()));
   await startGateway();
