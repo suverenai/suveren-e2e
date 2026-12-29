@@ -31,8 +31,11 @@
  *
  * Check key: on an Apple silicon Mac the gateway asks for Touch ID, so HAP_E2E_HELPER_APP must name the unlock helper's
  * DEBUG build (software backend, no prompt; `CONFIG=debug ./build-app.sh` in suveren-gateway/packages/unlock-helper/macos).
- * Elsewhere (Linux CI) the check key is the unlock password. Touch ID itself (the Secure Enclave, a real finger) is not
- * covered, nor Windows, a phone, a team, or connectors other than records.
+ * Elsewhere (Linux and Windows) the check key is the unlock password. Touch ID itself (the Secure Enclave, a real finger)
+ * is not covered, nor Windows Hello, a phone, a team, or connectors other than records.
+ *
+ * In CI: the gateway repository's workflow `upgrade-going-back.yml` runs this file on Linux, Windows and macOS, with OLD the
+ * release before the candidate (from npm) and NEW the candidate packed from the pull request.
  *
  * Every gateway process gets its own HOME, so nothing of the person's own install settings (~/Library/Application
  * Support/Suveren, ~/.suveren) is read or written.
@@ -65,6 +68,8 @@ const skipReason = !NEW || !OLD
       ? 'on an Apple silicon Mac the gateway asks for Touch ID: set HAP_E2E_HELPER_APP to the debug unlock helper'
       : LEGS.some((l) => l !== 'old' && l !== 'new') ? `HAP_E2E_GOING_BACK_LEGS must list "old" and/or "new" (got ${LEGS.join(',')})` : '';
 if (skipReason) console.error(`[going-back] SKIPPED: ${skipReason}`);
+// CI sets this: a run that was meant to test going back must not pass by skipping it.
+if (skipReason && process.env.HAP_E2E_GOING_BACK_REQUIRED === '1') throw new Error(`[going-back] required, but: ${skipReason}`);
 
 // Outside every lane of the machine map and outside the ranges other suites use.
 const AS_PORT = e2ePort(19970);
@@ -88,8 +93,9 @@ const installs: Record<'new' | 'old', { spec: string; dir: string; version: stri
 function install(which: 'new' | 'old', spec: string): void {
   const prefix = join(work, `install-${which}`);
   mkdirSync(prefix, { recursive: true });
-  execFileSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--no-save', spec], {
-    stdio: 'pipe', timeout: 300_000, env: { ...process.env, ...npmLimits() },
+  // On Windows npm is npm.cmd, which Node only starts through a shell (CVE-2024-27980); the arguments are ours, no quoting needed.
+  execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--no-save', spec], {
+    stdio: 'pipe', timeout: 300_000, env: { ...process.env, ...npmLimits() }, shell: process.platform === 'win32',
   });
   const dir = join(prefix, 'node_modules', '@suveren', 'gateway');
   const version = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version as string;
@@ -105,6 +111,8 @@ async function startGateway(which: 'new' | 'old', dataDir: string, home: string)
   for (const [k, v] of Object.entries(process.env)) if (!/^(SUVEREN_|HAP_UI_DIST|NODE_EXTRA_CA_CERTS)/.test(k)) env[k] = v;
   Object.assign(env, {
     HOME: home,
+    // Windows reads the home folder from USERPROFILE, not HOME.
+    ...(process.platform === 'win32' ? { USERPROFILE: home } : {}),
     npm_config_cache: process.env.npm_config_cache ?? join(homedir(), '.npm'),
     SUVEREN_DATA_DIR: dataDir,
     SUVEREN_CP_PORT: String(CP_PORT),
