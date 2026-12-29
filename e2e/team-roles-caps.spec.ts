@@ -680,11 +680,22 @@ test.describe('Team approval from a row (UI spec §12.2)', () => {
     const card = await openApprovalById(page, id);
     await expect(card.getByTestId('approval-summary')).toContainText('TR5 Row Approval', { timeout: 30_000 });
     await card.locator('button:has-text("Approve")').click();
+    // The stamp's line, read while it shows. An approver's approval is not a ticket: the ticket is issued later, under its own
+    // id, when Tom's gateway runs the proposal. One approval, one ticket, one id everywhere (0.59 kit walk: Ben's stamp
+    // showed his approval record's id as "Ticket …", Anna's Tickets page another id).
+    const stamp = page.getByTestId('decision-stamp');
+    await expect(stamp).toContainText('Approved', { timeout: 30_000 });
+    const stampText = await stamp.innerText();
 
+    let approvalRecordId = '';
     await expect(async () => {
       const got = await request.get(`${SP_URL}/api/proposals/${encodeURIComponent(id)}`, { headers: { 'x-api-key': team.lisa.apiKey } });
-      const p = (await got.json()).proposal as { approvedBy?: Record<string, unknown> };
+      const p = (await got.json()).proposal as { approvedBy?: Record<string, { receiptId?: string }> };
       expect(Object.keys(p.approvedBy ?? {})).toContain(team.lisa.id);
+      approvalRecordId = p.approvedBy?.[team.lisa.id]?.receiptId ?? '';
     }).toPass({ timeout: 30_000 });
+    expect(approvalRecordId).not.toBe('');
+    expect(stampText).not.toContain(approvalRecordId.slice(0, 8));
+    expect(stampText).not.toMatch(/Ticket/);
   });
 });
