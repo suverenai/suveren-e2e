@@ -43,6 +43,7 @@ import { hashGateContent, computeBoundsHash, computeScopeHash, computeExecutionC
 import { PROFILE_V07, profileHashFor, loadProfile } from '../src/helpers/profiles.js';
 import { grantMembersOf, newMandateId, signedGrant } from '../src/helpers/mandate-grant.js';
 import { shiftedClock } from '../src/helpers/clock.js';
+import { newVapidKey } from '../src/helpers/vapid-key.js';
 import { genesisEntry, headOf, newDevice, newRoot, signinBody, type Device, type Root } from '../src/helpers/device-chain.js';
 import { admitEntry, newPhone, phoneSigninBody, registration, removeEntry, type Phone } from '../src/helpers/phone-passkey.js';
 
@@ -250,14 +251,14 @@ describe.skipIf(!available)('notifications to phones (step 15, real Authority Se
     await new Promise<void>((r) => push.listen(0, '127.0.0.1', () => r()));
     const a = push.address();
     pushOrigin = `http://127.0.0.1:${typeof a === 'object' && a ? a.port : 0}`;
-    const vapid = createECDH('prime256v1');
-    vapid.generateKeys();
+    // Always 32 bytes; a raw getPrivateKey() is 31 about 1 time in 240 and the AS then runs without push.
+    const vapid = newVapidKey();
     await pm.startSP(AS_PORT, {
       name: 'as-push',
       env: {
         ...clock.env,
         SUVEREN_DEVICE_KEYS: 'on', SUVEREN_APP_ORIGIN: APP_ORIGIN,
-        SUVEREN_VAPID_PRIVATE_KEY: vapid.getPrivateKey().toString('base64url'), SUVEREN_VAPID_SUBJECT: 'https://as.e2e.test',
+        SUVEREN_VAPID_PRIVATE_KEY: vapid.privateKey, SUVEREN_VAPID_SUBJECT: 'https://as.e2e.test',
         SUVEREN_PUSH_EXTRA_ORIGINS: pushOrigin,
       },
     });
@@ -266,7 +267,7 @@ describe.skipIf(!available)('notifications to phones (step 15, real Authority Se
     const k = await as('GET', '/api/push/key');
     expect(k.status, show(k)).toBe(200);
     vapidPublic = k.json.key;
-    expect(vapidPublic).toBe(vapid.getPublicKey().toString('base64url'));
+    expect(vapidPublic).toBe(vapid.publicKey);
   }, 600_000);
 
   afterAll(async () => {
@@ -363,9 +364,7 @@ describe.skipIf(!available)('notifications to phones (step 15, real Authority Se
 
 describe.skipIf(!available)('notifications with the switch off', () => {
   beforeAll(async () => {
-    const vapid = createECDH('prime256v1');
-    vapid.generateKeys();
-    await pm.startSP(AS_OFF_PORT, { name: 'as-push-off', env: { SUVEREN_DEVICE_KEYS: '', SUVEREN_VAPID_PRIVATE_KEY: vapid.getPrivateKey().toString('base64url') } });
+    await pm.startSP(AS_OFF_PORT, { name: 'as-push-off', env: { SUVEREN_DEVICE_KEYS: '', SUVEREN_VAPID_PRIVATE_KEY: newVapidKey().privateKey } });
   }, 600_000);
   afterAll(async () => { await pm.killAll(); }, 60_000);
 
