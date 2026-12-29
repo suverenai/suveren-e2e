@@ -45,6 +45,7 @@ import { computeBoundsHash, computeScopeHash, hashExecutionContext, hashGateCont
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { fingerprintsOf, policyValue } from '../src/helpers/program-fingerprint.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 // 18750–18759 belong to this file.
 const AS_PORT = e2ePort(18750);
@@ -235,6 +236,7 @@ describe.skipIf(!POSIX_USER)('what the gateway loaded from the IT folder', () =>
       await page.locator('input[type="password"]').fill(user.apiKey);
       await page.locator('button:has-text("Sign In")').click();
       await page.waitForURL((url) => !url.toString().includes('/login'), { timeout: 30_000 });
+      await settleAfterSignIn(page);
       await page.waitForLoadState('networkidle');
       await page.click('.sidebar-item:has-text("Connectors")');
       await page.waitForURL('**/integrations');

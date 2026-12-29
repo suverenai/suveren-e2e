@@ -446,11 +446,8 @@ jobs:
           PLAYWRIGHT_HTML_REPORT: playwright-report/phone
         run: |
           # The phone suite's own setup builds the Authority Server and the phone app, but uses the gateway already built.
-          # Unsharded, that is the browser journeys' build (e2e/fixtures.ts), a production build as released (a plain
-          # `pnpm build`, publish-npm.yml). On a shard the gateway is either unbuilt (the shard without vitest) or built
-          # by vitest's global setup, which inherits vitest's NODE_ENV=test: `vite build` then makes React's development
-          # build of the gateway page. So a shard builds the gateway here, as released. The vitest build stays as it is: with
-          # it built as released, 34 vitest browser tests failed on the device-keys-on leg (run 52216670291), which is open.
+          # vitest's global setup and the browser journeys (e2e/fixtures.ts) build it as released and check that
+          # (src/helpers/released-build.ts). The shard without vitest has no gateway build yet, so a shard builds it here.
           if [ "${{ matrix.shards }}" -gt 1 ]; then
             (cd ../suveren-gateway && env -u NODE_ENV pnpm build)
             # Proof in the log: React's development build carries "Download the React DevTools", the production build not.

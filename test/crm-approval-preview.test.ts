@@ -32,6 +32,7 @@ import {
 } from '../src/helpers/gateway-stack.js';
 import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(19810);
 const CP_PORT = e2ePort(19811);
@@ -73,6 +74,7 @@ async function approvalPreviewText(): Promise<{ status: string | null; text: str
     await page.locator('input[type="password"]').fill(user.apiKey);
     await page.locator('button:has-text("Sign In")').click();
     await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+    await settleAfterSignIn(page);
     // In-app navigation: the API key lives in the page's memory, a full page load drops it.
     await page.locator('.sidebar a[href="/approvals"]').click();
     await page.waitForURL('**/approvals');

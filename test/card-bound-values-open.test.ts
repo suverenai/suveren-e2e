@@ -25,6 +25,7 @@ import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(19840);
 const CP_PORT = e2ePort(19841);
@@ -89,6 +90,7 @@ describe.skipIf(!available)('a card without a declared preview shows what will b
       await page.locator('input[type="password"]').fill(user.apiKey);
       await page.locator('button:has-text("Sign In")').click();
       await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+      await settleAfterSignIn(page);
       await page.locator('.sidebar a[href="/approvals"]').click();
       await page.waitForURL('**/approvals');
     await openFirstApprovalInPanel(page);

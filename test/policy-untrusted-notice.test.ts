@@ -40,6 +40,7 @@ import { ControlPlaneClient, GW_DIR, PROFILES_DIR, newSecret, startControlPlane,
 import { fingerprintsOf, policyValue } from '../src/helpers/program-fingerprint.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { fetchResilient } from '../src/helpers/http.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 // 18780–18789 belong to this file.
 const AS_PORT = e2ePort(18780);
@@ -170,6 +171,7 @@ async function connectorsPage(): Promise<Page> {
   await page.locator('input[type="password"]').fill(user.apiKey);
   await page.locator('button:has-text("Sign In")').click();
   await page.waitForURL((url) => !url.toString().includes('/login'), { timeout: 30_000 });
+  await settleAfterSignIn(page);
   await page.waitForLoadState('networkidle');
   // Wait for the page's own manifests request, so "no notice" is said about a page that has its answer.
   const manifestsLoaded = page.waitForResponse((r) => r.url().includes('/mcp/integrations/manifests') && r.status() === 200, { timeout: 30_000 });

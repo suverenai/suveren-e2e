@@ -42,6 +42,7 @@ import { gatewayHas } from '../src/helpers/gateway-feature.js';
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
+import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
 const AS_PORT = e2ePort(19800);
 const CP_PORT = e2ePort(19801);
@@ -104,6 +105,7 @@ async function approvalPreviewText(): Promise<{ status: string | null; text: str
     await page.locator('input[type="password"]').fill(user.apiKey);
     await page.locator('button:has-text("Sign In")').click();
     await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+    await settleAfterSignIn(page);
     // In-app navigation: the API key lives in the page's memory, a full page load drops it.
     await page.locator('.sidebar a[href="/approvals"]').click();
     await page.waitForURL('**/approvals');
@@ -346,6 +348,7 @@ describe.skipIf(!available)('AU3/AU4: the approval preview is read from the syst
       await page.locator('input[type="password"]').fill(user.apiKey);
       await page.locator('button:has-text("Sign In")').click();
       await page.waitForURL((u) => !u.toString().includes('/login'), { timeout: 45_000 });
+      await settleAfterSignIn(page);
       await page.locator('.sidebar a[href="/tickets"]').click();
       await page.waitForURL('**/tickets');
       await page.locator('.ticket-obj-card, [data-testid="ticket-what-was-done"]').first().waitFor({ timeout: 20_000 });
