@@ -404,7 +404,8 @@ jobs:
       # Runs even when an earlier step failed: it has its own stack and ports,
       # so a vitest failure does not hide the phone result.
       # Image legs: only with a selection (image_specs) that names phone specs; without one it is skipped there.
-      # Which shard runs the phone suite. Only that one installs WebKit (apt took 15 minutes on one runner, run
+      #
+      # This step decides which shard runs the phone suite. Only that one installs WebKit (apt took 15 minutes on one runner, run
       # 52186742930).
       - name: Phone app journeys on this shard?
         id: phone
@@ -420,13 +421,15 @@ jobs:
       # 51341856607), and 15 minutes in run 52186742930. It normally takes under a minute (about 40 s in run
       # 52219167995). Past 10 minutes it fails here, by name: a runner capacity failure to rerun.
       - name: Install Playwright WebKit (phone app journeys)
+        id: webkit
         if: steps.phone.outputs.run == 'yes' && !cancelled()
         working-directory: hap-e2e
         timeout-minutes: 10
         run: npx playwright install --with-deps webkit
 
+      # Not after a failed or timed-out WebKit install: that stays the step's one failure, named as capacity.
       - name: Run phone app journeys
-        if: steps.phone.outputs.run == 'yes' && !cancelled()
+        if: steps.phone.outputs.run == 'yes' && steps.webkit.outcome == 'success' && !cancelled()
         working-directory: hap-e2e
         env:
           HAP_E2E_PHONE_STRICT: '1'
