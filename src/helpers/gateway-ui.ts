@@ -91,3 +91,22 @@ export async function openFirstApprovalInPanel(page: Page): Promise<void> {
   }
   await shown.waitFor({ state: 'visible', timeout: 20_000 });
 }
+
+/**
+ * After an account-key sign-in, wait for a real page. A gateway with device keys on and no unlock password yet offers the
+ * password ONCE after that sign-in ("Set an unlock password", suveren-gateway apps/ui/src/App.tsx). It is an offer, not a
+ * gate: leave it by an in-page navigation to the dashboard, as e2e/fixtures.ts `settleAfterSignIn` does (a full page load
+ * would drop the key, which lives only in the page's memory). On other gateways the page goes on to the dashboard itself.
+ */
+export async function settleAfterSignIn(page: Page): Promise<void> {
+  const offer = page.getByRole('heading', { name: 'Set an unlock password' });
+  const real = page.locator('.page-title');
+  await Promise.race([
+    offer.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {}),
+    real.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {}),
+  ]);
+  if (await offer.isVisible().catch(() => false)) {
+    await page.evaluate(() => { history.pushState({}, '', '/'); window.dispatchEvent(new PopStateEvent('popstate')); });
+  }
+  await real.first().waitFor({ state: 'visible', timeout: 15_000 });
+}

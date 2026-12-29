@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { Client } from 'pg';
 import { AS_DIR, resolveNextBin } from './as-dir';
+import { buildGatewayAsReleased } from './released-build';
 import { localProfilesForAs } from './local-profiles';
 import { ControlPlaneClient, asKeyEnv, ed25519Keypair, newSecret, startControlPlane, startMcpServer, type StackOptions } from './gateway-stack';
 import { registerGatewaySecret } from './gateway-client';
@@ -84,11 +85,7 @@ export class ProcessManager {
     if (process.env.HAP_E2E_PREBUILT === '1') return;
 
     console.error('[E2E] Building Suveren gateway...');
-    execSync('pnpm build', {
-      cwd: join(ROOT, 'suveren-gateway'),
-      stdio: 'pipe',
-      timeout: 180_000,
-    });
+    buildGatewayAsReleased(join(ROOT, 'suveren-gateway'), 180_000);
     console.error('[E2E] Gateway build complete.');
   }
 
