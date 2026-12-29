@@ -412,9 +412,27 @@ describe.skipIf(!hasTeamRolesCaps)('Proposer exclusion — the proposer cannot a
       caps: { spend_max: { value: 100, kind: 'approval' } },
     });
     expect(cfg.status).toBe(200);
+    // A mandate given AFTER this approver list: a mandate keeps the approvers of the day it was given, so the one from
+    // beforeAll (grantor + approverA) leaves no one but the filer to approve and the filing is refused (PROPOSAL_APPROVERS_INVALID).
+    const given = await api('POST', '/api/as/mandate', grantor.apiKey, {
+      authorization_id: mintAuthorizationId(),
+      supported_versions: ['0.7'],
+      profile_id: PURCHASE_ID,
+      profile_hash: profileHashFor(PURCHASE_ID, PROFILES_DIR),
+      group_id: teamGroupId,
+      domain: 'ignored-for-teams',
+      scope_hash: computeScopeHash({}, []),
+      did: grantor.did,
+      commitment_mode: 'automatic',
+      gate_content_hashes: hashGateContent({ intent: "Buy office supplies on the team's behalf." }),
+      execution_context_hash: hashExecutionContext({ action_type: 'purchase' }),
+      bounds: { profile: PURCHASE_ID, spend_max: 500, spend_daily_max: 5000, spend_monthly_max: 50_000, transaction_count_daily_max: 50 },
+    });
+    expect(given.status, JSON.stringify(given.body)).toBe(201);
+    const authorizationId = given.body.authorization_id as string;
     const executionContext = { spend: 260, currency: 'EUR', category: 'office', action_type: 'purchase' };
     const filed = await api('POST', '/api/proposals', approverA.apiKey, {
-      authorization_id: authorizationIdB,
+      authorization_id: authorizationId,
       profile_id: PURCHASE_ID,
       created_by: grantor.id,
       tool: 'purchase__order',
