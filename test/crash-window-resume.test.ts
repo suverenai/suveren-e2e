@@ -222,6 +222,10 @@ describe('the gateway is killed after the ticket was issued and before it starte
     await startGateway();
     const login = await cp.login(apiKey);
     expect(login.status, JSON.stringify(login.body)).toBe(200);
+    // The test runs records from its local build (RECORDS_INTEGRATION), which a restarted gateway refuses as "not a
+    // program of the package"; given again, as at the first start (the shipped gateway would start its own install).
+    await mcpInternal.addIntegration(RECORDS_INTEGRATION);
+    await mcpInternal.waitForIntegration('records');
 
     const rows = await waitFor('the resumed run', async () => journalRowsFor(proposalId), r => r.length > 0 && r[r.length - 1].state !== 'requested', 150_000);
     expect(rows.map(r => r.state)).toEqual(['done']);
