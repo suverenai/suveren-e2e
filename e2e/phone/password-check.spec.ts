@@ -477,6 +477,8 @@ test('5. in the browser: the give page asks for the password where Touch ID woul
   await expect(browserPage.getByTestId('give-touch-note')).toHaveCount(0);
   await expect(browserPage.getByTestId('give-phone-send')).toHaveCount(0);
   await expect(button, 'nothing to give before a password is typed').toBeDisabled();
+  // The button names the duration that will be signed (owner decision 2026-12-30).
+  await expect(button).toHaveText('Give for 24 hours', { timeout: 30_000 });
   await shot('p1-give-password');
 
   // A wrong password: the step stays (the field again, empty), a refusal is shown, nothing is granted.

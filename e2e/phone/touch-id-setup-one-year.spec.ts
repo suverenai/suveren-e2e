@@ -16,7 +16,11 @@
  * (28 presses). The 294 days signed are, as far as the records show, the same stepping (372 − 78); the field is now a plain text field for digits.
  *
  * What it asserts, for a team account (as the owner's):
- *   0. the arrow keys in the Custom field change no duration (400 stays 400; empty stays empty after "1 year");
+ *   0. no arrow or letter key changes the duration: the custom number (400 stays 400) nor the unit (two buttons, no <select>);
+ *   0b. the give button names the duration that will be signed: "Give for 1 day / 8 hours / 1 hour / 30 days / 1 year with
+ *       Touch ID", and today's words before one is chosen;
+ *   0c. from the press until the give finishes the whole form is locked (the request to sign is held, as a slow touch would
+ *       hold it); after a refusal it is unlocked with the form unchanged;
  *   1. "1 year" reads "365 days" on the page, and giving it signs a mandate of 365 days (expires_at − issued_at);
  *   2. the AI, through list-authorizations, sees at least 525,500 minutes remaining;
  *   3. 400 days typed is refused on the page (Give stays off), and the same request sent to the gateway directly is refused
@@ -154,39 +158,99 @@ for (const team of [true]) {
     await typeTitle(page, 'Setup');
     await expect(page.getByTestId('duration-longest')).toHaveText('Longest possible: 1 year.', { timeout: 30_000 });
 
-    // 400 days typed: refused on the page, Give stays off.
-    await page.getByLabel('Custom duration unit').selectOption('days');
-    await page.getByLabel('Custom duration', { exact: true }).fill('400');
-    await expect(page.getByTestId('duration-too-long')).toHaveText('400 days is too long. This mandate can last at most 1 year. Choose 1 year or less.');
     const giveTouch = page.getByTestId('give-touch-button');
+    const custom = page.getByLabel('Custom duration', { exact: true });
+    const unitDays = page.getByTestId('duration-unit-days');
+    const unitHours = page.getByTestId('duration-unit-hours');
+    // No duration chosen yet: today's words on the button.
+    await expect(giveTouch).toHaveText('Give this mandate with Touch ID');
+
+    // The unit is two buttons (no <select>): Tab reaches them, Enter presses one, and no arrow or letter key changes the unit.
+    await expect(page.getByTestId('duration-field').locator('select')).toHaveCount(0);
+    await unitDays.click();
+    await expect(unitDays).toHaveAttribute('aria-pressed', 'true');
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'h', 'd', 'Home', 'End']) await page.keyboard.press(key);
+    await expect(unitDays, 'no key changes the unit').toHaveAttribute('aria-pressed', 'true');
+    await expect(unitHours).toHaveAttribute('aria-pressed', 'false');
+
+    // 400 days typed: refused on the page, Give stays off.
+    await custom.fill('400');
+    await expect(page.getByTestId('duration-too-long')).toHaveText('400 days is too long. This mandate can last at most 1 year. Choose 1 year or less.');
     await expect(giveTouch).toBeDisabled();
     await shot('y1-400-days');
 
-
     // The arrow keys people use to scroll the page do not change the duration (owner 2026-12-30: he typed 400 and the page
-    // said "372 days is too long": 28 presses of the down arrow had stepped the custom field down, a day per press).
-    const custom = page.getByLabel('Custom duration', { exact: true });
+    // said "372 days is too long": 28 presses of the down arrow had stepped the custom field down, a day per press). Letters
+    // typed in the field are not taken either.
     for (let i = 0; i < 28; i++) await page.keyboard.press('ArrowDown');
-    await expect(custom, 'the down arrow does not step the custom duration').toHaveValue('400');
+    for (const key of ['ArrowUp', 'PageDown', 'h', 'd', 'e', '-', '.']) await page.keyboard.press(key);
+    await expect(custom, 'no arrow or letter key changes the custom duration').toHaveValue('400');
     await expect(page.getByTestId('duration-too-long')).toHaveText('400 days is too long. This mandate can last at most 1 year. Choose 1 year or less.');
 
-    // 1 year: the page says 365 days, and that is what is given.
-    await page.locator('button', { hasText: /^1 year$/ }).click();
+    // The button names the duration that will be signed, for every kind of duration (owner decision 2026-12-30).
+    const labels: Array<[string, () => Promise<void>]> = [
+      ['Give for 1 day with Touch ID', async () => { await custom.fill('1'); await unitDays.click(); }],
+      ['Give for 8 hours with Touch ID', async () => { await custom.fill('8'); await unitHours.click(); }],
+      ['Give for 1 hour with Touch ID', async () => { await page.locator('button', { hasText: /^1 hour$/ }).click(); }],
+      ['Give for 30 days with Touch ID', async () => { await page.locator('button', { hasText: /^30 days$/ }).click(); }],
+      ['Give for 1 year with Touch ID', async () => { await page.locator('button', { hasText: /^1 year$/ }).click(); }],
+    ];
+    for (const [label, choose] of labels) {
+      await choose();
+      await expect(giveTouch, `the button after choosing: ${label}`).toHaveText(label, { timeout: 30_000 });
+    }
     await expect(page.getByTestId('give-end')).toContainText('365 days (until ');
     // Back in the empty custom field, the arrows still change nothing: 1 year stays chosen.
     await custom.focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
     await expect(custom).toHaveValue('');
     await expect(page.getByTestId('give-end')).toContainText('365 days (until ');
+    await expect(giveTouch).toHaveText('Give for 1 year with Touch ID');
     await expect(giveTouch).toBeEnabled({ timeout: 30_000 });
     await shot('y2-1-year');
+
     // What the page sends to the gateway, read off the wire.
     const sent: number[] = [];
     page.on('request', (r) => { if (r.url().endsWith('/api/mandate/sign')) { try { sent.push(JSON.parse(r.postData() ?? '{}').ttlSeconds); } catch { /* not JSON */ } } });
+    const form = page.getByTestId('give-form');
+    const lockedNow = async (why: string) => {
+      await expect(form, why).toHaveAttribute('data-locked', 'true');
+      for (const l of [custom, unitDays, unitHours, page.locator('button', { hasText: /^30 days$/ }), page.locator('button', { hasText: /^1 year$/ }), page.locator('.field-editable input').first()]) {
+        await expect(l, `${why}: every field is off`).toBeDisabled();
+      }
+    };
+
+    // 1st press, the touch held, then refused: the form is locked while it runs, and unlocked as it was afterwards.
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    await page.route('**/api/mandate/sign', async (route) => {
+      await held;
+      await route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'mandate_refused', code: 'grant_refused', grantCode: 'check_failed', message: 'The check on this computer was not given.' }) });
+    }, { times: 1 });
     await giveTouch.click();
+    await expect(page.getByTestId('give-touch-busy')).toBeVisible({ timeout: 10_000 });
+    await lockedNow('during the touch');
+    await page.locator('button', { hasText: /^30 days$/ }).click({ force: true }).catch(() => undefined);
+    await custom.fill('8', { force: true }).catch(() => undefined);
+    await shot('y3-locked-during-touch');
+    release();
+    await expect(form, 'unlocked after a refusal').toHaveAttribute('data-locked', 'false', { timeout: 30_000 });
+    await expect(custom).toBeEnabled();
+    await expect(custom, 'the form is as it was').toHaveValue('');
+    await expect(page.getByTestId('give-end')).toContainText('365 days (until ');
+    await expect(giveTouch).toHaveText('Give for 1 year with Touch ID', { timeout: 30_000 });
+    await shot('y4-unlocked-after-refusal');
+
+    // 2nd press, held a moment, then let through: locked while it runs, then given for 1 year.
+    let release2!: () => void;
+    const held2 = new Promise<void>((r) => { release2 = r; });
+    await page.route('**/api/mandate/sign', async (route) => { await held2; await route.continue(); }, { times: 1 });
+    await giveTouch.click();
+    await lockedNow('during the second touch');
+    release2();
     await expect(page.getByTestId('give-touch-given')).toBeVisible({ timeout: 60_000 });
-    await shot('y3-given');
-    expect(sent, 'the page sent the duration it showed').toEqual([YEAR]);
+    await shot('y5-given');
+    expect(sent, 'the page sent the duration it showed, both times').toEqual([YEAR, YEAR]);
 
     // The signed mandate: expires_at − issued_at is 365 days.
     const row = await until('the Setup mandate is stored', async () => {

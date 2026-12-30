@@ -301,7 +301,7 @@ test('a Touch ID helper that does not start: the words right above the button pr
   // 4. The AI's mandate proposal, given on the card in place: the refusal right above the card's give button, which is offered again
   // (no longer a problem at the top of the card with only a Close button).
   const mandateCard = await openCard(mandateProposal);
-  await expect(mandateCard.getByTestId('btn-approve')).toHaveText('Give this mandate with Touch ID', { timeout: 30_000 });
+  await expect(mandateCard.getByTestId('btn-approve')).toHaveText('Give for 24 hours with Touch ID', { timeout: 30_000 });
   await mandateCard.getByTestId('btn-approve').click();
   const cardGive = mandateCard.getByTestId('give-touch-button');
   await expectRightAbove(mandateCard.getByTestId('give-touch-error').getByText(GIVE_NOT_STARTED, { exact: true }), cardGive, 'card give');
