@@ -214,15 +214,14 @@ describe.skipIf(SKIP_IMAGE)('A different signing key at the same URL', () => {
 
     otherGroupId = await seedOperatorGroup(sp);
     const m = await grantRecordsMandate(sp, { apiKey: SEED_API_KEY, did: SEED_DID, intent: 'pin e2e: substituted server', mode: 'automatic', groupId: otherGroupId });
-    await mcpInternal.pushGateContent(
+    // Since gateway #412 a mandate is honoured only when it verifies under the pinned key (reads included): the substituted
+    // server's mandate is refused when it is delivered, and that refusal is what locks the gateway (as-key-mismatch).
+    await expect(mcpInternal.pushGateContent(
       { authorizationId: m.authorizationId, boundsHash: m.boundsHash, contextHash: m.scopeHash, context: {} },
       RECORDS_PROFILE_ID,
       m.gateContent,
-    );
+    )).rejects.toThrow(/409.*as_key_mismatch/);
     agent = await connectAgent();
-
-    // The CP never saw the swap: it is still unlocked from the sign-in above.
-    expect((await cp.health()).vaultUnlocked).toBe(true);
   }, 180_000);
 
   it('a committed proposal from a server with a different key is not executed', async () => {
