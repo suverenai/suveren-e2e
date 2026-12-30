@@ -20,7 +20,9 @@
  *   1. "1 year" reads "365 days" on the page, and giving it signs a mandate of 365 days (expires_at − issued_at);
  *   2. the AI, through list-authorizations, sees at least 525,500 minutes remaining;
  *   3. 400 days typed is refused on the page (Give stays off), and the same request sent to the gateway directly is refused
- *      with `duration_too_long`: nothing is signed, never a shorter mandate.
+ *      with `duration_too_long` at prepare and at sign: nothing is signed, never a shorter mandate.
+ *
+ * Runs in touchid.yml (its filter `touch-id` matches this file's name).
  */
 import { test, expect, type Page } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -51,7 +53,7 @@ test.skip(yearMax !== 365 * 86_400, `needs delegation@0.7 with a 1-year maximum 
 const PASSWORD = 'correct horse battery staple 42';
 // Its own gateway (one gateway holds one person's device chain; the suite's shared one is touch-id.spec.ts's). Ports outside
 // every lane of the machine map and the rest of the phone suite.
-const PORTS = { cp: Number(process.env.HAP_E2E_YEAR_GW_CP_PORT ?? e2ePort(19986)), mcp: Number(process.env.HAP_E2E_YEAR_GW_MCP_PORT ?? e2ePort(19987)) };
+const PORTS = { cp: Number(process.env.HAP_E2E_YEAR_GW_CP_PORT ?? e2ePort(19744)), mcp: Number(process.env.HAP_E2E_YEAR_GW_MCP_PORT ?? e2ePort(19745)) };
 const MCP_URL = `http://localhost:${PORTS.mcp}`;
 const YEAR = 365 * 86_400;
 const DELEGATION = 'github.com/humanagencyprotocol/hap-profiles/delegation@0.7';
@@ -165,7 +167,6 @@ for (const team of [true]) {
     // said "372 days is too long": 28 presses of the down arrow had stepped the custom field down, a day per press).
     const custom = page.getByLabel('Custom duration', { exact: true });
     for (let i = 0; i < 28; i++) await page.keyboard.press('ArrowDown');
-    await page.mouse.move(0, 0);
     await expect(custom, 'the down arrow does not step the custom duration').toHaveValue('400');
     await expect(page.getByTestId('duration-too-long')).toHaveText('400 days is too long. This mandate can last at most 1 year. Choose 1 year or less.');
 
@@ -191,8 +192,8 @@ for (const team of [true]) {
     const row = await until('the Setup mandate is stored', async () => {
       const r = await db.query(
         `select a.blob from authorization_attestations a join authorizations z on z.authorization_id = a.authorization_id
-          where z.profile_id = $1 and z.group_id = $2 order by a.published_at desc limit 1`, [DELEGATION, group.id]).catch(() => null);
-      return r?.rows[0]?.blob as string | undefined;
+          where z.profile_id = $1 and z.group_id = $2 order by a.published_at desc limit 1`, [DELEGATION, group.id]);
+      return r.rows[0]?.blob as string | undefined;
     }, 60_000);
     const payload = JSON.parse(Buffer.from(row, 'base64').toString('utf8')).payload as { issued_at: number; expires_at: number };
     expect(payload.expires_at - payload.issued_at, `signed for ${(payload.expires_at - payload.issued_at) / 86_400} days`).toBeGreaterThanOrEqual(YEAR - 120);
@@ -209,13 +210,22 @@ for (const team of [true]) {
       expect(minutes, `the AI sees ${minutes} min (${(minutes / 1440).toFixed(1)} days)`).toBeGreaterThanOrEqual(525_500);
     } finally { await agent.close(); }
 
-    // 400 days sent to the gateway directly: refused with the reason, nothing signed.
+    // 400 days sent to the gateway directly: refused with the reason at prepare AND at sign (even with the hash of a valid plan),
+    // nothing signed.
     const before = await db.query(`select count(*)::int as n from authorizations where profile_id = $1 and group_id = $2`, [DELEGATION, group.id]);
-    const request = { team: team ? group.id : 'personal', profile: DELEGATION, limits: bounds, scope, intent, mode: 'review', ttlSeconds: 400 * 86_400, title: 'Setup 400', discloseIdentity: false };
-    const res = await fetch(`${gw}/api/mandate/prepare`, { method: 'POST', headers, body: JSON.stringify(request) });
+    const base = { team: team ? group.id : 'personal', profile: DELEGATION, limits: bounds, scope, intent, mode: 'review', title: 'Setup again', discloseIdentity: false };
+    const tooLong = { ...base, ttlSeconds: 400 * 86_400 };
+    const res = await fetch(`${gw}/api/mandate/prepare`, { method: 'POST', headers, body: JSON.stringify(tooLong) });
     const refusal = await res.text();
     expect(res.status, refusal).toBe(422);
     expect(refusal).toMatch(/duration_too_long/);
+    const valid = await fetch(`${gw}/api/mandate/prepare`, { method: 'POST', headers, body: JSON.stringify({ ...base, ttlSeconds: YEAR }) });
+    const validPlan = (await valid.json()) as { planHash?: string };
+    expect(valid.status, JSON.stringify(validPlan)).toBe(200);
+    const signed = await fetch(`${gw}/api/mandate/sign`, { method: 'POST', headers, body: JSON.stringify({ ...tooLong, planHash: validPlan.planHash }) });
+    const signRefusal = await signed.text();
+    expect(signed.status, signRefusal).toBe(422);
+    expect(signRefusal).toMatch(/duration_too_long/);
     const after = await db.query(`select count(*)::int as n from authorizations where profile_id = $1 and group_id = $2`, [DELEGATION, group.id]);
     expect(after.rows[0].n, 'nothing was signed for 400 days').toBe(before.rows[0].n);
   });
