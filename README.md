@@ -335,6 +335,66 @@ and one component of this one was not open source then.)
 - **A skip must be loud.** Anything that self-skips says so and is listed
   below, with when it must be run by hand.
 
+## The release walkthrough
+
+The owner's walk before a gateway release, as a test: everything in it that a test can do (owner decision 2026-12-30).
+Two Playwright configs, both with real servers and no mocks.
+
+- `e2e/walkthrough/` (macOS, Apple silicon only). It starts on the RELEASED previous gateway from npm, with a real
+  Authority Server, a local SMTP sink, and two people in one team: Anna, the admin, with a mandate from before device
+  keys, and Ben. On the old version it sets up the unlock password, device keys, Connect by the email code, the master
+  code, a second device, the signed member list and the identity codes on both sides. Then it updates to the candidate
+  the way a person does: `npm install -g <tarball>` and `suveren-gateway restart`. After that it checks the unlock, the
+  real `suveren-gateway open` (only `osascript` is stood in), give again, Ben's approval above the team cap, the quote
+  that runs, Anna's Tickets page, and Setup for 1 year (400 days refused out loud). After every give it reads the mandate
+  back through the AI and compares it with what the sign page showed. Touches go through the unlock helper's DEBUG build
+  (software keys). `02-release-helper.spec.ts` starts the RELEASE helper under the shipped node flags and shows that it
+  accepts the gateway and starts the evaluation, up to the finger.
+- `e2e/matrix/` (any OS). Every commitment mode × with or without a team cap × personal or team × under or above the cap.
+  For each row it asserts where the action ends: it runs, it waits for whom (each one named has the card on their own
+  page, nobody else does, and it runs once all of them approved), or it is refused with which sentence.
+
+Known red steps are marked `test.fail` with the pull request that fixes them. The run stays green while they fail as
+expected and turns red when one passes, so the marker is removed when the fix lands. Nothing is skipped silently.
+
+Not automatable, still the owner's: the finger on the Touch ID sensor and how the Mac's window looks, real Windows Hello
+hardware, a real phone with push, and the impression.
+
+Run it locally (one line each; Postgres on `SUVEREN_DB_URL`, the sibling checkouts as for layer 2):
+
+```bash
+SUVEREN_DB_URL=postgres://postgres:e2e@localhost:5432/postgres npm run test:walkthrough
+SUVEREN_DB_URL=postgres://postgres:e2e@localhost:5432/suveren_as npm run test:matrix
+```
+
+On a Mac the matrix needs the debug helper (`HAP_E2E_HELPER_APP=<…>/Suveren.app`, built with
+`CONFIG=debug packages/unlock-helper/macos/build-app.sh <dir>`). Without it, Touch ID is the check key and there is no
+password to use, so the matrix skips and says why. On Linux it uses the password.
+
+The walkthrough builds in the sibling checkouts: `pnpm install` and `pnpm build` in `../suveren-gateway` (its
+`package.json` gets a version stamp for the build, then is restored), and `npm run build` in the Authority Server.
+Run it from a copy of the repos made for it, never from the checkouts a running dev gateway or Authority Server
+serves from.
+
+The walkthrough packs `@suveren/gateway@0.58.0` from npm (`HAP_E2E_WALK_PREVIOUS` picks another version) and builds the
+candidate from `../suveren-gateway` with `ci/walkthrough/build-candidate.sh`: the release helper inside, as
+`publish-npm.yml` builds it. If the checkout still carries the released version number, the build gets a test-only stamp
+(`<patch+1>-walk.<sha>`), so the page can show that the update happened. The stamp is never committed or published.
+`HAP_E2E_WALK_PREVIOUS_TGZ` and `HAP_E2E_WALK_CANDIDATE_TGZ` reuse tarballs. `HAP_E2E_HELPER_APP` reuses a debug
+helper. Ports: `HAP_E2E_WALK_AS_PORT` (and +1 for SMTP) and `HAP_E2E_WALK_GW_PORT` (six ports). The matrix uses the
+phone suite's `HAP_E2E_PHONE_*_PORT` and `HAP_E2E_MATRIX_PORT`. Each gateway gets its own HOME and data folder, so
+nothing touches the gateways on the machine.
+
+In CI: `.github/workflows/walkthrough.yml`, by hand before a release, and on pull requests that change these files:
+
+```bash
+gh workflow run walkthrough.yml -f gateway_ref=<candidate> -f as_ref=main -f previous_version=<released> [-f profiles_ref=profile/delegation-0.7]
+```
+
+The jobs to check are `Release walkthrough (macOS)` and `Mode × cap matrix (ubuntu, password)`. GitHub's macOS runners
+have no Secure Enclave, so there the release-helper step can only show that the helper answers without secure hardware.
+The step up to the finger runs on a real Mac.
+
 ## What runs in CI
 
 `.github/workflows/e2e.yml` runs both suites on every push to `main`, on every
