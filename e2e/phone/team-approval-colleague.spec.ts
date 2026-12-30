@@ -21,6 +21,9 @@
  * the enrolment code is a dashboard session row; the mandate is prepared and signed through the page's own routes; the second
  * person's identity code is read from their page by the test (two people reading codes to each other in person).
  *
+ *   R3-1: the colleague's gateway runs no preview or request-context read for the owner's request (its connectors hold the
+ *      colleague's own records); the owner's gateway still reads on her own computer.
+ *
  * Not covered: a phone; Windows Hello; the colleague's refusal after removal (S2).
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -225,7 +228,9 @@ const PAYMENTS_INTEGRATION = {
     default: { executionMapping: {}, staticExecution: { action_type: 'unclassified' } },
     overrides: {
       // the connector has no amount: the NUMBER OF TAGS of a record stands for it (the length of the list), a stand-in only for the shape
-      create_record: { executionMapping: { tags: { field: 'amount', transform: 'length' } }, staticExecution: { action_type: 'charge', currency: 'EUR' } },
+      // R3-1: a declared preview read (the record named by `content`), so a card has a read it could run: the owner's gateway runs
+      // it on her own connector, the colleague's gateway (which has the same connector with its own records) must not.
+      create_record: { executionMapping: { tags: { field: 'amount', transform: 'length' } }, staticExecution: { action_type: 'charge', currency: 'EUR' }, preview: { tool: 'get_record', args: { id: 'content' } } },
       list_records: { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' },
       get_record: { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' },
       search_records: { category: 'read', boundField: 'read_access', requiredValue: 'unlimited' },
@@ -419,6 +424,10 @@ test('an existing team: the admin starts the list, a colleague is added, the col
     const internal = new GatewayClient(gwA.mcpUrl, gwA.stack.secret);
     await internal.addIntegration(PAYMENTS_INTEGRATION as Parameters<GatewayClient['addIntegration']>[0]);
     await internal.waitForIntegration('payments');
+    // R3-1: the colleague's gateway has the same connector, with its own records data folder.
+    const internalB = new GatewayClient(gwB.mcpUrl, gwB.stack.secret);
+    await internalB.addIntegration(PAYMENTS_INTEGRATION as Parameters<GatewayClient['addIntegration']>[0]);
+    await internalB.waitForIntegration('payments');
     const agent = new Client({ name: 'team-approval-ai', version: '1.0.0' }, { capabilities: {} });
     await agent.connect(new SSEClientTransport(new URL(`${gwA.mcpUrl}/sse`)));
     try {
@@ -440,6 +449,21 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       const card = await openCard(pageB, proposalId!);
       await expect(card.getByTestId('btn-reject')).toBeEnabled({ timeout: 30_000 });
       await shotB('5-the-card-of-the-owners-action');
+      // R3-1 (re-check 2026-12-29): the colleague's gateway runs no read for the owner's request. Its connectors hold the COLLEAGUE's
+      // records (here: Bob's own records data folder), not the ones the action runs on; the card shows only what is bound.
+      const colleaguePreview = await call(gwB, 'GET', `/proposal-status/${proposalId}/preview`);
+      expect(colleaguePreview.json, showRes(colleaguePreview)).toEqual({ status: 'unavailable', reason: 'not_this_computer' });
+      const colleagueContext = await call(gwB, 'GET', `/proposal-status/${proposalId}/request-context`);
+      expect(colleagueContext.json, showRes(colleagueContext)).toEqual({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } });
+      // the owner's own gateway still runs the declared read on her own connector: an answer from it, never "nothing declared"
+      const ownerPreview = await call(gwA, 'GET', `/proposal-status/${proposalId}/preview`);
+      expect(ownerPreview.status, showRes(ownerPreview)).toBe(200);
+      expect(ownerPreview.json?.status, showRes(ownerPreview)).not.toBe('none');
+      expect(ownerPreview.json?.reason, showRes(ownerPreview)).not.toBe('not_this_computer');
+      // and the colleague's card says so in words, with nothing read from the colleague's connector
+      await expect(card.getByTestId('approval-preview')).toHaveAttribute('data-preview-status', 'unavailable', { timeout: 30_000 });
+      await expect(card.getByTestId('approval-preview')).toContainText(/not available on this computer/i);
+      await expect(card).not.toContainText(/Now \(from|Unchanged in|You approve revision/);
       await giveCheck(card);
       await card.getByTestId('btn-approve').click();
       await until('the colleague\'s decision was counted and the action ran', async () => ((await recordTitles(gwA.dataDir)).includes('Big invoice') ? true : undefined), 120_000, 1_000);
