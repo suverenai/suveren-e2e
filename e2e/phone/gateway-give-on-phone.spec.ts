@@ -232,7 +232,7 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
   const send = page.getByTestId('give-phone-send');
   await expect(send).toBeEnabled({ timeout: 30_000 });
   // The button says how it is given (Andreas 2026-11-22), the same words as on the card.
-  await expect(send).toHaveText('Give for 24 hours on your phone');
+  await expect(send).toHaveText('Give for 1 day on your phone');
   await expectButtonTextFits(send, 'give page, phone button');
   await send.click();
   await expect(page.getByTestId('give-phone-waiting')).toBeVisible({ timeout: 30_000 });
@@ -389,7 +389,7 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
     await expect(summary).toContainText(':');
     expect(await summary.textContent(), 'no bare values').not.toMatch(/^none · none/);
     // No check key here: the card's button says the mandate is given on the phone (Andreas 2026-11-22).
-    await expect(card.getByTestId('btn-approve')).toHaveText('Give for 24 hours on your phone', { timeout: 30_000 });
+    await expect(card.getByTestId('btn-approve')).toHaveText('Give for 1 day on your phone', { timeout: 30_000 });
     await expectButtonTextFits(card.getByTestId('btn-approve'), 'card, phone give button');
     await shot('s1-card-before');
     const urlBefore = page.url();

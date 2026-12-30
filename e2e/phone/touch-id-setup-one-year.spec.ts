@@ -167,8 +167,11 @@ for (const team of [true]) {
 
     // The unit is two buttons (no <select>): Tab reaches them, Enter presses one, and no arrow or letter key changes the unit.
     await expect(page.getByTestId('duration-field').locator('select')).toHaveCount(0);
-    await unitDays.click();
-    await expect(unitDays).toHaveAttribute('aria-pressed', 'true');
+    await unitHours.focus();
+    await page.keyboard.press('Tab');
+    await expect(unitDays, 'Tab reaches the second unit button').toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(unitDays, 'Enter presses it').toHaveAttribute('aria-pressed', 'true');
     for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'h', 'd', 'Home', 'End']) await page.keyboard.press(key);
     await expect(unitDays, 'no key changes the unit').toHaveAttribute('aria-pressed', 'true');
     await expect(unitHours).toHaveAttribute('aria-pressed', 'false');
@@ -215,7 +218,9 @@ for (const team of [true]) {
     const form = page.getByTestId('give-form');
     const lockedNow = async (why: string) => {
       await expect(form, why).toHaveAttribute('data-locked', 'true');
-      for (const l of [custom, unitDays, unitHours, page.locator('button', { hasText: /^30 days$/ }), page.locator('button', { hasText: /^1 year$/ }), page.locator('.field-editable input').first()]) {
+      await expect(page.locator('.wizard-cancel'), `${why}: Cancel is off`).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Intent (done)' }), `${why}: the steps are off`).toBeDisabled();
+      for (const l of [custom, unitDays, unitHours, page.getByRole('button', { name: 'edit in step 2' }), page.locator('button', { hasText: /^30 days$/ }), page.locator('button', { hasText: /^1 year$/ }), page.locator('.field-editable input').first()]) {
         await expect(l, `${why}: every field is off`).toBeDisabled();
       }
     };
