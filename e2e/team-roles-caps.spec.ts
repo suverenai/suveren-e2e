@@ -81,7 +81,7 @@ import {
   SP_URL, GW_URL, GW_MCP_URL, INTERNAL_SECRET,
   latestProfileId,
   signInToGateway, handleOnboarding, activateIntegration,
-  spApiAttest, gatewayDataDir,
+  spApiAttest, spApiReceipt, gatewayDataDir,
   selectQueueView,
 } from './fixtures';
 import { registerAccount } from '../src/helpers/as-image';
@@ -680,11 +680,41 @@ test.describe('Team approval from a row (UI spec §12.2)', () => {
     const card = await openApprovalById(page, id);
     await expect(card.getByTestId('approval-summary')).toContainText('TR5 Row Approval', { timeout: 30_000 });
     await card.locator('button:has-text("Approve")').click();
-
+    let approvalRecordId = '';
     await expect(async () => {
       const got = await request.get(`${SP_URL}/api/proposals/${encodeURIComponent(id)}`, { headers: { 'x-api-key': team.lisa.apiKey } });
-      const p = (await got.json()).proposal as { approvedBy?: Record<string, unknown> };
+      const p = (await got.json()).proposal as { approvedBy?: Record<string, { receiptId?: string }> };
       expect(Object.keys(p.approvedBy ?? {})).toContain(team.lisa.id);
+      approvalRecordId = p.approvedBy?.[team.lisa.id]?.receiptId ?? '';
     }).toPass({ timeout: 30_000 });
+    expect(approvalRecordId).not.toBe('');
+    // Nothing has run yet: Lisa's card waits, and says the owner's gateway runs it now (approved by the owner, 2026-12-29).
+    await expect(page.getByTestId('decision-waiting')).toContainText("'s gateway runs it now", { timeout: 15_000 });
+
+    // One approval, one ticket, one id everywhere (0.59 Touch ID kit walk: Ben's stamp showed his approval record's id as
+    // "Ticket …", Anna's Tickets page another id). Tom's side asks for the ticket of the approved proposal, as his gateway
+    // does when it runs it; the ticket has its own id, never Lisa's approval record's. Lisa's card waits for that outcome,
+    // then shows its stamp: the stamp names no ticket, least of all her approval record.
+    const ticket = await spApiReceipt(request, team.tom.apiKey, {
+      authorizationId: mandate.authorization_id, profileId: EMAIL_ESC_ID,
+      action: 'mail__send_message', actionType: 'send', proposalId: id,
+      executionContext: { recipient_count: 2, action_type: 'send' },
+      toolArgs: { to: ['row-a@example.com', 'row-b@example.com'], subject: 'TR5 Row Approval', body: 'Hello both.' },
+    });
+    expect(ticket.status, JSON.stringify(ticket.body)).toBe(201);
+    const ticketId = String((ticket.body.ticket as { id?: string } | undefined)?.id ?? '');
+    expect(ticketId).not.toBe('');
+    expect(ticketId).not.toBe(approvalRecordId);
+
+    const stamp = page.getByTestId('decision-stamp');
+    let stampText = '';
+    await expect(async () => {
+      stampText = (await stamp.textContent({ timeout: 1_000 }).catch(() => '')) ?? '';
+      expect(stampText).toContain('Approved');
+    }).toPass({ timeout: 30_000 });
+    expect(stampText).not.toContain(approvalRecordId.slice(0, 8));
+    expect(stampText).not.toMatch(/Ticket/);
+    // The line the owner approved (2026-12-29): "<Owner>'s gateway runs it now" ("The owner's …" when no name is known).
+    expect(stampText).toMatch(/'s gateway runs it now/);
   });
 });
