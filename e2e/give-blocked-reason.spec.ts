@@ -60,7 +60,13 @@ test.describe('sign page: why the give button is off is said right above it', ()
     const give = page.locator('button', { hasText: /^(Sign mandate|Give this mandate)/ }).last();
     await expect(give).toBeDisabled();
     await give.scrollIntoViewIfNeeded();
-    await expect(reason).toBeInViewport();
+    await expect(reason).toBeInViewport({ ratio: 1 });
+    // Directly above the button: the sentence ends above the button's top, with no more than a small gap between.
+    const r = await reason.boundingBox();
+    const g = await give.boundingBox();
+    expect(r && g, 'both are laid out').toBeTruthy();
+    expect(r!.y + r!.height).toBeLessThanOrEqual(g!.y);
+    expect(g!.y - (r!.y + r!.height), 'gap between the sentence and the button').toBeLessThan(80);
     const body = await page.screenshot({ path: join(SHOTS, 'too-long-above-button.png') });
     await testInfo.attach('too-long-above-button', { body, contentType: 'image/png' });
 
@@ -68,5 +74,6 @@ test.describe('sign page: why the give button is off is said right above it', ()
     await page.getByLabel('Custom duration', { exact: true }).fill('30');
     await expect(reason).toHaveCount(0);
     await expect(page.getByTestId('duration-too-long')).toHaveCount(0);
+    await expect(give).toBeEnabled();
   });
 });
