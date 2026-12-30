@@ -21,10 +21,11 @@
  * the enrolment code is a dashboard session row; the mandate is prepared and signed through the page's own routes; the second
  * person's identity code is read from their page by the test (two people reading codes to each other in person).
  *
- *   R3-1: the colleague's gateway runs no card read for the owner's request (its connectors hold the colleague's own records);
- *      the owner's gateway still reads on her own computer. The read used is the AI's request link (`_source`), the one card
- *      read every connector tool has; a declared preview is read only from a manifest the gateway ships, never from the
- *      connector this test adds, so neither gateway has one here.
+ *   R3-1: the colleague's gateway does not treat the owner's request as its own (no card read for it); the owner's gateway
+ *      does, after the Authority Server's round trip. The request link (`_source`) is what makes each gateway decide. The
+ *      connector this test adds has no shipped manifest, so the owner's read finds nothing to read ("unreadable") and
+ *      nobody actually reads a record: this pins the decision on two real gateways, not that a colleague's different
+ *      record under the same id stays hidden (that is the gateway's unit tests, gateway.test.ts R3-1).
  *
  * Not covered: a phone; Windows Hello; the colleague's refusal after removal (S2).
  */
@@ -437,8 +438,7 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       expect(small.isError, small.text).toBe(false);
       expect(small.text).not.toMatch(/Proposal ID/);
       // above the cap: waits
-      // R3-1: the AI links the request it answers (`_source`): a card read the owner's gateway runs, and the colleague's would have
-      // run on the colleague's own connector of the same id.
+      // R3-1: the AI links the request it answers (`_source`), so each gateway must decide whether the card may read for it.
       const big = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Big invoice', content: 'x', tags: tagsOf(12), _source: { connector: 'payments', kind: 'record', id: 'r-1' } });
       const proposalId = /Proposal ID: (\S+?)\./.exec(big.text)?.[1];
       expect(proposalId, big.text).toBeTruthy();
@@ -455,11 +455,11 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       // records (here: Bob's own records data folder), not the ones the action runs on; the card shows only what is bound.
       const colleagueContext = await call(gwB, 'GET', `/proposal-status/${proposalId}/request-context`);
       expect(colleagueContext.json, showRes(colleagueContext)).toEqual({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } });
-      // the owner's own gateway recognises its own filing after the Authority Server's round trip and runs the read on her connector
+      // the owner's own gateway recognises its own filing after the Authority Server's round trip and goes on to its read, which
+      // finds no shipped manifest for this test's connector
       const ownerContext = await call(gwA, 'GET', `/proposal-status/${proposalId}/request-context`);
       expect(ownerContext.status, showRes(ownerContext)).toBe(200);
-      expect(ownerContext.json?.request?.status, showRes(ownerContext)).not.toBe('not_this_computer');
-      expect(ownerContext.json?.history?.status, showRes(ownerContext)).not.toBe('not_this_computer');
+      expect(ownerContext.json, showRes(ownerContext)).toEqual({ request: { status: 'unreadable', reason: 'connector not installed' }, history: { status: 'no_customer_link' } });
       // no preview is declared for this connector on either gateway: the colleague's answer is the ordinary "nothing to read"
       const colleaguePreview = await call(gwB, 'GET', `/proposal-status/${proposalId}/preview`);
       expect(colleaguePreview.json, showRes(colleaguePreview)).toEqual({ status: 'none' });
