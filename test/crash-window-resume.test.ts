@@ -227,7 +227,9 @@ describe('the gateway is killed after the ticket was issued and before it starte
     await mcpInternal.addIntegration(RECORDS_INTEGRATION);
     await mcpInternal.waitForIntegration('records');
 
-    const rows = await waitFor('the resumed run', async () => journalRowsFor(proposalId), r => r.length > 0 && r[r.length - 1].state !== 'requested', 150_000);
+    // Wait for an END state of the row. 'intent' is written just before the tool is called and turns into 'done' or
+    // 'failed' when it answers; reading in between saw 'intent' (e2e main push run 52680014683).
+    const rows = await waitFor('the resumed run', async () => journalRowsFor(proposalId), r => r.length > 0 && ['done', 'failed'].includes(r[r.length - 1].state), 150_000);
     expect(rows.map(r => r.state)).toEqual(['done']);
     await sleep(6_000); // one more poll tick: nothing runs again
     expect((await recordTitles(dataDir)).filter(t => t === TITLE)).toHaveLength(1);
