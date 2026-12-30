@@ -252,7 +252,12 @@ describe.skipIf(SKIP_IMAGE)('Upgrade from a gateway with no pairing record, swit
   const mcpInternal = new GatewayClient(`http://localhost:${ports.mcp}`, secret);
   const INTENT = 'repair e2e (upgrade): grant from AS1';
 
-  afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
+  // Stop this block's gateway before its data folder goes: a connector it started may still be writing there.
+  afterAll(async () => {
+    await pm.stopProcess('mcp-upgrade', { confirmDownUrl: `http://localhost:${ports.mcp}/health` }).catch(() => {});
+    await pm.stopProcess('cp-upgrade', { confirmDownUrl: `http://localhost:${ports.cp}/health` }).catch(() => {});
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  });
 
   it("does not carry the old server's mandates over to the new one", async () => {
     await startControlPlane(pm, at(AS1_URL), 'cp-upgrade');
