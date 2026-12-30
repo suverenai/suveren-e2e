@@ -24,7 +24,7 @@ import { titleField, typeTitle } from '../../src/helpers/give-page';
 import { connectDb, enrolmentCode, newPerson, until, stackFromEnv, type PhoneStack } from '../../src/helpers/phone-app';
 import { GatewayClient } from '../../src/helpers/gateway-client';
 import { ProcessManager } from '../../src/helpers/process-manager';
-import { RECORDS_INTEGRATION, newSecret, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
+import { GW_DIR, RECORDS_INTEGRATION, newSecret, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
 
 const helper = process.env.HAP_E2E_HELPER_APP;
 const unavailable = process.env.HAP_E2E_PHONE_UNAVAILABLE ?? process.env.HAP_E2E_PHONE_GW_UNAVAILABLE;
@@ -226,9 +226,36 @@ test('a Touch ID helper that does not start: the words right above the button pr
   await expectRightAbove(page.getByTestId('unlock-error').getByText(UNLOCK_NOT_STARTED, { exact: true }), unlockTouch, 'unlock');
   await expect(page.getByTestId('unlock-touch-not-here'), 'never "not offered in this browser"').toHaveCount(0);
   await shot('f1-unlock-touch-did-not-start');
-  // Pressed again: the same words, never silent.
-  await unlockTouch.click();
+  // Pressed again: the same words, never silent (wait for the gateway's answer to THIS press, not the words of the first).
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith('/auth/unlock/platform')), unlockTouch.click()]);
   await expectRightAbove(page.getByTestId('unlock-error').getByText(UNLOCK_NOT_STARTED, { exact: true }), unlockTouch, 'unlock, second press');
+  // 1b. What the owner met (2026-12-30): a browser this gateway does not know, opened with a single-use opener (the "unlock me"
+  // notification, `suveren-gateway open`), whose touch did not start. The opener is used up by that press: the words say the touch did
+  // not start, the button goes (no press could work here any more), the password field is the way in, and the screen never says
+  // "Touch ID is not offered in this browser yet".
+  const { writeOpener, TOUCH_OPENER_DIR } = await import(join(GW_DIR, 'bundle', 'lib', 'first-start-opener.mjs')) as { writeOpener: (dir: string, ttl?: number, now?: number, folder?: string) => string; TOUCH_OPENER_DIR: string };
+  const fresh = await page.context().browser()!.newContext();
+  try {
+    const other = await fresh.newPage();
+    await other.goto(`${gw}/#open=${writeOpener(dataDir, undefined, undefined, TOUCH_OPENER_DIR)}`);
+    const otherTouch = other.getByRole('button', { name: 'Unlock with Touch ID' });
+    await expect(otherTouch).toBeVisible({ timeout: 30_000 });
+    await otherTouch.click();
+    const words = other.getByTestId('unlock-error').getByText(UNLOCK_NOT_STARTED, { exact: true });
+    await expect(words).toBeVisible({ timeout: 30_000 });
+    await expect(otherTouch).toHaveCount(0);
+    await expect(other.getByTestId('unlock-touch-not-here')).toHaveCount(0);
+    await expect(other.getByText(/not offered in this browser/)).toHaveCount(0);
+    const w = (await words.boundingBox())!;
+    const field = (await other.locator('#unlock-password').boundingBox())!;
+    expect(w.y + w.height, 'the words sit above the password field').toBeLessThanOrEqual(field.y);
+    const path = testInfo.outputPath('f1b-unlock-opener-used-up.png');
+    await other.screenshot({ path, fullPage: true });
+    await testInfo.attach('f1b-unlock-opener-used-up', { path, contentType: 'image/png' });
+  } finally {
+    await fresh.close();
+  }
+
   // The password is the way in, as the words say.
   await page.locator('#unlock-password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
@@ -280,7 +307,7 @@ test('a Touch ID helper that does not start: the words right above the button pr
   await expectRightAbove(mandateCard.getByTestId('give-touch-error').getByText(GIVE_NOT_STARTED, { exact: true }), cardGive, 'card give');
   await shot('f4-card-give-touch-did-not-start');
   // Pressed again: the same words, never silent, and still nothing given.
-  await cardGive.click();
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith('/api/mandate/sign')), cardGive.click()]);
   await expectRightAbove(mandateCard.getByTestId('give-touch-error').getByText(GIVE_NOT_STARTED, { exact: true }), cardGive, 'card give, second press');
   expect((await db.query('select status from proposals where id = $1', [mandateProposal])).rows[0]?.status).toBe('pending');
 });
