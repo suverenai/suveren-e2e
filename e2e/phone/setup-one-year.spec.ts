@@ -1,0 +1,219 @@
+/**
+ * Setup for 1 year: what the person chooses on the give page is what is signed, and a longer duration is refused out loud.
+ *
+ * The owner's walkthrough of gateway 0.59 (2026-12-30, step 11): on the give page of a team account he pressed "1 year", the
+ * page read "365 days (until …)", he gave it with Touch ID, and the AI saw 423,353 minutes left (294 days), not 525,600. On
+ * the live gateway the same had happened before: 365 days chosen, 30 days signed, without a word. This journey is that case.
+ *
+ * Real: the Authority Server (device keys on, the local hap-profiles checkout, which must hold delegation@0.7 with a 1-year
+ * maximum), the gateway (built from source, the unlock helper's DEBUG build doing the Touch ID check in software), the gateway
+ * page in a real browser, the AI as an MCP client of the gateway. Read from the Authority Server's database: the signed
+ * mandate's issued_at and expires_at.
+ *
+ * The cause (traced 2026-12-30): the gateway, the Authority Server and the profile sign exactly the duration the page sends
+ * (planHash binds it). The page's Custom field was an <input type="number">: the up and down arrows, pressed to scroll the
+ * page while the field has the focus, step it a day per press. The owner typed 400, the page said "372 days is too long"
+ * (28 presses). The 294 days signed are, as far as the records show, the same stepping (372 − 78); the field is now a plain text field for digits.
+ *
+ * What it asserts, for a team account (as the owner's):
+ *   0. the arrow keys in the Custom field change no duration (400 stays 400; empty stays empty after "1 year");
+ *   1. "1 year" reads "365 days" on the page, and giving it signs a mandate of 365 days (expires_at − issued_at);
+ *   2. the AI, through list-authorizations, sees at least 525,500 minutes remaining;
+ *   3. 400 days typed is refused on the page (Give stays off), and the same request sent to the gateway directly is refused
+ *      with `duration_too_long`: nothing is signed, never a shorter mandate.
+ */
+import { test, expect, type Page } from '@playwright/test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import type pg from 'pg';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ProcessManager } from '../../src/helpers/process-manager';
+import { e2ePort } from '../../src/helpers/ports';
+import { newSecret, startControlPlane, startMcpServer, type StackOptions } from '../../src/helpers/gateway-stack';
+import { connectDb, enrolmentCode, http, newPerson, show, until, stackFromEnv, type PhoneStack, type Person } from '../../src/helpers/phone-app';
+import { typeTitle } from '../../src/helpers/give-page';
+
+const helper = process.env.HAP_E2E_HELPER_APP;
+const unavailable = process.env.HAP_E2E_PHONE_UNAVAILABLE ?? process.env.HAP_E2E_PHONE_GW_UNAVAILABLE;
+test.skip(!helper, 'Touch ID journeys need the debug unlock helper (HAP_E2E_HELPER_APP): the macOS CI job');
+test.skip(!!unavailable, `chain gateway not available: ${unavailable}`);
+test.skip(({ browserName }) => browserName !== 'chromium', 'the gateway page is the same in every browser');
+test.use({ launchOptions: { args: ['--disable-blink-features=AutomationControlled'] } });
+
+const PROFILES_DIR = process.env.HAP_E2E_PROFILES_DIR ?? join(import.meta.dirname, '..', '..', '..', 'hap-profiles');
+const PASSWORD = 'correct horse battery staple 42';
+// Its own gateway (one gateway holds one person's device chain; the suite's shared one is touch-id.spec.ts's). Ports outside
+// every lane of the machine map and the rest of the phone suite.
+const PORTS = { cp: Number(process.env.HAP_E2E_YEAR_GW_CP_PORT ?? e2ePort(19986)), mcp: Number(process.env.HAP_E2E_YEAR_GW_MCP_PORT ?? e2ePort(19987)) };
+const MCP_URL = `http://localhost:${PORTS.mcp}`;
+const YEAR = 365 * 86_400;
+const DELEGATION = 'github.com/humanagencyprotocol/hap-profiles/delegation@0.7';
+
+let stack: PhoneStack;
+let db: pg.Client;
+let gw: string;
+const pm = new ProcessManager();
+let dir: string | undefined;
+test.beforeAll(async () => {
+  if (!helper || unavailable) return;
+  const profile = JSON.parse(readFileSync(join(PROFILES_DIR, 'delegation', '0.7.profile.json'), 'utf8')) as { ttl?: { max?: number } };
+  expect(profile.ttl?.max, 'the hap-profiles checkout must hold delegation@0.7 with a 1-year maximum').toBe(YEAR);
+  stack = stackFromEnv();
+  db = await connectDb(stack);
+  dir = mkdtempSync(join(tmpdir(), 'hap-e2e-setup-year-'));
+  const o: StackOptions = {
+    dataDir: dir, ports: PORTS, secret: newSecret(), asUrl: stack.asUrl,
+    extraEnv: { SUVEREN_DEVICE_KEYS: 'on', SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_HELPER_APP: helper, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' },
+  };
+  await startControlPlane(pm, o, 'year-cp');
+  await startMcpServer(pm, o, 'year-mcp');
+  gw = `http://localhost:${PORTS.cp}`;
+});
+test.afterAll(async () => {
+  await pm.killAll();
+  await db?.end().catch(() => undefined);
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
+
+async function goInPage(page: Page, path: string): Promise<void> {
+  await page.evaluate((to) => { window.history.pushState({}, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }, path);
+}
+
+async function callTool(agent: Client, name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> {
+  const r = await agent.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
+  const content = (r.content ?? []) as Array<{ type: string; text?: string }>;
+  return { text: content.map((x) => x.text ?? '').join('\n'), isError: r.isError === true };
+}
+
+async function signInAndSetPassword(p: Person): Promise<Record<string, string>> {
+  const login = await fetch(`${gw}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': p.apiKey }, body: '{}' });
+  expect(login.status, await login.clone().text()).toBe(200);
+  const set = await fetch(`${gw}/auth/password/set`, { method: 'POST', headers: { 'content-type': 'application/json', origin: gw, 'x-api-key': p.apiKey }, body: JSON.stringify({ password: PASSWORD }) });
+  const body = (await set.json()) as { sessionToken?: string };
+  expect(set.status, JSON.stringify(body)).toBe(200);
+  const cookie = /suveren_page_session=([^;]+)/.exec(set.headers.get('set-cookie') ?? '')?.[1];
+  expect(cookie).toBeTruthy();
+  return { 'content-type': 'application/json', origin: gw, cookie: `suveren_page_session=${cookie}`, 'x-suveren-session': body.sessionToken! };
+}
+
+/** A person on the shared chain gateway: signed in, a check key made by the debug helper, Touch ID unlock on, the page unlocked. */
+async function personOnPage(page: Page, name: string, team: boolean): Promise<{ p: Person; headers: Record<string, string>; group: { id: string; name?: string; isPersonal?: boolean } }> {
+  const p = await newPerson(stack, name);
+  if (team) {
+    const made = await http(stack.asUrl, 'POST', '/api/groups', { apiKey: p.apiKey, body: { name: `Muster ${Date.now()}` } });
+    expect(made.status, show(made)).toBeLessThan(300);
+    // Setup is enabled for the team, everyone may give its mandates (the admin's Configure form saves the same).
+    const put = await http(stack.asUrl, 'PUT', `/api/groups/${made.json.group.id}/profile-config/${encodeURIComponent(DELEGATION)}`, { apiKey: p.apiKey, body: { approvers: [], grantors: 'all' } });
+    expect(put.status, show(put)).toBe(200);
+  }
+  const headers = await signInAndSetPassword(p);
+  const start = await fetch(`${gw}/auth/device/setup/start`, { method: 'POST', headers, body: JSON.stringify({ label: 'Office Mac', checkKey: true }) });
+  const sb = (await start.json()) as { setupId: string };
+  expect(start.status, JSON.stringify(sb)).toBe(200);
+  const fin = await fetch(`${gw}/auth/device/setup/finish`, { method: 'POST', headers, body: JSON.stringify({ setupId: sb.setupId, enrolmentCode: await enrolmentCode(stack, db, p) }) });
+  expect(fin.status, await fin.clone().text()).toBe(200);
+  const en = await fetch(`${gw}/auth/platform/enable`, { method: 'POST', headers, body: JSON.stringify({ password: PASSWORD }) });
+  expect(en.status, await en.clone().text()).toBe(200);
+  await page.goto(gw);
+  // Since 0.59 Touch ID is offered only in a browser where the password was typed once: this browser types it.
+  await page.getByRole('textbox', { name: 'Password' }).fill(PASSWORD, { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
+  const groups = await (await fetch(`${gw}/api/groups`, { headers })).json() as { groups?: Array<{ id: string; name?: string; isPersonal?: boolean }> };
+  const group = (groups.groups ?? []).find((g) => (team ? !g.isPersonal : g.isPersonal));
+  expect(group, JSON.stringify(groups)).toBeTruthy();
+  return { p, headers, group: group! };
+}
+
+// One gateway holds one person's device chain: the team account, as the owner's. The Personal workspace takes the same path.
+for (const team of [true]) {
+  test(`Setup for 1 year (${team ? 'team' : 'Personal'}): 365 days chosen is 365 days signed; 400 days is refused out loud`, async ({ page }, testInfo) => {
+    test.setTimeout(300_000);
+    const shot = async (n: string) => { const path = testInfo.outputPath(`${n}.png`); await page.screenshot({ path, fullPage: true }); await testInfo.attach(n, { path, contentType: 'image/png' }); };
+    const { headers, group } = await personOnPage(page, team ? 'Year team' : 'Year personal', team);
+
+    const bounds = { profile: DELEGATION, read_access: 'unlimited', brief_daily_max: 5, mandate_daily_max: 30 };
+    const scope = { allowed_profiles: 'sales', allowed_modes: 'review' };
+    const intent = 'The AI prepares the mandates its work needs. I decide.';
+    // What the wizard leaves for the give page (GateWizardPage: ttlConfig is the profile's ttl as the wizard read it).
+    await page.evaluate(({ auth, gate }) => {
+      sessionStorage.setItem('agentAuth', JSON.stringify(auth));
+      sessionStorage.setItem('agentGate', JSON.stringify(gate));
+    }, {
+      auth: { profileId: DELEGATION, groupId: group.id, groupName: group.name ?? null, domain: team ? 'member' : 'owner', isPersonal: !team },
+      gate: { bounds, context: scope, gateContent: { intent }, ttlConfig: { default: 86_400, max: YEAR } },
+    });
+    await goInPage(page, '/mandates/new/sign');
+    await typeTitle(page, 'Setup');
+    await expect(page.getByTestId('duration-longest')).toHaveText('Longest possible: 1 year.', { timeout: 30_000 });
+
+    // 400 days typed: refused on the page, Give stays off.
+    await page.getByLabel('Custom duration unit').selectOption('days');
+    await page.getByLabel('Custom duration', { exact: true }).fill('400');
+    await expect(page.getByTestId('duration-too-long')).toHaveText('400 days is too long. This mandate can last at most 1 year. Choose 1 year or less.');
+    const giveTouch = page.getByTestId('give-touch-button');
+    await expect(giveTouch).toBeDisabled();
+    await shot('y1-400-days');
+
+
+    // The arrow keys people use to scroll the page do not change the duration (owner 2026-12-30: he typed 400 and the page
+    // said "372 days is too long": 28 presses of the down arrow had stepped the custom field down, a day per press).
+    const custom = page.getByLabel('Custom duration', { exact: true });
+    for (let i = 0; i < 28; i++) await page.keyboard.press('ArrowDown');
+    await page.mouse.move(0, 0);
+    await expect(custom, 'the down arrow does not step the custom duration').toHaveValue('400');
+    await expect(page.getByTestId('duration-too-long')).toHaveText('400 days is too long. This mandate can last at most 1 year. Choose 1 year or less.');
+
+    // 1 year: the page says 365 days, and that is what is given.
+    await page.locator('button', { hasText: /^1 year$/ }).click();
+    await expect(page.getByTestId('give-end')).toContainText('365 days (until ');
+    // Back in the empty custom field, the arrows still change nothing: 1 year stays chosen.
+    await custom.focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
+    await expect(custom).toHaveValue('');
+    await expect(page.getByTestId('give-end')).toContainText('365 days (until ');
+    await expect(giveTouch).toBeEnabled({ timeout: 30_000 });
+    await shot('y2-1-year');
+    // What the page sends to the gateway, read off the wire.
+    const sent: number[] = [];
+    page.on('request', (r) => { if (r.url().endsWith('/api/mandate/sign')) { try { sent.push(JSON.parse(r.postData() ?? '{}').ttlSeconds); } catch { /* not JSON */ } } });
+    await giveTouch.click();
+    await expect(page.getByTestId('give-touch-given')).toBeVisible({ timeout: 60_000 });
+    await shot('y3-given');
+    expect(sent, 'the page sent the duration it showed').toEqual([YEAR]);
+
+    // The signed mandate: expires_at − issued_at is 365 days.
+    const row = await until('the Setup mandate is stored', async () => {
+      const r = await db.query(
+        `select a.blob from authorization_attestations a join authorizations z on z.authorization_id = a.authorization_id
+          where z.profile_id = $1 and z.group_id = $2 order by a.published_at desc limit 1`, [DELEGATION, group.id]).catch(() => null);
+      return r?.rows[0]?.blob as string | undefined;
+    }, 60_000);
+    const payload = JSON.parse(Buffer.from(row, 'base64').toString('utf8')).payload as { issued_at: number; expires_at: number };
+    expect(payload.expires_at - payload.issued_at, `signed for ${(payload.expires_at - payload.issued_at) / 86_400} days`).toBeGreaterThanOrEqual(YEAR - 120);
+
+    // The AI sees the year.
+    const agent = new Client({ name: 'setup-one-year', version: '1.0.0' }, { capabilities: {} });
+    await agent.connect(new SSEClientTransport(new URL(`${MCP_URL}/sse`)));
+    try {
+      const text = await until('the Setup mandate is live for the AI', async () => {
+        const t = (await callTool(agent, 'list-authorizations', { domain: 'setup' })).text;
+        return /delegation@0\.7[^\n]*min remaining/.test(t) ? t : undefined;
+      }, 60_000);
+      const minutes = Number(/delegation@0\.7[^\n]*?(\d+) min remaining/.exec(text)![1]);
+      expect(minutes, `the AI sees ${minutes} min (${(minutes / 1440).toFixed(1)} days)`).toBeGreaterThanOrEqual(525_500);
+    } finally { await agent.close(); }
+
+    // 400 days sent to the gateway directly: refused with the reason, nothing signed.
+    const before = await db.query(`select count(*)::int as n from authorizations where profile_id = $1 and group_id = $2`, [DELEGATION, group.id]);
+    const request = { team: team ? group.id : 'personal', profile: DELEGATION, limits: bounds, scope, intent, mode: 'review', ttlSeconds: 400 * 86_400, title: 'Setup 400', discloseIdentity: false };
+    const res = await fetch(`${gw}/api/mandate/prepare`, { method: 'POST', headers, body: JSON.stringify(request) });
+    const refusal = await res.text();
+    expect(res.status, refusal).toBe(422);
+    expect(refusal).toMatch(/duration_too_long/);
+    const after = await db.query(`select count(*)::int as n from authorizations where profile_id = $1 and group_id = $2`, [DELEGATION, group.id]);
+    expect(after.rows[0].n, 'nothing was signed for 400 days').toBe(before.rows[0].n);
+  });
+}
