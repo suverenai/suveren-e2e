@@ -64,9 +64,9 @@ test.describe('intent step: the starter text can be edited by typing', () => {
     await expect(page.getByTestId('intent-starter-unchanged')).toBeVisible();
     await shot(page, testInfo, '1-starter-in-field');
 
-    // Click into the text and type at its end, key by key, as a person does.
+    // Click into the text, put the caret at its end (the same on every OS), and type key by key, as a person does.
     await field.click();
-    await page.keyboard.press('ControlOrMeta+End');
+    await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
     const added = ' Only the sales area.';
     for (let i = 0; i < added.length; i++) {
       await page.keyboard.type(added[i]);
