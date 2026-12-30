@@ -397,7 +397,8 @@ test('mode "review" with the team\'s cap: the owner always decides, the colleagu
     await shotB('2b-second-colleague-approved-waits-for-owner');
     expect(Object.keys((await row(p2)).approved_by ?? {}), 'Ben\'s decision is on file').toEqual([bob.userId]);
     const check = await callTool(agent, 'check-pending-commitments', { proposal_id: p2 });
-    expect(check.text, `the AI is not told it was blocked: ${check.text}`).not.toMatch(/blocked|not executed/i);
+    expect(check.text, `the AI is not told it was blocked: ${check.text}`).not.toMatch(/blocked|not executed|cannot be approved/i);
+    expect(check.text, 'the AI is told the person must still approve').toMatch(/person must approve it too/i);
     await pageA.goto(`${gwA.url}/approvals`);
     await pageA.locator('#unlock-password').waitFor({ state: 'visible', timeout: 10_000 }).then(async () => {
       await pageA.locator('#unlock-password').fill(PASSWORD);
