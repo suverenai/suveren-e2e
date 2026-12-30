@@ -21,6 +21,12 @@
  * the enrolment code is a dashboard session row; the mandate is prepared and signed through the page's own routes; the second
  * person's identity code is read from their page by the test (two people reading codes to each other in person).
  *
+ *   R3-1: the colleague's gateway does not treat the owner's request as its own (no card read for it); the owner's gateway
+ *      does, after the Authority Server's round trip. The request link (`_source`) is what makes each gateway decide. The
+ *      connector this test adds has no shipped manifest, so the owner's read finds nothing to read ("unreadable") and
+ *      nobody actually reads a record: this pins the decision on two real gateways, not that a colleague's different
+ *      record under the same id stays hidden (that is the gateway's unit tests, gateway.test.ts R3-1).
+ *
  * Not covered: a phone; Windows Hello; the colleague's refusal after removal (S2).
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -419,6 +425,10 @@ test('an existing team: the admin starts the list, a colleague is added, the col
     const internal = new GatewayClient(gwA.mcpUrl, gwA.stack.secret);
     await internal.addIntegration(PAYMENTS_INTEGRATION as Parameters<GatewayClient['addIntegration']>[0]);
     await internal.waitForIntegration('payments');
+    // R3-1: the colleague's gateway has the same connector, with its own records data folder.
+    const internalB = new GatewayClient(gwB.mcpUrl, gwB.stack.secret);
+    await internalB.addIntegration(PAYMENTS_INTEGRATION as Parameters<GatewayClient['addIntegration']>[0]);
+    await internalB.waitForIntegration('payments');
     const agent = new Client({ name: 'team-approval-ai', version: '1.0.0' }, { capabilities: {} });
     await agent.connect(new SSEClientTransport(new URL(`${gwA.mcpUrl}/sse`)));
     try {
@@ -428,7 +438,8 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       expect(small.isError, small.text).toBe(false);
       expect(small.text).not.toMatch(/Proposal ID/);
       // above the cap: waits
-      const big = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Big invoice', content: 'x', tags: tagsOf(12) });
+      // R3-1: the AI links the request it answers (`_source`), so each gateway must decide whether the card may read for it.
+      const big = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Big invoice', content: 'x', tags: tagsOf(12), _source: { connector: 'payments', kind: 'record', id: 'r-1' } });
       const proposalId = /Proposal ID: (\S+?)\./.exec(big.text)?.[1];
       expect(proposalId, big.text).toBeTruthy();
       expect(await recordTitles(gwA.dataDir)).not.toContain('Big invoice');
@@ -440,6 +451,22 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       const card = await openCard(pageB, proposalId!);
       await expect(card.getByTestId('btn-reject')).toBeEnabled({ timeout: 30_000 });
       await shotB('5-the-card-of-the-owners-action');
+      // R3-1 (re-check 2026-12-29): the colleague's gateway runs no read for the owner's request. Its connectors hold the COLLEAGUE's
+      // records (here: Bob's own records data folder), not the ones the action runs on; the card shows only what is bound.
+      const colleagueContext = await call(gwB, 'GET', `/proposal-status/${proposalId}/request-context`);
+      expect(colleagueContext.json, showRes(colleagueContext)).toEqual({ request: { status: 'not_this_computer' }, history: { status: 'not_this_computer' } });
+      // the owner's own gateway recognises its own filing after the Authority Server's round trip and goes on to its read, which
+      // finds no shipped manifest for this test's connector
+      const ownerContext = await call(gwA, 'GET', `/proposal-status/${proposalId}/request-context`);
+      expect(ownerContext.status, showRes(ownerContext)).toBe(200);
+      expect(ownerContext.json, showRes(ownerContext)).toEqual({ request: { status: 'unreadable', reason: 'connector not installed' }, history: { status: 'no_customer_link' } });
+      // no preview is declared for this connector on either gateway: the colleague's answer is the ordinary "nothing to read"
+      const colleaguePreview = await call(gwB, 'GET', `/proposal-status/${proposalId}/preview`);
+      expect(colleaguePreview.json, showRes(colleaguePreview)).toEqual({ status: 'none' });
+      // and the colleague's card says so in words, with nothing read from the colleague's connector
+      await expect(card.getByTestId('au10-request')).toHaveAttribute('data-request-status', 'unreadable', { timeout: 30_000 });
+      await expect(card.getByTestId('au10-request')).toContainText(/not available on this computer/i);
+      await expect(card).not.toContainText(/Now \(from|Unchanged in|You approve revision/);
       await giveCheck(card);
       await card.getByTestId('btn-approve').click();
       await until('the colleague\'s decision was counted and the action ran', async () => ((await recordTitles(gwA.dataDir)).includes('Big invoice') ? true : undefined), 120_000, 1_000);
