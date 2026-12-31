@@ -495,7 +495,7 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
       return /pending|awaiting/i.test(r.text) ? undefined : r;
     }, 60_000);
     expect(changeClosed.text).not.toMatch(/setup refused to run it|nothing was done|own version/);
-    expect(changeClosed.text).toMatch(new RegExp(`Proposal ${changeId} was GIVEN: the person gave the change you proposed with their touch, exactly as proposed\\. It is in force now as authz_[0-9a-f-]{36}\\.`));
+    expect(changeClosed.text).toMatch(new RegExp(`Proposal ${changeId} was GIVEN: the person gave the change you proposed on their phone, exactly as proposed\\. It is in force now as authz_[0-9a-f-]{36}\\.`));
   } finally {
     await agent.close().catch(() => undefined);
   }
