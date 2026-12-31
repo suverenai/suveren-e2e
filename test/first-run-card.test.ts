@@ -178,24 +178,26 @@ describe.skipIf(!available)('first-run card (real AS + gateway UI + simulation m
     expect(counts).toEqual(['5', '30']);
     await shot('2b-delegation-opened');
 
-    // Next: the setup built-in's starter text is shown as the intent's PLACEHOLDER (gateway 67f22180): the intent itself starts
-    // empty and is only what the person types. No AI assistant is set up here, so there is no chat column — only the pointer to
-    // Settings.
+    // Next: the setup built-in's starter text is in the intent field as editable text (owner decision 2026-12-30; before
+    // that a placeholder, which the first key cleared). Unchanged it is not the intent: Continue stays off and says why.
+    // No AI assistant is set up here, so there is no chat column — only the pointer to Settings.
     await page.locator('button:has-text("Next")').first().click();
     const textarea = page.locator('textarea.intent-textarea');
     await textarea.waitFor({ timeout: 10_000 });
-    expect(await textarea.inputValue(), 'the starter text never becomes the intent').toBe('');
-    const placeholder = (await textarea.getAttribute('placeholder')) ?? '';
-    expect(placeholder).toMatch(/^Why — With test data only/);
-    expect(placeholder).toContain('You only propose; nothing happens until I approve it in the Suveren Gateway.');
+    const starter = await textarea.inputValue();
+    expect(starter).toMatch(/^Why — With test data only/);
+    expect(starter).toContain('You only propose; nothing happens until I approve it in the Suveren Gateway.');
+    expect(await textarea.getAttribute('placeholder'), 'no placeholder that the first key would clear').toBeNull();
+    await page.getByTestId('intent-starter-unchanged').waitFor();
     expect(await page.locator('.intent-pane.chat').count()).toBe(0);
     await page.locator('text=Set up an AI assistant in Settings').waitFor();
     expect(await page.locator('button:has-text("Check against my other grants")').count()).toBe(0);
     await shot('2c-delegation-intent');
 
-    // Continue needs words of the person's own: disabled while empty (or only spaces), enabled once typed; then it goes on.
+    // Continue needs words of the person's own: disabled while the starter text is unchanged, empty or only spaces;
+    // enabled once typed; then it goes on.
     const proceed = page.locator('button.intent-continue-btn');
-    expect(await proceed.isDisabled()).toBe(true);
+    expect(await proceed.isDisabled(), 'the unchanged starter text is not an intent').toBe(true);
     await textarea.fill('   ');
     expect(await proceed.isDisabled(), 'spaces are not an intent').toBe(true);
     await textarea.fill('E2E: let my AI set itself up with test data.');
