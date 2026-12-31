@@ -87,7 +87,9 @@ async function toSignStep() {
     const selects = await page.locator('select').evaluateAll((ss) => ss.map((x) => (x as HTMLSelectElement).value).join(','));
     throw new Error(`no intent step at ${page.url()}: buttons ${buttons}; selects ${selects}\n${err}`);
   }
-  if (!(await page.locator('textarea.intent-textarea').inputValue()).trim()) {
+  // Empty, or holding the integration's starter text unchanged (in the field from the start since gateway 0.59, and
+  // not the intent until changed): write one.
+  if (await page.locator('button:has-text("Continue to Review")').isDisabled()) {
     await page.locator('textarea.intent-textarea').fill('Why — answer customers the same day.');
   }
   await page.locator('button:has-text("Continue to Review")').click();
