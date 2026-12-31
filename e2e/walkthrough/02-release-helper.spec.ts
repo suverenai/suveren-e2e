@@ -50,7 +50,9 @@ test('the RELEASE helper under the shipped node flags accepts the gateway and st
     await until('the gateway answers', async () => (await health(g.cp))?.version === s.candidateVersion || undefined, 90_000);
 
     // The control plane runs exactly as shipped: node, the one harmless flag, the script inside the package.
-    const script = join(pkg, 'dist', 'control-plane', 'index.mjs');
+    // Node starts its main script by its real path (symlinks resolved, e.g. macOS /var → /private/var), and the helper compares
+    // real paths too (CallerPolicy.real); so the expected command line carries the real path.
+    const script = realpathSync(join(pkg, 'dist', 'control-plane', 'index.mjs'));
     // THIS gateway's control plane: the process listening on its port (Anna's and Ben's run from the same package).
     const pid = execFileSync('lsof', ['-nP', `-iTCP:${g.cp}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' }).trim().split('\n')[0];
     const cmd = execFileSync('ps', ['-o', 'command=', '-p', pid], { encoding: 'utf8' }).trim();

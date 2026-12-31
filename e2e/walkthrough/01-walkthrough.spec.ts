@@ -346,7 +346,10 @@ test('step 8: Give again keeps the old limits, title and duration; Automatic, on
     const overCap = (await pageText(page)).match(/Over-cap actions will be reviewed by [\s\S]*?Within-cap actions run per the mode you chose above\.|Over-cap actions will require approval from [\s\S]*?regardless of your mode\./g) ?? [];
     writeFileSync(join(s.work, 'step8-over-cap-sentences.json'), JSON.stringify({ mode: 'automatic', sentences: overCap }));
     await shot(page, 'p3-08c-review-chosen');
-    await page.getByRole('button', { name: 'Give this mandate with Touch ID' }).click();
+    // The give button names the duration that will be signed (suveren-gateway #435).
+    const give = page.getByTestId('give-touch-button');
+    await expect(give, 'the give button names the 30 days that are signed').toHaveText('Give for 30 days with Touch ID');
+    await give.click();
     await expect(page.getByText('Signed', { exact: true })).toBeVisible({ timeout: 90_000 });
     expect(windowTexts(anna)).toContain('grant the mandate for "Sales"');
     await page.getByRole('button', { name: 'Close' }).click();
@@ -470,8 +473,10 @@ test('step 10–11: Setup from the example text; 400 days refused out loud; 1 ye
     test.fail(ttlMax < 365 * 86400, `known red: ${s.profiles.delegation} allows ${ttlMax / 86400} days; 1 year comes with delegation@0.7 (hap-profiles #34, not merged). Run with profiles_ref=profile/delegation-0.7`);
     await expect(page.getByText('Longest possible: 1 year.')).toBeVisible();
     await expect(page.getByRole('button', { name: '1 year', exact: true })).toBeVisible();
-    const sign = page.getByRole('button', { name: 'Give this mandate with Touch ID' });
-    await page.locator('select').filter({ has: page.locator('option[value=days]') }).first().selectOption('days');
+    const sign = page.getByTestId('give-touch-button');
+    // The unit is two buttons, hours | days (suveren-gateway #435).
+    await page.getByTestId('duration-unit-days').click();
+    await expect(page.getByTestId('duration-unit-days')).toHaveAttribute('aria-pressed', 'true');
     await page.getByPlaceholder('Custom').fill('400');
     await expect(page.getByTestId('duration-too-long')).toHaveText('400 days is too long. This mandate can last at most 1 year. Choose 1 year or less.');
     await expect(sign, '400 days: nothing can be given').toBeDisabled();
@@ -479,6 +484,7 @@ test('step 10–11: Setup from the example text; 400 days refused out loud; 1 ye
     await page.getByRole('button', { name: '1 year', exact: true }).click();
     await expect(page.getByText(/^365 days \(until /)).toBeVisible();
     await expect(sign).toBeEnabled();
+    await expect(sign, 'the give button names the year that is signed').toHaveText('Give for 1 year with Touch ID');
     const shown = await readSignPage(page, 'review');
     expect(shown.days).toBe(365);
     await shot(page, 'p5-11b-1-year');
@@ -513,13 +519,14 @@ test('step 11 (the 294-day cut): the arrow keys in the Custom field change no du
     const custom = page.getByPlaceholder('Custom');
     const isNumber = (await custom.getAttribute('type')) === 'number';
     test.fail(isNumber, `known red while the Custom field is <input type="number">: fixed by ${fix}`);
-    await page.locator('select').filter({ has: page.locator('option[value=days]') }).first().selectOption('days');
+    await page.getByTestId('duration-unit-days').click();
     await custom.fill('400');
     await custom.focus();
     for (let i = 0; i < 28; i++) await page.keyboard.press('ArrowDown');
     const after = await custom.inputValue();
     test.info().annotations.push({ type: 'after 28 × ArrowDown', description: `the Custom field reads "${after}" (typed 400)` });
     expect(after, 'the arrow keys do not step the duration').toBe('400');
+    await expect(page.getByTestId('duration-unit-days'), 'the arrow keys do not change the unit').toHaveAttribute('aria-pressed', 'true');
     // The refusal stays (its maximum depends on the profile: 1 year with delegation@0.7).
     await expect(page.getByTestId('duration-too-long')).toHaveText(/^400 days is too long\. This mandate can last at most .+\. Choose .+ or less\.$/);
   } finally { await ctx.close(); }
