@@ -48,7 +48,7 @@ test.describe('sign page: why the give button is off is said right above it', ()
     await page.waitForURL(url => url.toString().includes('/mandates/new/sign'), { timeout: 10_000 });
 
     // Custom 372 days: longer than the profile allows.
-    await page.getByLabel('Custom duration unit').selectOption('days');
+    await page.getByTestId('duration-unit-days').click();
     await page.getByLabel('Custom duration', { exact: true }).fill('372');
     await expect(page.getByTestId('duration-too-long')).toContainText('372 days is too long');
 
@@ -57,7 +57,7 @@ test.describe('sign page: why the give button is off is said right above it', ()
     await expect(reason).toHaveAttribute('role', 'alert');
 
     // The give button is off; scrolled into view, the sentence is on screen with it.
-    const give = page.locator('button', { hasText: /^(Sign mandate|Give this mandate)/ }).last();
+    const give = page.locator('button', { hasText: /^(Sign mandate|Give this mandate|Give for )/ }).last();
     await expect(give).toBeDisabled();
     await give.scrollIntoViewIfNeeded();
     await expect(reason).toBeInViewport({ ratio: 1 });
