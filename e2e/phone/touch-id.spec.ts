@@ -211,6 +211,12 @@ test('Touch ID on the gateway page: set-up, unlock, give, the card in place, an 
     expect(page.url(), 'the give runs on the card').toBe(urlBefore);
     await card.getByTestId('give-touch-close').click();
     await until('the Records mandate is live for the AI', async () => (/records@/.test((await callTool(agent, 'list-authorizations', {})).text) ? true : undefined), 90_000);
+    // The AI is told what the mandate was really given with: Touch ID here (never "their touch", the same line for Windows Hello or the password).
+    const givenLine = await until('the AI hears its mandate was given', async () => {
+      const r = await callTool(agent, 'check-pending-commitments', { proposal_id: mandateProposal });
+      return /pending|awaiting/i.test(r.text) ? undefined : r;
+    }, 60_000);
+    expect(givenLine.text).toMatch(new RegExp(`Proposal ${mandateProposal} was GIVEN: the person gave the mandate you proposed with Touch ID, exactly as proposed\\. It is in force now as authz_`));
 
     // S4: the AI writes a note (review mode); the person approves on the card (a click, no touch); the note exists.
     const write = await callTool(agent, 'records__create_record', { title: 'Quote follow-up', content: 'Call back on Monday.', type: 'note' });
