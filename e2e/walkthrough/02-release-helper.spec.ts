@@ -15,8 +15,9 @@
  *   3. the device set-up asks it for a Secure Enclave check key and then a signature with it: the helper makes the key and
  *      starts the evaluation, which stops at `interaction_required`, the point where the person's finger would be asked.
  *
- * Not automatable: the finger itself (and the window's look). On a computer without a Secure Enclave (GitHub's macOS runners
- * are virtual machines) step 3 cannot start; the test then says so in its annotations and asserts what the helper reports.
+ * Not automatable: the finger itself (and the window's look). On a computer without a Secure Enclave or without Touch ID
+ * (GitHub's macOS runners are virtual machines: a Secure Enclave, no Touch ID) step 3 cannot start; the test then says so in
+ * its annotations and asserts the exact refusal.
  */
 import { test, expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
@@ -78,12 +79,22 @@ test('the RELEASE helper under the shipped node flags accepts the gateway and st
     const callers = JSON.parse(readFileSync(join(pkg, 'helper', 'allowed-callers.json'), 'utf8')) as { callers: Array<{ exe: string; scriptPrefix: string }> };
     expect(callers.callers, 'the gateway named itself as the one caller').toEqual([{ exe: realpathSync(node), scriptPrefix: realpathSync(join(pkg, 'dist', 'control-plane')) }]);
 
-    if (!caps.json.secureHardware) {
-      test.info().annotations.push({ type: 'not reachable here', description: 'This computer has no Secure Enclave (a virtual machine): the evaluation cannot start. Covered on an Apple silicon Mac (the local run).' });
+    // The check key needs the Secure Enclave AND Touch ID (CHECK_POLICY biometry-current-set). GitHub's macOS runners report a
+    // Secure Enclave but no Touch ID, like a Mac mini without a Touch ID keyboard; the gateway then refuses with no_biometry
+    // before asking the helper for a key (platform-checks.ts), and a person there is offered the unlock password instead.
+    expect(typeof caps.json.biometry, `the helper says whether Touch ID is here: ${JSON.stringify(caps.json)}`).toBe('boolean');
+    if (!caps.json.secureHardware || !caps.json.biometry) {
+      const why = !caps.json.secureHardware ? 'no Secure Enclave' : 'a Secure Enclave but no Touch ID (biometry: false)';
+      test.info().annotations.push({ type: 'not reachable here', description: `This computer has ${why}: the evaluation cannot start. Covered on an Apple silicon Mac with Touch ID (the local run).` });
       const start = await api(base, 'POST', '/auth/device/setup/start', h, { label: 'Release helper check', checkKey: true });
       test.info().annotations.push({ type: 'setup/start', description: `${start.status} ${JSON.stringify(start.json)}` });
-      expect(start.status, `refused, not crashed: ${JSON.stringify(start.json)}`).toBeGreaterThanOrEqual(400);
-      expect(start.status, `refused, not crashed: ${JSON.stringify(start.json)}`).toBeLessThan(500);
+      if (caps.json.secureHardware) {
+        expect(start.status, JSON.stringify(start.json)).toBe(409);
+        expect(start.json.code ?? start.json.error, 'no Touch ID here: refused as no_biometry').toBe('no_biometry');
+      } else {
+        expect(start.status, `refused, not crashed: ${JSON.stringify(start.json)}`).toBeGreaterThanOrEqual(400);
+        expect(start.status, `refused, not crashed: ${JSON.stringify(start.json)}`).toBeLessThan(500);
+      }
       return;
     }
 
