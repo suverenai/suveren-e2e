@@ -412,7 +412,6 @@ test('what the AI is told while an action waits names the area, never an account
   const waitTexts = existsSync(WAIT_TEXTS) ? readFileSync(WAIT_TEXTS, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as { row: string; text: string }) : [];
   expect(waitTexts.length, 'the rows above made actions wait').toBeGreaterThan(0);
   test.info().annotations.push({ type: 'texts', description: waitTexts.map((w) => `${w.row}: ${w.text.split('\n')[0]}`).join(' | ').slice(0, 2000) });
-  test.fail(true, 'known red: the AI is told `Awaiting commitment from domain "<account id>"` (tool-proxy.ts); fixed by suveren-gateway #434');
   for (const w of waitTexts) {
     expect(w.text, `${w.row}: no account id`).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
   }
