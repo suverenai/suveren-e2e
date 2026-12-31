@@ -343,8 +343,12 @@ test('step 8: Give again keeps the old limits, title and duration; Automatic, on
     await expect(page.getByTestId('give-touch-note')).toHaveText(/Your device asks for your touch\. It names only the area \(Sales\)\./);
     const shown = await readSignPage(page, 'automatic');
     // What the page says happens above the cap, for the check after step 9 (who really approved).
-    const overCap = (await pageText(page)).match(/Over-cap actions will be reviewed by [\s\S]*?Within-cap actions run per the mode you chose above\.|Over-cap actions will require approval from [\s\S]*?regardless of your mode\./g) ?? [];
-    writeFileSync(join(s.work, 'step8-over-cap-sentences.json'), JSON.stringify({ mode: 'automatic', sentences: overCap }));
+    // The note directly under the give button (the element right after the button's card), and every text on the page that
+    // would say the owner approves above the cap too.
+    const note = page.locator('div.av3-card:has([data-testid="give-touch"]) + div');
+    const noteText = (await note.count()) === 1 && (await note.isVisible()) ? (await note.innerText()).trim() : null;
+    const wrong = (await pageText(page)).match(/[^.\n]*(?:you and|regardless of your mode)[^.\n]*/g) ?? [];
+    writeFileSync(join(s.work, 'step8-over-cap.json'), JSON.stringify({ mode: 'automatic', noteText, wrong }));
     await shot(page, 'p3-08c-review-chosen');
     // The give button names the duration that will be signed (suveren-gateway #435).
     const give = page.getByTestId('give-touch-button');
@@ -424,16 +428,17 @@ test('step 9: a 150 EUR quote — Ben approves above the team cap with a touch; 
  * Found by this walk (2026-12-30): with "Automatic" chosen in a team with a cap, the give page says "Over-cap actions will be
  * reviewed by you and Ben" (and "will require approval from you and Ben, regardless of your mode"). Signed is
  * review_above_cap: above the cap Ben alone approves, the owner never counts (Group roles rule 4), and step 9 shows exactly
- * that. Only under "Review Each Action" do both approve (rule 7). The wording is the owner's to choose.
+ * that. Only under "Review Each Action" do both approve (rule 7). Fixed by suveren-gateway #436 with the owner's sentence (b),
+ * 2026-12-31: "Above €100, <Ben> must approve each action before it runs." directly under the give button, nothing after it.
  */
 test('step 8 (the over-cap sentence): under Automatic the give page names who really approves above the cap', async () => {
   const s = walkState();
-  const f = join(s.work, 'step8-over-cap-sentences.json');
-  const seen = JSON.parse(readFileSync(f, 'utf8')) as { mode: string; sentences: string[] };
-  test.info().annotations.push({ type: 'the page said', description: seen.sentences.join(' | ') });
-  expect(seen.sentences.length, 'the page says what happens above the cap').toBeGreaterThan(0);
-  test.fail(!process.env.HAP_E2E_WALK_FIX_OVERCAP_TEXT, 'known red, no fix yet: the gateway give page (AgentReviewPage approversSubLine / bottomNote) says "you and <approver>" whatever the mode; the new words are the owner\'s decision');
-  for (const x of seen.sentences) expect(x, 'under Automatic the owner does not approve above the cap: only Ben').not.toMatch(/\byou and Ben\b/);
+  const seen = JSON.parse(readFileSync(join(s.work, 'step8-over-cap.json'), 'utf8')) as { mode: string; noteText: string | null; wrong: string[] };
+  test.info().annotations.push({ type: 'the note under the give button', description: String(seen.noteText) });
+  expect(seen.mode).toBe('automatic');
+  // The owner's sentence (b), 2026-12-31: under Automatic only Ben approves above the cap, the owner does not; nothing after it.
+  expect(seen.noteText, 'the note under the give button').toMatch(/^Above €100, .+ must approve each action before it runs\.$/);
+  expect(seen.wrong, 'under Automatic no text on the give page says "you and" or "regardless of your mode"').toEqual([]);
 });
 
 // ═══ Part 5: Setup for 1 year ════════════════════════════════════════════════════════════════════════════════════════════
