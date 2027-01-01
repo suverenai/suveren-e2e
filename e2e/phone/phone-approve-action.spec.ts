@@ -246,7 +246,7 @@ test('an ordinary action is approved on the phone and runs once; another is reje
 
     // The phone: open with a touch; the waiting action.
     await phone.page.goto(stack.appUrl);
-    await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
+    await phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     await shot(phone.page, 'p1-phone-opened');
     const card = phone.page.locator(`[data-testid="approval-card"][data-proposal-id="${proposalId}"]`).filter({ visible: true });
     await expect(card).toBeVisible({ timeout: 60_000 });
