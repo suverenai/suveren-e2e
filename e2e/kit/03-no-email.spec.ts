@@ -301,6 +301,12 @@ test('5. hostile: no other code, no used code, no code for a replaced entry, nob
   await mine.server.reload();
   await expect(mine.server.getByRole('heading', { name: 'A newer recovery replaced this one' })).toBeVisible();
 
+  // The administrator's page says that the waiting request took another one's place.
+  const list = await admin.newPage();
+  await list.goto(`${st.asUrl}/admin/users`);
+  await expect(list.getByTestId('recovery-again')).toBeVisible();
+  await list.close();
+
   // Guessing: one try is spent above; four more, then even the right code is refused.
   const now = sqlValue(`select entry_hash from recovery_handoffs where user_id = '${userIdOf(tess)}' and status = 'staged'`);
   const right = (await asAdmin(path, { entry_hash: now })).json.code as string;
