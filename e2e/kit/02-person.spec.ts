@@ -34,6 +34,18 @@ const person = st.person!;
 
 const s = { token: '', cookie: '' };
 
+/**
+ * The page's "connected" line, as the gateway build under test words it: read from the gateway checkout the package was packed
+ * from (the workflow's `gateway_ref`, main by default: ci/kit-gateway/02-build-gateway.sh), so this spec holds for main, a
+ * release and a branch alike and stays exact. No line found: the test fails (never a looser match).
+ */
+function connectedLine(name: string, email: string): string {
+  const src = readFileSync(join(process.env.KITGW_GATEWAY_SRC ?? join(process.cwd(), '..', 'suveren-gateway'), 'apps/ui/src/lib/device-texts.ts'), 'utf8');
+  const m = /startConnectedAs: \(name: string, email: string\): string => `([^`]*)`/.exec(src);
+  if (!m) throw new Error('startConnectedAs not found in the gateway checkout: the spec cannot know the words of this build');
+  return m[1].split('${name}').join(name).split('${email}').join(email);
+}
+
 const show = (r: { status: number; json: unknown }): string => `${r.status} ${JSON.stringify(r.json)}`;
 
 async function gwPage(method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: any }> {
@@ -117,7 +129,7 @@ test('1. the person opens the gateway page, presses Connect, signs in at the com
   console.log(`ok: signed in as ${person.email} with the one-time code; the company server connected this computer`);
 
   await expect(page.getByRole('heading', { name: 'Set an unlock password' })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(`Connected to the account of ${person.name} (${person.email}).`)).toBeVisible();
+  await expect(page.getByText(connectedLine(person.name, person.email), { exact: true })).toBeVisible();
   const startPassword = page.waitForResponse((r) => new URL(r.url()).pathname === '/auth/start/password' && r.request().method() === 'POST');
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Password again').fill(PASSWORD);
