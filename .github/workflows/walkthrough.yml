@@ -1,0 +1,214 @@
+name: Release walkthrough
+
+# The owner's release walkthrough as a test (owner decision 2026-12-30: nothing is tested by hand that a test can do).
+# Run it before every gateway release, and whenever wanted:
+#
+#   gh workflow run walkthrough.yml -f gateway_ref=<candidate ref> -f previous_version=<released version>
+#
+# Two jobs:
+#   walkthrough  (macOS, Apple silicon) — e2e/walkthrough: the released previous version from npm with a real Authority
+#                Server, device keys set up on it, then the update to the candidate built from gateway_ref exactly as a person
+#                makes it (npm install -g <tarball>, suveren-gateway restart), the unlock, the opener, give again, the
+#                colleague's approval above the team cap, Setup for 1 year, and the RELEASE Touch ID helper under the shipped
+#                node flags. The touches go through the DEBUG helper's software backend (runners have no Secure Enclave);
+#                the finger itself is not automatable.
+#   matrix       (ubuntu) — e2e/matrix: every commitment mode × with/without a team cap × personal/team × under/above the
+#                cap, and where each action ends. The check is the unlock password there (no Touch ID on Linux).
+#
+# Known red steps are marked in the specs with the pull request that fixes them (test.fail): the run stays green while they
+# fail as expected, and turns red when one passes, so the marker goes when the fix lands.
+
+on:
+  workflow_dispatch:
+    inputs:
+      gateway_ref:
+        description: 'suveren-gateway ref of the candidate (branch, tag or SHA).'
+        required: false
+        default: 'main'
+      as_ref:
+        description: 'suveren-authority-server ref (branch, tag or SHA). Its migrations run when it starts.'
+        required: false
+        default: 'main'
+      previous_version:
+        description: 'The released @suveren/gateway version the walk starts on (npm).'
+        required: false
+        default: '0.58.0'
+      profiles_ref:
+        description: 'hap-profiles ref. "1 year" for Setup needs delegation@0.7 (branch profile/delegation-0.7, hap-profiles #34) until it is merged.'
+        required: false
+        default: 'main'
+  pull_request:
+    paths:
+      - 'e2e/walkthrough/**'
+      - 'e2e/matrix/**'
+      - 'src/helpers/walkthrough.ts'
+      - 'src/helpers/smtp-sink.ts'
+      - 'src/helpers/gateway-stack.ts'
+      - 'src/helpers/phone-app.ts'
+      - 'src/helpers/process-manager.ts'
+      - 'ci/walkthrough/**'
+      - 'playwright.walkthrough.config.ts'
+      - 'playwright.matrix.config.ts'
+      - '.github/workflows/walkthrough.yml'
+
+concurrency:
+  group: walkthrough-${{ github.ref }}-${{ github.event.inputs.gateway_ref || 'main' }}-${{ github.event.inputs.as_ref || 'main' }}-${{ github.event.inputs.previous_version || 'default' }}-${{ github.event.inputs.profiles_ref || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  walkthrough:
+    name: Release walkthrough (macOS)
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      SUVEREN_DB_URL: postgres://postgres:e2e@localhost:5432/postgres
+      HAP_E2E_WALK_STRICT: '1'
+      HAP_E2E_WALK_PREVIOUS: ${{ github.event.inputs.previous_version || '0.58.0' }}
+    steps:
+      - name: Postgres (Homebrew)
+        run: |
+          brew install postgresql@16
+          PG=$(brew --prefix postgresql@16)/bin
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U postgres --auth=trust >/dev/null
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 5432 -k $RUNNER_TEMP" -l "$RUNNER_TEMP/pg.log" start
+          "$PG/psql" -h localhost -U postgres -c "alter user postgres password 'e2e'"
+      - name: Check out hap-e2e
+        uses: actions/checkout@v6
+        with:
+          path: hap-e2e
+      - name: Check out suveren-gateway
+        uses: actions/checkout@v6
+        with:
+          repository: suverenai/suveren-gateway
+          path: suveren-gateway
+          ref: ${{ github.event.inputs.gateway_ref || 'main' }}
+      - name: Check out suveren-authority-server
+        uses: actions/checkout@v6
+        with:
+          repository: suverenai/suveren-authority-server
+          path: suveren-authority-server
+          ref: ${{ github.event.inputs.as_ref || 'main' }}
+      - name: Check out hap-profiles
+        uses: actions/checkout@v6
+        with:
+          repository: humanagencyprotocol/hap-profiles
+          path: hap-profiles
+          ref: ${{ github.event.inputs.profiles_ref || 'main' }}
+      - name: Check out hap-records-mcp
+        uses: actions/checkout@v6
+        with:
+          repository: humanagencyprotocol/hap-records-mcp
+          path: hap-records-mcp
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Build — unlock helper (DEBUG, software backend; for the touches)
+        working-directory: suveren-gateway/packages/unlock-helper/macos
+        run: CONFIG=debug ./build-app.sh "$RUNNER_TEMP/helper" && echo "HAP_E2E_HELPER_APP=$RUNNER_TEMP/helper/Suveren.app" >> "$GITHUB_ENV"
+      - name: Install — Authority Server
+        working-directory: suveren-authority-server
+        run: npm ci
+      - name: Install and build — records MCP
+        working-directory: hap-records-mcp
+        run: npm ci && npm run build
+      - name: Install — e2e
+        working-directory: hap-e2e
+        run: npm ci && npx playwright install chromium
+      # The global setup packs the previous version from npm and builds the candidate from ../suveren-gateway with
+      # ci/walkthrough/build-candidate.sh (release helper inside; a test-only version stamp when the checkout still carries
+      # the released number).
+      - name: Run the walkthrough
+        working-directory: hap-e2e
+        run: npx playwright test -c playwright.walkthrough.config.ts --output test-results/walkthrough
+      - name: Upload walkthrough results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: walkthrough-macos
+          path: |
+            hap-e2e/test-results/walkthrough/**
+            hap-e2e/playwright-report/walkthrough/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  matrix:
+    name: Mode × cap matrix (ubuntu, password)
+    runs-on: ubuntu-24.04  # as e2e.yml: Playwright 1.58 has no Chromium for ubuntu-latest (26.04)
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: e2e
+          POSTGRES_DB: suveren_as
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SUVEREN_DB_URL: postgres://postgres:e2e@localhost:5432/suveren_as
+      SUVEREN_SEED_DEV_USERS: '1'
+      SUVEREN_DEVICE_KEYS: 'on'
+      SUVEREN_API_KEY_RETIRE: 'on'
+      HAP_E2E_PHONE_STRICT: '1'
+    steps:
+      - name: Check out hap-e2e
+        uses: actions/checkout@v6
+        with:
+          path: hap-e2e
+      - name: Check out suveren-gateway
+        uses: actions/checkout@v6
+        with:
+          repository: suverenai/suveren-gateway
+          path: suveren-gateway
+          ref: ${{ github.event.inputs.gateway_ref || 'main' }}
+      - name: Check out suveren-authority-server
+        uses: actions/checkout@v6
+        with:
+          repository: suverenai/suveren-authority-server
+          path: suveren-authority-server
+          ref: ${{ github.event.inputs.as_ref || 'main' }}
+      - name: Check out hap-profiles
+        uses: actions/checkout@v6
+        with:
+          repository: humanagencyprotocol/hap-profiles
+          path: hap-profiles
+          ref: ${{ github.event.inputs.profiles_ref || 'main' }}
+      - name: Check out hap-records-mcp
+        uses: actions/checkout@v6
+        with:
+          repository: humanagencyprotocol/hap-records-mcp
+          path: hap-records-mcp
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install and build — gateway
+        working-directory: suveren-gateway
+        run: pnpm install --frozen-lockfile && pnpm -r build
+      - name: Install — Authority Server
+        working-directory: suveren-authority-server
+        run: npm ci
+      - name: Install and build — records MCP
+        working-directory: hap-records-mcp
+        run: npm ci && npm run build
+      - name: Install — e2e
+        working-directory: hap-e2e
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Run the matrix
+        working-directory: hap-e2e
+        run: npx playwright test -c playwright.matrix.config.ts --output test-results/matrix
+      - name: Upload matrix results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matrix-ubuntu
+          path: |
+            hap-e2e/test-results/matrix/**
+            hap-e2e/playwright-report/matrix/**
+          if-no-files-found: ignore
+          retention-days: 14
