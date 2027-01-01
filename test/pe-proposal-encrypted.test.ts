@@ -26,6 +26,7 @@ import {
   ControlPlaneClient, GW_DIR, RECORDS_DIST, RECORDS_INTEGRATION, RECORDS_PROFILE_ID,
   grantRecordsMandate, newSecret, startControlPlane, startMcpServer, textOf, type StackOptions,
 } from '../src/helpers/gateway-stack.js';
+import { GATEWAY_SUPPORTED_VERSIONS, V07_ONLY } from '../src/helpers/hap-version.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { settleAfterSignIn } from '../src/helpers/gateway-ui';
 
@@ -54,6 +55,7 @@ let user: { apiKey: string; user: { id: string; did: string } };
 let agent: Client;
 let browser: Browser;
 let db: pg.Client;
+let givenBefore = '';
 const SECRET = `PE-SECRET-${Date.now()}`;
 const NOTE = `NOTE-SECRET-${Date.now()} — shorter title please`;
 
@@ -118,9 +120,6 @@ describe.skipIf(!available)('proposal content is encrypted end to end — the AS
     expect((await cp.login(user.apiKey)).status).toBe(200);
     await mcpInternal.addIntegration(RECORDS_INTEGRATION as Parameters<GatewayClient['addIntegration']>[0]);
     await mcpInternal.waitForIntegration('records');
-    const g = await grantRecordsMandate(sp, { apiKey: user.apiKey, did: user.user.did, intent: 'E2E: records under review.', mode: 'review' });
-    await mcpInternal.pushGateContent({ authorizationId: g.authorizationId, boundsHash: g.boundsHash, contextHash: g.scopeHash, context: {} }, RECORDS_PROFILE_ID, g.gateContent);
-    await new Promise((r) => setTimeout(r, 1_500));
     agent = new Client({ name: 'pe-agent', version: '1.0.0' }, { capabilities: {} });
     await agent.connect(new SSEClientTransport(new URL(`http://localhost:${MCP_PORT}/sse`)));
   }, 300_000);
@@ -133,67 +132,88 @@ describe.skipIf(!available)('proposal content is encrypted end to end — the AS
     rmSync(dataDir, { recursive: true, force: true });
   }, 30_000);
 
-  it('the AS stores ciphertext and a fingerprint — the content appears nowhere in its database row or its answers', async () => {
-    const id = await propose(`PE title ${Date.now()}`, `The body is ${SECRET}.`);
-    const { row, text } = await storedRow(id);
-    expect(text).not.toContain(SECRET);
-    expect(row.tool_args ?? null).toBeNull();
-    expect(String(row.content_hash ?? '')).toMatch(/^sha256:[0-9a-f]{64}$/);
-    expect(String(row.content_ciphertext ?? '').length).toBeGreaterThan(20);
+  // v0.8 names the readers by DID; v0.7, which the Authority Server still issues to older gateways, by account id.
+  describe.each(['0.8', '0.7'] as const)('under a v%s mandate', (version) => {
+    let authorizationId = '';
+    beforeAll(async () => {
+      if (givenBefore) await sp.revokeAuthorization(user.apiKey, givenBefore); // one mandate at a time, so it is clear which one governs
+      const g = await grantRecordsMandate(sp, {
+        apiKey: user.apiKey, did: user.user.did, intent: `E2E: records under review, v${version}.`, mode: 'review',
+        supportedVersions: version === '0.8' ? GATEWAY_SUPPORTED_VERSIONS : V07_ONLY,
+      });
+      expect(g.version).toBe(version);
+      authorizationId = givenBefore = g.authorizationId;
+      await mcpInternal.pushGateContent({ authorizationId, boundsHash: g.boundsHash, contextHash: g.scopeHash, context: {} }, RECORDS_PROFILE_ID, g.gateContent);
+      await new Promise((r) => setTimeout(r, 1_500));
+    }, 60_000);
 
-    const one = await as('GET', `/api/proposals/${id}`);
-    expect(one.status).toBe(200);
-    expect(one.text).not.toContain(SECRET);
-    const list = await as('GET', '/api/proposals?domain=owner');
-    expect(list.text).not.toContain(SECRET);
-  }, 60_000);
+    it('the AS stores ciphertext and a fingerprint — the content appears nowhere in its database row or its answers', async () => {
+      const id = await propose(`PE title ${Date.now()}`, `The body is ${SECRET}.`);
+      const { row, text } = await storedRow(id);
+      expect(row.authorization_id).toBe(authorizationId);
+      expect(text).not.toContain(SECRET);
+      expect(row.tool_args ?? null).toBeNull();
+      expect(String(row.content_hash ?? '')).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(String(row.content_ciphertext ?? '').length).toBeGreaterThan(20);
 
-  it('the person sees the content on the card (decrypted on the gateway); approving runs the action', async () => {
-    const title = `PE approve ${Date.now()}`;
-    const body = `Approve me: ${SECRET}-A`;
-    const id = await propose(title, body);
-    const page = await approvalsPage();
-    try {
-      const card = await openApprovalById(page, id);
-      await card.getByText(body).waitFor({ timeout: 20_000 });
-      await card.getByRole('button', { name: 'Approve', exact: true }).click();
-      // Backend truth before the page closes (closing could cancel the request).
-      await until(async () => (['committed', 'executed'].includes(String((await storedRow(id)).row.status)) ? true : undefined), 'approval stored');
-    } finally { await page.close(); }
+      const one = await as('GET', `/api/proposals/${id}`);
+      expect(one.status).toBe(200);
+      expect(one.text).not.toContain(SECRET);
+      const { content } = (JSON.parse(one.text) as { proposal: { content: { readers?: string[]; keys: Record<string, unknown> } } }).proposal;
+      if (version === '0.8') expect(content.readers).toEqual([user.user.did]); // Proposals, rule 2
+      else expect(content.readers).toBeUndefined();
+      expect(Object.keys(content.keys)).toContain(version === '0.8' ? user.user.did : user.user.id);
+      const list = await as('GET', '/api/proposals?domain=owner');
+      expect(list.text).not.toContain(SECRET);
+    }, 60_000);
 
-    // The action ran — the record exists, with the content the person approved.
-    let last = '';
-    const found = await until(async () => {
+    it('the person sees the content on the card (decrypted on the gateway); approving runs the action', async () => {
+      const title = `PE approve ${Date.now()}`;
+      const body = `Approve me: ${SECRET}-A`;
+      const id = await propose(title, body);
+      const page = await approvalsPage();
+      try {
+        const card = await openApprovalById(page, id);
+        await card.getByText(body).waitFor({ timeout: 20_000 });
+        await card.getByRole('button', { name: 'Approve', exact: true }).click();
+        // Backend truth before the page closes (closing could cancel the request).
+        await until(async () => (['committed', 'executed'].includes(String((await storedRow(id)).row.status)) ? true : undefined), 'approval stored');
+      } finally { await page.close(); }
+
+      // The action ran — the record exists, with the content the person approved.
+      let last = '';
+      const found = await until(async () => {
+        const r = await call('check-pending-commitments', { proposal_id: id });
+        last = r.text;
+        return /executed|committed/i.test(r.text) ? r.text : undefined;
+      }, 'proposal executed', 60_000).catch(async (err) => {
+        console.error('[PE DEBUG] check-pending-commitments:', last.slice(0, 800));
+        console.error('[PE DEBUG] AS row status:', (await storedRow(id)).row.status);
+        throw err;
+      });
+      expect(found).toBeTruthy();
+      // And the AS still never saw it.
+      expect((await storedRow(id)).text).not.toContain(`${SECRET}-A`);
+    }, 150_000);
+
+    it('an "Ask for changes" note reaches the AI; the AS stores it encrypted', async () => {
+      const id = await propose(`PE change ${Date.now()}`, `Change me: ${SECRET}-C`);
+      const page = await approvalsPage();
+      try {
+        const card = await openApprovalById(page, id);
+        await card.locator('[data-testid="btn-change-needed"]').click();
+        await card.locator('[data-testid="change-note"]').fill(NOTE);
+        await card.locator('[data-testid="btn-send-back"]').click();
+        await until(async () => ((await storedRow(id)).row.status === 'rejected' ? true : undefined), 'decision stored');
+      } finally { await page.close(); }
+
+      const { text } = await storedRow(id);
+      expect(text).not.toContain('NOTE-SECRET');
+      expect(text).not.toContain(`${SECRET}-C`);
+
       const r = await call('check-pending-commitments', { proposal_id: id });
-      last = r.text;
-      return /executed|committed/i.test(r.text) ? r.text : undefined;
-    }, 'proposal executed', 60_000).catch(async (err) => {
-      console.error('[PE DEBUG] check-pending-commitments:', last.slice(0, 800));
-      console.error('[PE DEBUG] AS row status:', (await storedRow(id)).row.status);
-      throw err;
-    });
-    expect(found).toBeTruthy();
-    // And the AS still never saw it.
-    expect((await storedRow(id)).text).not.toContain(`${SECRET}-A`);
-  }, 150_000);
-
-  it('an "Ask for changes" note reaches the AI; the AS stores it encrypted', async () => {
-    const id = await propose(`PE change ${Date.now()}`, `Change me: ${SECRET}-C`);
-    const page = await approvalsPage();
-    try {
-      const card = await openApprovalById(page, id);
-      await card.locator('[data-testid="btn-change-needed"]').click();
-      await card.locator('[data-testid="change-note"]').fill(NOTE);
-      await card.locator('[data-testid="btn-send-back"]').click();
-      await until(async () => ((await storedRow(id)).row.status === 'rejected' ? true : undefined), 'decision stored');
-    } finally { await page.close(); }
-
-    const { text } = await storedRow(id);
-    expect(text).not.toContain('NOTE-SECRET');
-    expect(text).not.toContain(`${SECRET}-C`);
-
-    const r = await call('check-pending-commitments', { proposal_id: id });
-    expect(r.text).toMatch(/SENT BACK FOR A CHANGE/);
-    expect(r.text).toContain(NOTE);
-  }, 150_000);
+      expect(r.text).toMatch(/SENT BACK FOR A CHANGE/);
+      expect(r.text).toContain(NOTE);
+    }, 150_000);
+  });
 });

@@ -30,7 +30,6 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
@@ -89,7 +88,6 @@ async function submitGrant(grant: {
   gateContent: { intent: string };
 }): Promise<string> {
   const gateContentHashes = hashGateContent(grant.gateContent);
-  const executionContextHash = hashExecutionContext({ recipient_count: 1, ...grant.context });
   const boundsHash = computeBoundsHash(grant.bounds, BOUNDS_KEY_ORDER);
   const contextHash = computeScopeHash(grant.context, CONTEXT_KEY_ORDER);
 
@@ -104,7 +102,6 @@ async function submitGrant(grant: {
     did: userDid,
     commitment_mode: 'automatic',
     gate_content_hashes: gateContentHashes,
-    execution_context_hash: executionContextHash,
   });
 
   // Push gate content WITHOUT a path — the real v0.4 flow. Pre-fix the gateway

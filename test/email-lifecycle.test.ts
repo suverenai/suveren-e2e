@@ -26,7 +26,6 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
@@ -95,11 +94,6 @@ function sleep(ms: number): Promise<void> {
 
 async function submitEmailAttestation(bounds: Record<string, unknown>): Promise<string> {
   const gateContentHashes = hashGateContent(GATE_CONTENT);
-  const executionContextHash = hashExecutionContext({
-    recipient_count: 1,
-    allowed_recipients: TEST_RECIPIENT,
-    allowed_domains: TEST_DOMAIN,
-  });
 
   const boundsHash = computeBoundsHash(bounds, BOUNDS_KEY_ORDER);
   const contextHash = computeScopeHash(CONTEXT, CONTEXT_KEY_ORDER);
@@ -115,7 +109,6 @@ async function submitEmailAttestation(bounds: Record<string, unknown>): Promise<
     did: userDid,
     commitment_mode: 'automatic',
     gate_content_hashes: gateContentHashes,
-    execution_context_hash: executionContextHash,
   });
 
   // Push gate content to gateway so it knows about this authorization.

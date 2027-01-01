@@ -62,7 +62,6 @@ test.describe.serial('Ticket card shows the sealed email body (real stack, gatew
       profile_id: EMAIL_PROFILE, domain: 'owner', did,
       bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
       gate_content_hashes: hashGateContent({ intent }),
-      execution_context_hash: 'sha256:' + 'd'.repeat(64),
       commitment_mode: 'automatic',
     });
     expect(att.status).toBe('active');

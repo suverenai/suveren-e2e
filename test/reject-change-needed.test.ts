@@ -29,6 +29,7 @@ import {
 } from '../src/helpers/gateway-stack.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { settleAfterSignIn } from '../src/helpers/gateway-ui';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(19860);
 const CP_PORT = e2ePort(19861);
@@ -222,7 +223,7 @@ describe.skipIf(!available)('reject or ask for a change — the AI learns which 
 
   it('replaced (Edit before signing): REPLACED — not "must not be retried"', async () => {
     const id = await propose(`RJ replaced ${Date.now()}`);
-    const res = await as('POST', `/api/proposals/${id}/resolve`, { action: 'reject', domain: 'owner', outcome: 'replaced' });
+    const res = await as('POST', `/api/proposals/${id}/resolve`, { action: 'reject', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, id), outcome: 'replaced' });
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
     const r = await call('check-pending-commitments', { proposal_id: id });
     expect(r.text).toMatch(/was REPLACED/);
@@ -231,11 +232,11 @@ describe.skipIf(!available)('reject or ask for a change — the AI learns which 
 
   it('the AS refuses a note on a plain reject, and a change without a note', async () => {
     const id = await propose(`RJ invalid ${Date.now()}`);
-    const a = await as('POST', `/api/proposals/${id}/resolve`, { action: 'reject', domain: 'owner', outcome: 'rejected', note: 'x' });
+    const a = await as('POST', `/api/proposals/${id}/resolve`, { action: 'reject', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, id), outcome: 'rejected', note: 'x' });
     expect(a.status).toBe(400);
-    const b = await as('POST', `/api/proposals/${id}/resolve`, { action: 'reject', domain: 'owner', outcome: 'change_needed' });
+    const b = await as('POST', `/api/proposals/${id}/resolve`, { action: 'reject', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, id), outcome: 'change_needed' });
     expect(b.status).toBe(400);
-    const c = await as('POST', `/api/proposals/${id}/resolve`, { action: 'reject', domain: 'owner', outcome: 'change_needed', note: 'y'.repeat(501) });
+    const c = await as('POST', `/api/proposals/${id}/resolve`, { action: 'reject', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, id), outcome: 'change_needed', note: 'y'.repeat(501) });
     expect(c.status).toBe(400);
   }, 60_000);
 });

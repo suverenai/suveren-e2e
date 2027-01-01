@@ -40,7 +40,6 @@ test.describe.serial('Journey 6: Expiry & Extension', () => {
       bounds: { profile: recordsProfile, read_access: 'unlimited', write_daily_max: 10, delete_access: 'none', archive_access: 'none' },
       scope_hash: 'sha256:' + '0'.repeat(64),
       gate_content_hashes: { intent: 'sha256:' + 'a'.repeat(64) },
-      execution_context_hash: 'sha256:' + 'b'.repeat(64),
       ttl: 60,
     });
     // Receipts/lookups key on the per-ceremony authorization id.

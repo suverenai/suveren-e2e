@@ -26,12 +26,13 @@ import { chromium, type Browser } from '@playwright/test';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { settleAfterSignIn } from '../src/helpers/gateway-ui';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(19830);
 const CP_PORT = e2ePort(19831);
@@ -158,7 +159,7 @@ describe.skipIf(!available)('delegation outside simulation mode: bounded by the 
     const att = await sp.submitMandate(anna.apiKey, {
       profile_id: DELEGATION, profile_hash: profileHashFor(DELEGATION, PROFILES_DIR), group_id: groupId, bounds,
       bounds_hash: boundsHash, scope_hash: contextHash, domain: 'owner', did: anna.user.did, commitment_mode: 'review',
-      gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: 'delegation-0.4' }),
+      gate_content_hashes: hashGateContent(gate),
     });
     await mcpInternal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: scope }, DELEGATION, gate);
 
@@ -251,7 +252,7 @@ describe.skipIf(!available)('delegation outside simulation mode: bounded by the 
 
   it('approval creates exactly the proposed Sales mandate', async () => {
     const before = new Set(Object.keys(await gatewayMandates()));
-    const res = await as('POST', `/api/proposals/${proposalId}/resolve`, anna.apiKey, { action: 'commit', domain: 'owner' });
+    const res = await as('POST', `/api/proposals/${proposalId}/resolve`, anna.apiKey, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, anna.apiKey, proposalId) });
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
     let created: string | undefined;
     const until = Date.now() + 25_000;

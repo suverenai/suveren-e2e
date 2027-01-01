@@ -20,9 +20,10 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const SP_PORT = e2ePort(17300);
 const GW_PORT = e2ePort(17330);
@@ -65,7 +66,6 @@ async function grant(mode: 'automatic' | 'review', bounds: Record<string, string
     did,
     commitment_mode: mode,
     gate_content_hashes: hashGateContent(gate),
-    execution_context_hash: hashExecutionContext({ mode }),
   });
   await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash: scopeHash, context: scope }, PROFILE_ID, gate);
   return att.authorization_id;
@@ -81,7 +81,7 @@ async function commit(proposalId: string) {
   const res = await fetch(`${SP_URL}/api/proposals/${proposalId}/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
-    body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+    body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(SP_URL, apiKey, proposalId) }),
   });
   expect(res.ok, await res.clone().text()).toBe(true);
 }

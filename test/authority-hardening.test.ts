@@ -20,7 +20,6 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
@@ -62,11 +61,6 @@ function attestBody(extra: Record<string, unknown>) {
     did: aliceDid,
     commitment_mode: 'automatic' as const,
     gate_content_hashes: hashGateContent(GATE_CONTENT),
-    execution_context_hash: hashExecutionContext({
-      action_type: CONTEXT.action_type,
-      amount: BOUNDS.amount_max,
-      currency: CONTEXT.currency,
-    }),
     ...extra,
   };
 }

@@ -21,7 +21,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { ControlPlaneClient, PROFILES_DIR } from '../src/helpers/gateway-stack.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -73,7 +73,7 @@ describe('a Setup tool with no Setup mandate (real AS + gateway)', () => {
     const att = await sp.submitMandate(apiKey, {
       profile_id: DELEGATION, profile_hash: profileHashFor(DELEGATION, PROFILES_DIR), group_id: groupId, bounds,
       bounds_hash: boundsHash, scope_hash: contextHash, domain: 'owner', did: reg.user.did, commitment_mode: 'review',
-      gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: 'delegation-0.4' }),
+      gate_content_hashes: hashGateContent(gate),
     });
     await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: scope }, DELEGATION, gate);
     authorizationId = att.authorization_id;

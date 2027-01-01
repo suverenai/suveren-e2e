@@ -41,7 +41,7 @@ import { ProcessManager, waitForReaderKey } from '../src/helpers/process-manager
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient, registerGatewaySecret } from '../src/helpers/gateway-client.js';
 import { ControlPlaneClient, GW_DIR, PROFILES_DIR, newSecret, startControlPlane, startMcpServer, type StackOptions } from '../src/helpers/gateway-stack.js';
-import { computeBoundsHash, computeScopeHash, hashExecutionContext, hashGateContent } from '../src/helpers/crypto.js';
+import { computeBoundsHash, computeScopeHash, hashGateContent } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { fingerprintsOf, policyValue } from '../src/helpers/program-fingerprint.js';
@@ -290,7 +290,7 @@ describe.skipIf(!POSIX_USER)('a company connector under an existing profile', ()
     const granted = await sp.submitMandate(user.apiKey, {
       profile_id: PROFILE_ID, profile_hash: profileHashFor(PROFILE_ID, PROFILES_DIR), group_id: groupId,
       bounds, bounds_hash: boundsHash, scope_hash: scopeHash, domain: 'owner', did: user.did, commitment_mode: 'automatic',
-      gate_content_hashes: hashGateContent(GATE_CONTENT), execution_context_hash: hashExecutionContext({ write_count_daily: bounds.write_daily_max }),
+      gate_content_hashes: hashGateContent(GATE_CONTENT),
     });
     await gw.pushGateContent({ authorizationId: granted.authorization_id, boundsHash, contextHash: scopeHash, context: SCOPE }, PROFILE_ID, GATE_CONTENT);
     await connect();

@@ -23,9 +23,10 @@ import { randomUUID } from 'node:crypto';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const SP_PORT = e2ePort(18400);
 const GW_PORT = e2ePort(18401);
@@ -86,7 +87,7 @@ async function resolve(id: string, action: 'commit' | 'reject') {
   const res = await fetch(`${SP_URL}/api/proposals/${id}/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
-    body: JSON.stringify({ action, domain: 'owner' }),
+    body: JSON.stringify({ action, domain: 'owner', proposalContentHash: await fingerprintAt(SP_URL, apiKey, id) }),
   });
   expect(res.ok, await res.clone().text()).toBe(true);
 }
@@ -139,7 +140,6 @@ describe.skipIf(!available)('delegation: the AI proposes its agent brief, a pers
       profile_hash: profileHashFor(DELEGATION, PROFILES_DIR), group_id: groupId,
       bounds: d.bounds, bounds_hash: d.boundsHash, scope_hash: d.contextHash, domain: 'owner', did,
       commitment_mode: 'automatic', gate_content_hashes: hashGateContent(d.gate),
-      execution_context_hash: hashExecutionContext({ m: 'automatic' }),
     });
     expect(r.status).toBe(422);
     expect((r.body.errors as Array<{ code: string }>)[0].code).toBe('COMMITMENT_MODE_NOT_ALLOWED');
@@ -150,7 +150,7 @@ describe.skipIf(!available)('delegation: the AI proposes its agent brief, a pers
     const att = await sp.submitMandate(apiKey, {
       profile_id: DELEGATION, profile_hash: profileHashFor(DELEGATION, PROFILES_DIR), group_id: groupId, bounds: d.bounds, bounds_hash: d.boundsHash,
       scope_hash: d.contextHash, domain: 'owner', did, commitment_mode: 'review',
-      gate_content_hashes: hashGateContent(d.gate), execution_context_hash: hashExecutionContext({ m: 'review' }),
+      gate_content_hashes: hashGateContent(d.gate),
     });
     await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash: d.boundsHash, contextHash: d.contextHash, context: {} }, DELEGATION, d.gate);
     await reconnect();

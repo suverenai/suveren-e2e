@@ -57,6 +57,7 @@ import {
 } from '../src/helpers/gateway-stack';
 import { AS_IMAGE_MODE } from '../src/helpers/as-image.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { V07_ONLY } from '../src/helpers/hap-version.js';
 
 
 /**
@@ -224,13 +225,15 @@ describe.skipIf(SKIP_IMAGE)('A different signing key at the same URL', () => {
     agent = await connectAgent();
   }, 180_000);
 
-  it('a committed proposal from a server with a different key is not executed', async () => {
+  it('a committed v0.7 proposal (readable arguments) from a server with a different key is not executed', async () => {
     // The review path: the gateway polls the AS for committed proposals and
     // executes each one after asking for a ticket. Everything in that loop —
     // which tool, which arguments, "committed", the ticket — comes from the
     // server. If the pin does not cover it, a server holding the wrong key can
     // have the gateway run any tool it names.
-    const m = await grantRecordsMandate(sp, { apiKey: SEED_API_KEY, did: SEED_DID, intent: 'pin e2e: substituted review grant', mode: 'review', groupId: otherGroupId });
+    // v0.7 on purpose: its proposal carries the arguments in the clear, so the gateway could run them and only the pin stops it.
+    // A v0.8 proposal this test made up would not open on the gateway, and would not run for that reason alone.
+    const m = await grantRecordsMandate(sp, { apiKey: SEED_API_KEY, did: SEED_DID, intent: 'pin e2e: substituted review grant', mode: 'review', groupId: otherGroupId, supportedVersions: V07_ONLY });
     const created = await fetch(`${AS_URL}/api/proposals`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': SEED_API_KEY },

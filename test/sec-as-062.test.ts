@@ -22,8 +22,9 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient, mintAuthorizationId } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash, computeExecutionContextHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash, computeExecutionContextHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor, loadProfile } from '../src/helpers/profiles.js';
+import { GATEWAY_SUPPORTED_VERSIONS, V07_ONLY } from '../src/helpers/hap-version.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
 const SP_PORT = e2ePort(18960);
@@ -84,7 +85,6 @@ async function customersMandate(profileId: string) {
     did: user.did,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent(GATE_CONTENT),
-    execution_context_hash: hashExecutionContext({ write_count_daily: bounds.write_daily_max }),
   });
   await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: CONTEXT }, profileId, GATE_CONTENT);
   return att.authorization_id as string;
@@ -159,9 +159,8 @@ describe('A3-1, A6-2, A6-5 on the real Authority Server', () => {
       bounds: { profile: CHARGE, amount_daily_max: 5000, amount_monthly_max: 50000, transaction_count_daily_max: 50, ...bounds },
       scope_hash: computeScopeHash({ currency: 'EUR', action_type: 'charge' }, ['currency', 'action_type']),
       domain: 'owner', did: who.user.did, commitment_mode: 'automatic',
-      gate_content_hashes: hashGateContent({ intent: 'E2E: team approval above the cap on v0.7.' }),
+      gate_content_hashes: hashGateContent({ intent: 'E2E: team approval above the cap.' }),
       execution_context_hash: computeExecutionContextHash(loadProfile(CHARGE, PROFILES_DIR) as { executionContextSchema?: unknown }),
-      supported_versions: ['0.7'],
       ...extra,
     } as never);
   const charge = (who: typeof bob, authorizationId: string, amount: number) => api('POST', '/api/as/ticket', who.apiKey, {
@@ -187,7 +186,7 @@ describe('A3-1, A6-2, A6-5 on the real Authority Server', () => {
 
   it('A6-2: a v0.7 review_above_cap with the member\'s own approver and cap 500 still needs the team\'s approvers above 100', async () => {
     const m = await chargeMandate(bob, {
-      commitment_mode: 'review_above_cap', above_cap_caps: { amount_max: 500 }, above_cap_approvers: [carol.user.id],
+      commitment_mode: 'review_above_cap', above_cap_caps: { amount_max: 500 }, above_cap_approvers: [carol.user.id], supported_versions: V07_ONLY,
     }, { amount_max: 500 });
     expect(m.status, JSON.stringify(m.body)).toBe(201);
     const above = await charge(bob, m.body.authorization_id as string, 400);
@@ -198,13 +197,13 @@ describe('A3-1, A6-2, A6-5 on the real Authority Server', () => {
   });
 
   it('A6-2: a v0.7 review mandate above the team\'s approval cap is not issued', async () => {
-    const m = await chargeMandate(bob, { commitment_mode: 'review' }, { amount_max: 500 });
+    const m = await chargeMandate(bob, { commitment_mode: 'review', supported_versions: V07_ONLY }, { amount_max: 500 });
     expect(m.status, JSON.stringify(m.body)).toBe(422);
     expect(errCode(m.body)).toBe('cap_exceeded');
   });
 
-  it('A3-1: a teammate gets no ticket on a colleague\'s mandate and files no request under it', async () => {
-    const m = await chargeMandate(bob, {}, { amount_max: 100 });
+  it.each(['0.8', '0.7'])('A3-1: under a v%s mandate a teammate gets no ticket on a colleague\'s mandate and files no request under it', async (version) => {
+    const m = await chargeMandate(bob, { supported_versions: version === '0.8' ? GATEWAY_SUPPORTED_VERSIONS : V07_ONLY }, { amount_max: 100 });
     expect(m.status, JSON.stringify(m.body)).toBe(201);
     const id = m.body.authorization_id as string;
     const byCarol = await charge(carol, id, 10);

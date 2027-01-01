@@ -24,6 +24,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient, mintAuthorizationId } from '../src/helpers/sp-client.js';
 import { hashGateContent, hashExecutionContext, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
+import { V07_ONLY } from '../src/helpers/hap-version.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
 const SP_PORT = e2ePort(19920);
@@ -94,7 +95,7 @@ afterAll(async () => { await pm.killAll(); }, 30_000);
 
 // ── Payments: automatic actions, approved / waiting / self-approved proposals ────────────────────
 
-describe('Area configuration change applies to existing mandates and proposals (charge)', () => {
+describe('v0.7 mandates: an area configuration change applies to existing mandates and proposals (charge)', () => {
   const SCOPE = computeScopeHash({ currency: 'EUR', action_type: 'charge' }, ['currency', 'action_type']);
   const CONFIG = {
     approvers: [] as string[], grantors: [] as string[], approvals: 2,
@@ -107,7 +108,7 @@ describe('Area configuration change applies to existing mandates and proposals (
     sp.postTicket(member.apiKey, { authorizationId: id, profileId: CHARGE_ID, action: 'charge', actionType: 'charge', amount, executionContext: ctx(amount), ...extra });
   const grant = () => api('POST', '/api/as/mandate', member.apiKey, {
     authorization_id: mintAuthorizationId(),
-    supported_versions: ['0.7'],
+    supported_versions: V07_ONLY,
     profile_id: CHARGE_ID,
     profile_hash: profileHashFor(CHARGE_ID, PROFILES_DIR),
     group_id: teamId,
@@ -216,11 +217,11 @@ describe('Area configuration change applies to existing mandates and proposals (
 
 // ── Every version of the area ────────────────────────────────────────────────────────────────────
 
-describe('Area configuration change covers every version of the area (customers)', () => {
+describe('v0.7 mandates: an area configuration change covers every version of the area (customers)', () => {
   const BOUNDS = (id: string) => ({ profile: id, read_access: 'unlimited', export_access: 'none', write_daily_max: 20, delete_daily_max: 0, setup_daily_max: 0 });
   const grant = (profileId: string) => api('POST', '/api/as/mandate', member.apiKey, {
     authorization_id: mintAuthorizationId(),
-    supported_versions: ['0.7'],
+    supported_versions: V07_ONLY,
     profile_id: profileId,
     profile_hash: profileHashFor(profileId, PROFILES_DIR),
     group_id: teamId,

@@ -26,6 +26,7 @@ import { SPClient } from './sp-client.js';
 import { GatewayClient } from './gateway-client.js';
 import { ControlPlaneClient, GW_DIR, PROFILES_DIR } from './gateway-stack.js';
 import { hashGateContent, computeBoundsHash, computeScopeHash } from './crypto.js';
+import { fingerprintAt } from './proposal-decision.js';
 import { profileHashFor, executionContextHashFor } from './profiles.js';
 
 export const ERP_MANIFEST_PATH = join(GW_DIR, 'content', 'integrations', 'erp.json');
@@ -160,12 +161,12 @@ export class ErpLocalStack {
   }
 
   async commit(proposalId: string): Promise<void> {
-    const r = await this.asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner' });
+    const r = await this.asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(this.asUrl, this.apiKey, proposalId) });
     if (r.status >= 300) throw new Error(`commit ${proposalId}: ${r.status} ${JSON.stringify(r.body)}`);
   }
 
   async reject(proposalId: string): Promise<void> {
-    await this.asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'reject', domain: 'owner' });
+    await this.asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'reject', domain: 'owner', proposalContentHash: await fingerprintAt(this.asUrl, this.apiKey, proposalId) });
   }
 
   /** After approval: the gateway's executor (poll or this call) runs it once. */

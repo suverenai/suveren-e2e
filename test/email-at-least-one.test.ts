@@ -30,11 +30,12 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor, newestProfileId } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 // 18700–18709 belong to this file.
 const AS_PORT = e2ePort(18700);
@@ -88,7 +89,7 @@ async function grant(profile: string, keys: string[], bounds: Record<string, str
   const att = await sp.submitMandate(owner.apiKey, {
     profile_id: profile, profile_hash: profileHashFor(profile, PROFILES_DIR), group_id: groupId, bounds: b, bounds_hash: boundsHash, scope_hash: contextHash,
     domain: 'owner', did: owner.user.did, commitment_mode: mode,
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: profile }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await mcp.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: scope }, profile, gate);
   return att.authorization_id;
@@ -120,7 +121,7 @@ async function tool(name: string, args: Record<string, unknown>) {
 async function approveNewEmail(text: string): Promise<{ authorization_id: string; profileId?: string; profile_id?: string }> {
   const proposalId = text.match(/Proposal ID: ([a-f0-9-]+)/)![1];
   const before = new Set((await activeEmail()).map((m) => m.authorization_id));
-  const r = await as('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner' });
+  const r = await as('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, owner.apiKey, proposalId) });
   expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
   const until = Date.now() + 25_000;
   while (Date.now() < until) {

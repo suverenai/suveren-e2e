@@ -26,7 +26,7 @@ import {
   ControlPlaneClient, ROOT, RECORDS_DIST, RECORDS_INTEGRATION, RECORDS_PROFILE_ID, PROFILES_DIR,
   newSecret, startControlPlane, startMcpServer, textOf, type StackOptions,
 } from '../src/helpers/gateway-stack.js';
-import { computeBoundsHash, computeScopeHash, hashGateContent, hashExecutionContext } from '../src/helpers/crypto.js';
+import { computeBoundsHash, computeScopeHash, hashGateContent } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -69,7 +69,7 @@ async function grant(profile: string, bounds: Record<string, string | number>, b
   const res = await sp.submitMandateRaw(owner.apiKey, {
     authorization_id: `authz_${randomUUID()}`, profile_id: profile, profile_hash: profileHashFor(profile, PROFILES_DIR), group_id: groupId, bounds: b,
     bounds_hash: boundsHash, scope_hash: contextHash, domain: 'owner', did: owner.user.did, commitment_mode: mode, title,
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: profile }),
+    gate_content_hashes: hashGateContent(gate),
   });
   expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
   const authorizationId = String(res.body.authorization_id);

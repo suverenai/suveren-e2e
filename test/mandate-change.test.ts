@@ -17,11 +17,12 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor, newestProfileId } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { asHostNamed } from '../src/helpers/as-host.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(18560);
 const RELAY_PORT = e2ePort(18561);
@@ -113,7 +114,7 @@ async function grant(w: World, profile: string, keys: string[], bounds: Record<s
   const att = await sp.submitMandate(w.owner.apiKey, {
     profile_id: profile, profile_hash: profileHashFor(profile, PROFILES_DIR), group_id: w.groupId, bounds: b, bounds_hash: boundsHash, scope_hash: contextHash,
     domain: w.domain, did: w.owner.user.did, commitment_mode: mode,
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: profile }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await w.mcp.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context }, profile, gate);
   return att.authorization_id;
@@ -157,7 +158,7 @@ async function change(w: World, args: Record<string, unknown>) {
 const proposalIdOf = (t: string) => t.match(/Proposal ID: ([a-f0-9-]+)/)![1];
 
 async function resolve(w: World, proposalId: string, action: 'commit' | 'reject') {
-  const r = await as('POST', `/api/proposals/${proposalId}/resolve`, w.owner.apiKey, { action, domain: w.domain });
+  const r = await as('POST', `/api/proposals/${proposalId}/resolve`, w.owner.apiKey, { action, domain: w.domain, proposalContentHash: await fingerprintAt(AS_URL, w.owner.apiKey, proposalId) });
   expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
 }
 
@@ -240,7 +241,7 @@ describe.skipIf(!available)('a change to a mandate, proposed by the AI (real sta
     const his = await sp.submitMandate(other.apiKey, {
       profile_id: CUSTOMERS, profile_hash: profileHashFor(CUSTOMERS, PROFILES_DIR), group_id: otherGroup, bounds: hisBounds, bounds_hash: computeBoundsHash(hisBounds, BOUNDS_KEYS),
       scope_hash: computeScopeHash({ contact_type: 'customer' }, ['contact_type']), domain: 'owner', did: other.user.did, commitment_mode: 'automatic',
-      gate_content_hashes: hashGateContent({ intent: 'x' }), execution_context_hash: hashExecutionContext({ m: 'o' }),
+      gate_content_hashes: hashGateContent({ intent: 'x' }),
     });
     const r = await change(w, { mandate_id: his.authorization_id, limits: { write_daily_max: 99 } });
     expect(r.denied).toBe(true);
@@ -387,7 +388,7 @@ describe.skipIf(!available)('a change to a mandate, proposed by the AI (real sta
       expect(newId).toBeTruthy();
       const p = (await as('GET', `/api/proposals/${waiting}`, w.owner.apiKey)).body.proposal;
       expect(p.mandateEnded).toBe('revoked');
-      const commit = await as('POST', `/api/proposals/${waiting}/resolve`, w.owner.apiKey, { action: 'commit', domain: w.domain });
+      const commit = await as('POST', `/api/proposals/${waiting}/resolve`, w.owner.apiKey, { action: 'commit', domain: w.domain, proposalContentHash: await fingerprintAt(AS_URL, w.owner.apiKey, waiting) });
       expect(commit.status).toBeGreaterThanOrEqual(400);
       expect(JSON.stringify(commit.body)).toMatch(/revoked/i);
     }, 120_000);
@@ -574,7 +575,7 @@ describe.skipIf(!available)('a change to a mandate, proposed by the AI (real sta
       const his = await sp.submitMandate(other.apiKey, {
         profile_id: CUSTOMERS, profile_hash: profileHashFor(CUSTOMERS, PROFILES_DIR), group_id: otherGroup, bounds: hisBounds, bounds_hash: computeBoundsHash(hisBounds, BOUNDS_KEYS),
         scope_hash: computeScopeHash({ contact_type: 'customer' }, ['contact_type']), domain: 'owner', did: other.user.did, commitment_mode: 'automatic',
-        gate_content_hashes: hashGateContent({ intent: 'y' }), execution_context_hash: hashExecutionContext({ m: 'o' }),
+        gate_content_hashes: hashGateContent({ intent: 'y' }),
       });
       const res = await fetch(`http://localhost:${ANNA.cp}/api/mandate/sign`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': w.owner.apiKey },

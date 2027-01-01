@@ -29,7 +29,6 @@ import { SPClient, mintAuthorizationId } from '../src/helpers/sp-client.js';
 import { GatewayClient, internalSecretHeaders } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
@@ -97,7 +96,6 @@ function attestBody(intent: string, overrides: Record<string, unknown> = {}): Re
     did,
     commitment_mode: 'automatic' as const,
     gate_content_hashes: hashGateContent({ intent }),
-    execution_context_hash: hashExecutionContext({ recipient_count: 1, ...SHARED_CONTEXT }),
     ...overrides,
   };
 }
@@ -392,7 +390,6 @@ describe('Gateway parity — identical-bounds twins keep separate intents end-to
       did: gwDid,
       commitment_mode: 'automatic',
       gate_content_hashes: hashGateContent({ intent }),
-      execution_context_hash: hashExecutionContext({ recipient_count: 1, ...SHARED_CONTEXT }),
     });
     await gw.pushGateContent(
       {

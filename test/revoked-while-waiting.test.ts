@@ -18,9 +18,10 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const PROFILE_ID = PROFILE_V07.customers;
 const PROFILES_DIR = join(import.meta.dirname, '..', '..', 'hap-profiles');
@@ -79,7 +80,6 @@ beforeAll(async () => {
     profile_id: PROFILE_ID, profile_hash: profileHashFor(PROFILE_ID, PROFILES_DIR), group_id: groupId,
     bounds, bounds_hash: boundsHash, scope_hash: contextHash, domain: 'owner', did: user.user.did, commitment_mode: 'review',
     gate_content_hashes: hashGateContent(gateContent),
-    execution_context_hash: hashExecutionContext({ contact_type: 'customer', write_count_daily: 10 }),
   });
   authId = att.authorization_id;
   await gw.pushGateContent({ authorizationId: authId, boundsHash, contextHash, context }, PROFILE_ID, gateContent);
@@ -127,7 +127,7 @@ describe('revoked while a proposal waits', () => {
   it('a commit is refused and the Authority Server closes the proposal with the reason', async () => {
     const res = await fetch(`${SP_URL}/api/proposals/${proposalId}/resolve`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
-      body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+      body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(SP_URL, apiKey, proposalId) }),
     });
     expect(res.status).toBe(403);
     const body = (await res.json()) as { errors: Array<{ code: string }> };

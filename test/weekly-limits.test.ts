@@ -27,10 +27,11 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 // 19950–19954 belong to this file.
 const AS_PORT = 19950;
@@ -89,7 +90,7 @@ async function grantPublish(profile: string, keys: string[], bounds: Record<stri
     profile_id: profile, profile_hash: profileHashFor(profile, PROFILES_DIR), group_id: groupId, bounds: b, bounds_hash: boundsHash,
     scope_hash: computeScopeHash(PUBLISH_SCOPE, PUBLISH_SCOPE_KEYS),
     domain: 'owner', did: owner.user.did, commitment_mode: 'automatic',
-    gate_content_hashes: hashGateContent({ intent: 'E2E: a few LinkedIn posts a week.' }), execution_context_hash: hashExecutionContext({ m: profile }),
+    gate_content_hashes: hashGateContent({ intent: 'E2E: a few LinkedIn posts a week.' }),
   });
   return { id: att.authorization_id, boundsHash };
 }
@@ -192,7 +193,7 @@ describe.skipIf(!available)('weekly limits: publish@0.9 and email@0.11 (real sta
         profile_id: EMAIL_11, profile_hash: profileHashFor(EMAIL_11, PROFILES_DIR), group_id: teamId, bounds: b,
         bounds_hash: computeBoundsHash(b, keys), scope_hash: computeScopeHash({ allowed_domains: DOMAIN }, ['allowed_recipients', 'allowed_domains', 'allowed_attachment_sources']),
         domain: admin.user.id, did: admin.user.did, commitment_mode: 'automatic',
-        gate_content_hashes: hashGateContent({ intent: 'E2E: team weekly.' }), execution_context_hash: hashExecutionContext({ m: EMAIL_11 }),
+        gate_content_hashes: hashGateContent({ intent: 'E2E: team weekly.' }),
       });
       expect(r.status, JSON.stringify(r.body)).toBeGreaterThanOrEqual(400);
       const err = ((r.body.errors as Array<Record<string, unknown>> | undefined)?.[0] ?? r.body) as Record<string, unknown>;
@@ -217,7 +218,7 @@ describe.skipIf(!available)('weekly limits: publish@0.9 and email@0.11 (real sta
         profile_id: C12, profile_hash: profileHashFor(C12, PROFILES_DIR), group_id: team.group.id, bounds: b,
         bounds_hash: computeBoundsHash(b, keys), scope_hash: computeScopeHash({ contact_type: 'customer' }, ['contact_type']),
         domain: admin.user.id, did: admin.user.did, commitment_mode: 'automatic',
-        gate_content_hashes: hashGateContent({ intent: 'E2E: carry-over to 0.12.' }), execution_context_hash: hashExecutionContext({ m: C12 }),
+        gate_content_hashes: hashGateContent({ intent: 'E2E: carry-over to 0.12.' }),
       });
       expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
     });
@@ -247,7 +248,7 @@ describe.skipIf(!available)('weekly limits: publish@0.9 and email@0.11 (real sta
       const d = await sp.submitMandate(owner.apiKey, {
         profile_id: DELEGATION, profile_hash: profileHashFor(DELEGATION, PROFILES_DIR), group_id: groupId, bounds: dBounds, bounds_hash: dBoundsHash,
         scope_hash: dContextHash, domain: 'owner', did: owner.user.did, commitment_mode: 'review',
-        gate_content_hashes: hashGateContent(dGate), execution_context_hash: hashExecutionContext({ m: DELEGATION }),
+        gate_content_hashes: hashGateContent(dGate),
       });
       await mcp.pushGateContent({ authorizationId: d.authorization_id, boundsHash: dBoundsHash, contextHash: dContextHash, context: dScope }, DELEGATION, dGate);
 
@@ -273,7 +274,7 @@ describe.skipIf(!available)('weekly limits: publish@0.9 and email@0.11 (real sta
       });
       expect(r.denied, r.text).toBe(false);
       const proposalId = r.text.match(/Proposal ID: ([a-f0-9-]+)/)![1];
-      const c = await as('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner' });
+      const c = await as('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, owner.apiKey, proposalId) });
       expect(c.status, JSON.stringify(c.body)).toBeLessThan(300);
       const until = Date.now() + 25_000;
       let m: Awaited<ReturnType<typeof activeEmail>>[number] | undefined;
@@ -312,7 +313,7 @@ describe.skipIf(!available)('weekly limits: publish@0.9 and email@0.11 (real sta
       });
       expect(r.denied, r.text).toBe(false);
       const proposalId = r.text.match(/Proposal ID: ([a-f0-9-]+)/)![1];
-      const c = await as('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner' });
+      const c = await as('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, owner.apiKey, proposalId) });
       expect(c.status, JSON.stringify(c.body)).toBeLessThan(300);
       const until = Date.now() + 25_000;
       let m: Awaited<ReturnType<typeof activeEmail>>[number] | undefined;

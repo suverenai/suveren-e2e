@@ -9,7 +9,10 @@
  *   • every referenced test file exists;
  *   • every ledger reference points at a file that exists and actually
  *     mentions the thing it claims to record;
- *   • ids are unique and the enforcement core is covered.
+ *   • ids are unique and the enforcement core is covered;
+ *   • the protocol version each mapped test negotiates is the one the map
+ *     says. The live half of that check runs in every mapped file
+ *     (src/helpers/version-guard.ts); here its rule is tested.
  *
  * It cannot check that a test *proves* its requirement — no checker can. What
  * it removes is the failure that actually happened here: a MUST with no test
@@ -19,7 +22,9 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CORE_MUSTS, TEST_ROOTS, AS_TEST_PREFIX, type CoreMust } from '../conformance/core-musts';
+import { CORE_MUSTS, TEST_ROOTS, TEST_VERSIONS, AS_TEST_PREFIX, mappedVersions, type CoreMust } from '../conformance/core-musts';
+import { versionProblem, mapPathOf } from '../src/helpers/version-guard';
+import { highestOffered, GATEWAY_SUPPORTED_VERSIONS, V07_ONLY } from '../src/helpers/hap-version';
 import { AS_REPO_DIR } from '../src/helpers/as-dir';
 
 const E2E_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -154,4 +159,42 @@ describe('conformance map — the enforcement core of protocol.md v0.6', () => {
       ).toBe(true);
     },
   );
+});
+
+describe('the protocol version a mapped test negotiates', () => {
+  it('every file with a version entry is a mapped test, and its entry differs from the default', () => {
+    for (const [file, versions] of Object.entries(TEST_VERSIONS)) {
+      expect(CORE_MUSTS.some((m) => m.tests?.includes(file)), `${file} has a TEST_VERSIONS entry, but no requirement names it`).toBe(true);
+      expect(versions, `${file}: ['0.8'] is the default; remove the entry`).not.toEqual(['0.8']);
+    }
+  });
+
+  it('a mapped file is held to v0.8 unless the map says otherwise; an unmapped one to nothing', () => {
+    expect(mappedVersions('test/idempotency.test.ts')).toEqual(['0.8']);
+    expect(mappedVersions('test/team-roles-caps.test.ts')).toEqual(['0.7', '0.8']);
+    expect(mappedVersions('test/v07-compat.test.ts')).toBeNull();
+  });
+
+  it('negotiating a version the map does not name fails, whether or not the rest of the file ran', () => {
+    for (const allRan of [true, false]) {
+      expect(versionProblem('test/idempotency.test.ts', ['0.7'], allRan)).toMatch(/negotiated 0\.7/);
+      expect(versionProblem('test/idempotency.test.ts', ['0.7', '0.8'], allRan)).toMatch(/negotiated 0\.7/);
+    }
+    expect(versionProblem('test/idempotency.test.ts', ['0.8'], true)).toBeNull();
+  });
+
+  it('never negotiating a version the map names fails once every test of the file ran', () => {
+    expect(versionProblem('test/team-roles-caps.test.ts', ['0.7'], true)).toMatch(/no mandate request of it negotiated 0\.8/);
+    expect(versionProblem('test/idempotency.test.ts', [], true)).toMatch(/negotiated 0\.8/);
+    // A skipped or filtered run proves nothing either way.
+    expect(versionProblem('test/team-roles-caps.test.ts', ['0.7'], false)).toBeNull();
+  });
+
+  it('finds the map path of a file, and the version a request offers', () => {
+    expect(mapPathOf('/work/suveren-e2e/test/idempotency.test.ts')).toBe('test/idempotency.test.ts');
+    expect(mapPathOf('C:\\work\\test\\suveren-e2e\\e2e\\journey-6-expiry.spec.ts')).toBe('e2e/journey-6-expiry.spec.ts');
+    expect(highestOffered(GATEWAY_SUPPORTED_VERSIONS)).toBe('0.8');
+    expect(highestOffered(V07_ONLY)).toBe('0.7');
+    expect(highestOffered(undefined)).toBe('0.6');
+  });
 });

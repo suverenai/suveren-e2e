@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { ControlPlaneClient, PROFILES_DIR, GW_DIR, newSecret, startControlPlane, startMcpServer, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { gwUiFile } from '../src/helpers/gw-ui-file.js';
@@ -112,7 +112,7 @@ describe.skipIf(!available)('production gateway hides limits only test-data tool
     const att = await sp.submitMandate(user.apiKey, {
       profile_id: CUSTOMERS, profile_hash: profileHashFor(CUSTOMERS, PROFILES_DIR), group_id: groupId, bounds,
       bounds_hash: boundsHash, scope_hash: scopeHash, domain: 'owner', did: user.user.did, commitment_mode: 'review',
-      gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ intent: gate.intent }),
+      gate_content_hashes: hashGateContent(gate),
     });
     await mcpInternal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash: scopeHash, context: scope }, CUSTOMERS, gate);
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });

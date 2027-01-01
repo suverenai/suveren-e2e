@@ -41,7 +41,6 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
@@ -122,7 +121,6 @@ describe('Revoked-mandate fallback — the very next call succeeds via the remai
     await gw.configure({ sessionCookie: 'revoke-fallback-e2e', apiKey });
 
     const boundsHash = computeBoundsHash(BOUNDS, BOUNDS_KEY_ORDER);
-    const executionContextHash = hashExecutionContext({ contact_type: 'customer', write_count_daily: BOUNDS.write_daily_max });
 
     async function grant(contactType: string, intent: string): Promise<string> {
       const context = { contact_type: contactType };
@@ -139,7 +137,6 @@ describe('Revoked-mandate fallback — the very next call succeeds via the remai
         did,
         commitment_mode: 'automatic',
         gate_content_hashes: hashGateContent(gateContent),
-        execution_context_hash: executionContextHash,
       });
       await gw.pushGateContent(
         { authorizationId: att.authorization_id, boundsHash, contextHash, context },

@@ -28,9 +28,10 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { ControlPlaneClient, PROFILES_DIR, operatorTeamId, readPairingFile, seedOperator } from '../src/helpers/gateway-stack.js';
 import { AS_IMAGE_MODE, IMAGE_ISSUER_NAME } from '../src/helpers/as-image.js';
-import { computeBoundsHash, computeScopeHash, hashExecutionContext, hashGateContent } from '../src/helpers/crypto.js';
+import { computeBoundsHash, computeScopeHash, hashGateContent } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(18460);
 const MCP_PORT = e2ePort(18461);
@@ -100,7 +101,6 @@ describe.skipIf(!AS_IMAGE_MODE)('the self-hosted image issues a ticket a real ga
       bounds_hash: boundsHash,
       scope_hash: scopeHash,
       gate_content_hashes: hashGateContent(gate),
-      execution_context_hash: hashExecutionContext({ profile: PROFILE, domain: 'owner' }),
       commitment_mode: 'review',
     });
     const gw = new GatewayClient(`http://localhost:${MCP_PORT}`);
@@ -122,7 +122,7 @@ describe.skipIf(!AS_IMAGE_MODE)('the self-hosted image issues a ticket a real ga
     expect(shown.proposal.pendingDomains).toHaveLength(1);
     const res = await fetch(`${AS_URL}/api/proposals/${proposalId}/resolve`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': admin.apiKey },
-      body: JSON.stringify({ action: 'commit', domain: shown.proposal.pendingDomains[0] }),
+      body: JSON.stringify({ action: 'commit', domain: shown.proposal.pendingDomains[0], proposalContentHash: await fingerprintAt(AS_URL, admin.apiKey, proposalId) }),
     });
     expect(res.status, await res.clone().text()).toBe(200);
     expect(((await res.json()) as { status: string }).status).toBe('committed');

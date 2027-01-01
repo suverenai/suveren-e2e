@@ -20,7 +20,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { localProfilesForAs } from '../src/helpers/local-profiles.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash, computeProfileHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash, computeProfileHash } from '../src/helpers/crypto.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
 const SP_PORT = e2ePort(18620);
@@ -99,7 +99,7 @@ describe.skipIf(!available)('first contact (real AS + gateway in simulation mode
         profile_id: DELEGATION, group_id: groupId, bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
         profile_hash: profileHash,
         domain: 'owner', did: reg.user.did, commitment_mode: 'review',
-        gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ g: 1 }),
+        gate_content_hashes: hashGateContent(gate),
       });
       await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, scopeHash, context: {} }, DELEGATION, gate);
     };

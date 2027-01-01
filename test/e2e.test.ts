@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ctx } from '../src/helpers/context.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
@@ -151,11 +151,6 @@ describe('SP Setup', () => {
 describe('Attestation', () => {
   it('Bob submits v0.4 attestation for charge-routine', async () => {
     const gateContentHashes = hashGateContent(ctx.gateContent);
-    const executionContextHash = hashExecutionContext({
-      action_type: CONTEXT.action_type,
-      amount: BOUNDS.amount_max,
-      currency: CONTEXT.currency,
-    });
 
     const boundsHash = computeBoundsHash(BOUNDS, BOUNDS_KEY_ORDER);
     const contextHash = computeScopeHash(CONTEXT, CONTEXT_KEY_ORDER);
@@ -172,7 +167,6 @@ describe('Attestation', () => {
       did: ctx.agentUser!.did,
       commitment_mode: 'automatic',
       gate_content_hashes: gateContentHashes,
-      execution_context_hash: executionContextHash,
     });
 
     // authorization_id is the per-ceremony identity; bounds_hash is the content fingerprint.

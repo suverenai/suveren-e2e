@@ -12,8 +12,9 @@ import { join } from 'node:path';
 
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient, mintAuthorizationId } from '../src/helpers/sp-client.js';
-import { hashGateContent, computeBoundsHash, computeScopeHash, hashExecutionContext } from '../src/helpers/crypto.js';
-import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { GATEWAY_SUPPORTED_VERSIONS } from '../src/helpers/hap-version.js';
+import { PROFILE_V07, profileHashFor, executionContextHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
 // ── Constants ─────────────────────────────────────────────
@@ -95,11 +96,7 @@ describe('Context Privacy', () => {
 
     it('submits a mandate with scope_hash but NOT scope content', async () => {
       const gateContentHashes = hashGateContent(GATE_CONTENT);
-      const executionContextHash = hashExecutionContext({
-        action_type: CONTEXT.action_type,
-        amount: BOUNDS.amount_max,
-        currency: CONTEXT.currency,
-      });
+      const executionContextHash = executionContextHashFor(PROFILE_ID, PROFILES_DIR);
 
       // The mandate request body must contain hashes only — no plaintext scope object.
       const requestBody = {
@@ -130,11 +127,7 @@ describe('Context Privacy', () => {
 
     it('SP response contains scope_hash but not scope content', async () => {
       const gateContentHashes = hashGateContent(GATE_CONTENT);
-      const executionContextHash = hashExecutionContext({
-        action_type: CONTEXT.action_type,
-        amount: BOUNDS.amount_max,
-        currency: CONTEXT.currency,
-      });
+      const executionContextHash = executionContextHashFor(PROFILE_ID, PROFILES_DIR);
 
       // Capture the raw response to inspect all fields
       const rawResponse = await fetch(`${SP_URL}/api/as/mandate`, {
@@ -145,7 +138,7 @@ describe('Context Privacy', () => {
         },
         body: JSON.stringify({
           authorization_id: mintAuthorizationId(),
-          supported_versions: ['0.7'],
+          supported_versions: GATEWAY_SUPPORTED_VERSIONS,
           profile_id: PROFILE_ID,
           profile_hash: profileHashFor(PROFILE_ID, PROFILES_DIR),
           group_id: groupId,

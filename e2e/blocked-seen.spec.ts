@@ -91,7 +91,7 @@ test.describe.serial('Blocked page: seen badge, rail, date and mandate title (re
     const scopeHash = computeScopeHash(SCOPE, ['contact_type']);
     const att = await spApiAttest(request as APIRequestContext, apiKey, {
       profile_id: CUSTOMERS_PROFILE, domain: 'owner', did, bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
-      gate_content_hashes: hashGateContent({ intent }), execution_context_hash: 'sha256:' + 'd'.repeat(64),
+      gate_content_hashes: hashGateContent({ intent }),
       commitment_mode: 'automatic', title: MANDATE_TITLE,
     });
     expect(att.status).toBe('active');

@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -131,7 +131,7 @@ describe('tools always listed — the client lists once, the mandate comes later
       profile_id: PROFILE_ID, profile_hash: profileHashFor(PROFILE_ID, PROFILES_DIR), group_id: groupId,
       bounds: full, bounds_hash: boundsHash, scope_hash: scopeHash,
       domain: 'owner', did, commitment_mode: 'automatic',
-      gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ mode: 'automatic' }),
+      gate_content_hashes: hashGateContent(gate),
     });
     await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash: scopeHash, context: SCOPE }, PROFILE_ID, gate);
 

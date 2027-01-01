@@ -52,6 +52,29 @@ export const TEST_ROOTS = ['.', '../suveren-gateway'];
 /** The prefix that marks a `tests` entry as living in the Authority Server checkout. */
 export const AS_TEST_PREFIX = '../suveren-authority-server/';
 
+/**
+ * The protocol versions the mandates of a mapped test are negotiated at. Unlisted: v0.8 and nothing else, which is
+ * what a released gateway gets. `[]`: the file requests no mandate itself. A file that negotiates anything else, or
+ * never negotiates a version named here, fails (src/helpers/version-guard.ts). So a v0.7 leg in a mapped test is a
+ * decision written down here, never a default nobody chose.
+ */
+export const TEST_VERSIONS: Record<string, Array<'0.7' | '0.8'>> = {
+  // Changes the gateway's local read setting only; no mandate is requested.
+  'test/read-policy.test.ts': [],
+  // One contract test asks a v0.8-only Authority Server for v0.7, and is refused.
+  'test/v08-wire.test.ts': ['0.7', '0.8'],
+  // Each scenario runs under v0.8 and again under v0.7, which the Authority Server still issues to older gateways.
+  'test/team-approval.test.ts': ['0.7', '0.8'],
+  'test/pe-proposal-encrypted.test.ts': ['0.7', '0.8'],
+  'test/team-roles-caps.test.ts': ['0.7', '0.8'],
+};
+
+/** The versions a test file of this repository must negotiate, or null when the map does not name the file. */
+export function mappedVersions(file: string): Array<'0.7' | '0.8'> | null {
+  if (!CORE_MUSTS.some((m) => m.tests?.includes(file))) return null;
+  return TEST_VERSIONS[file] ?? ['0.8'];
+}
+
 export const CORE_MUSTS: CoreMust[] = [
   // ── Receipt Issuance ──────────────────────────────────────────────────────
   {

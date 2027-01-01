@@ -54,7 +54,7 @@ test.describe.serial('The mandate change card (real stack)', () => {
     const contextHash = computeScopeHash(context, scopeKeys);
     const att = await spApiAttest(request, apiKey, {
       profile_id: profile, domain: 'owner', did, bounds: b, bounds_hash: boundsHash, scope_hash: contextHash,
-      gate_content_hashes: hashGateContent({ intent }), execution_context_hash: 'sha256:' + 'd'.repeat(64), commitment_mode: mode,
+      gate_content_hashes: hashGateContent({ intent }), commitment_mode: mode,
     });
     await pushed(att.authorization_id as string, boundsHash, contextHash, context, profile, intent);
     return att.authorization_id as string;

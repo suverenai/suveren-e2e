@@ -27,7 +27,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { GW_DIR, PROFILES_DIR } from '../src/helpers/gateway-stack.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -89,7 +89,7 @@ beforeAll(async () => {
   const att = await sp.submitMandate(apiKey, {
     profile_id: PROFILE_ID, profile_hash: profileHashFor(PROFILE_ID, PROFILES_DIR), group_id: groupId,
     bounds, bounds_hash: boundsHash, scope_hash: contextHash, domain: 'owner', did: user.user.did, commitment_mode: 'automatic',
-    gate_content_hashes: hashGateContent(gateContent), execution_context_hash: hashExecutionContext({ profile: PROFILE_ID, domain: 'owner' }),
+    gate_content_hashes: hashGateContent(gateContent),
   });
   authorizationId = att.authorization_id;
   await gw.pushGateContent({ authorizationId, boundsHash, contextHash, context: {} }, PROFILE_ID, gateContent);

@@ -46,13 +46,13 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
-  computeProfileHash,
+  computeProfileHash, computeExecutionContextHash,
 } from '../src/helpers/crypto.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
+import { V07_ONLY, mandateVersionOf } from '../src/helpers/hap-version.js';
 import { localProfilesForAs, profilesDirWithFixtures } from '../src/helpers/local-profiles.js';
 
 const SP_PORT = e2ePort(18200);
@@ -177,6 +177,7 @@ const work = mkdtempSync(join(tmpdir(), 'hap-e2e-required-for-'));
 let mcpClient: Client;
 let apiKey: string;
 let profileId: string; // fixture id, served by the AS from a configured source
+let mandateRequest: Parameters<SPClient['submitMandate']>[1];
 let authorizationId: string;
 let boundsHash: string;
 let contactId: string;
@@ -222,9 +223,10 @@ beforeAll(async () => {
   const bounds = { profile: profileId, amount_max: 5000, actions_daily_max: 100 };
   boundsHash = computeBoundsHash(bounds, BOUNDS_KEY_ORDER);
   const contextHash = computeScopeHash({}, []);
-  const att = await sp.submitMandate(apiKey, {
+  mandateRequest = {
     profile_id: profileId,
     profile_hash: computeProfileHash({ ...testProfile(profileId), id: profileId }),
+    execution_context_hash: computeExecutionContextHash(testProfile(profileId)),
     group_id: groupId,
     bounds,
     bounds_hash: boundsHash,
@@ -233,8 +235,8 @@ beforeAll(async () => {
     did,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent(GATE_CONTENT),
-    execution_context_hash: hashExecutionContext({ profile: profileId, domain: 'owner' }),
-  });
+  };
+  const att = await sp.submitMandate(apiKey, mandateRequest);
   authorizationId = att.authorization_id;
   await gw.pushGateContent({ authorizationId, boundsHash, contextHash, context: {} }, profileId, GATE_CONTENT);
 
@@ -313,15 +315,30 @@ describe('Authority Server — per_transaction requiredFor, direct (bypassing th
     expect(String(err.message)).toMatch(/exposes no amount/i);
   });
 
-  it('REFUSES a write receipt whose amount is not a number: 403 BOUND_EXCEEDED', async () => {
-    const result = await sp.postTicket(apiKey, {
-      authorizationId,
-      boundsHash,
-      profileId,
-      action: 'crm__update_deal',
-      actionType: 'write',
-      executionContext: { action_type: 'write', amount: 'not-a-number' },
-    });
+  const notANumber = (id: string) => sp.postTicket(apiKey, {
+    authorizationId: id,
+    boundsHash,
+    profileId,
+    action: 'crm__update_deal',
+    actionType: 'write',
+    executionContext: { amount: 'not-a-number' },
+  });
+
+  it('REFUSES a write receipt whose amount is not a number: 400 MALFORMED_TICKET_REQUEST', async () => {
+    // content/0.8/protocol.md, Ticket Issuance: a value present for a field some bound reads that "is not a finite, non-negative
+    // number" is MALFORMED_TICKET_REQUEST; BOUND_EXCEEDED is for an absent one (the test above).
+    const result = await notANumber(authorizationId);
+    expect(result.status).toBe(400);
+    const err = (result.body.errors as Array<Record<string, unknown>>)[0];
+    expect(err.code).toBe('MALFORMED_TICKET_REQUEST');
+    expect(String(err.message)).toMatch(/amount/);
+    expect(result.body.ticket).toBeUndefined();
+  });
+
+  it('under a v0.7 mandate the same request is refused as 403 BOUND_EXCEEDED', async () => {
+    const old = await sp.submitMandate(apiKey, { ...mandateRequest, supported_versions: V07_ONLY });
+    expect(mandateVersionOf(old.blob)).toBe('0.7');
+    const result = await notANumber(old.authorization_id);
     expect(result.status).toBe(403);
     const err = (result.body.errors as Array<Record<string, unknown>>)[0];
     expect(err.code).toBe('BOUND_EXCEEDED');

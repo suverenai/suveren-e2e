@@ -23,7 +23,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { ROOT } from '../src/helpers/gateway-stack.js';
 import { PROFILE_V07, loadProfile, profileHashFor } from '../src/helpers/profiles.js';
-import { computeBoundsHash, computeScopeHash, hashGateContent, hashExecutionContext } from '../src/helpers/crypto.js';
+import { computeBoundsHash, computeScopeHash, hashGateContent } from '../src/helpers/crypto.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
 const PROFILES_DIR = join(ROOT, 'hap-profiles');
@@ -76,7 +76,6 @@ describe('A mandate under a profile version with an unscoped count bound is refu
       did,
       commitment_mode: 'automatic' as const,
       gate_content_hashes: hashGateContent({ intent: 'count bound scope e2e' }),
-      execution_context_hash: hashExecutionContext({ profile: profileId, domain: 'owner' }),
     };
   }
 

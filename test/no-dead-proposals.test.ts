@@ -36,9 +36,10 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { ControlPlaneClient } from '../src/helpers/gateway-stack.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const PROFILE_ID = PROFILE_V07.customers;
 const ROOT = join(import.meta.dirname, '..', '..');
@@ -125,7 +126,6 @@ class World {
       did: this.did,
       commitment_mode: opts.mode,
       gate_content_hashes: hashGateContent(gateContent),
-      execution_context_hash: hashExecutionContext({ contact_type: opts.contactType, write_count_daily: opts.writeDailyMax }),
     });
     await this.gw.pushGateContent(
       { authorizationId: att.authorization_id, boundsHash, contextHash, context },
@@ -336,7 +336,7 @@ describe('the limit fills up AFTER the proposal exists', () => {
     const res = await fetch(`${SP_URL}/api/proposals/${proposalId}/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': w.apiKey },
-      body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+      body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(SP_URL, w.apiKey, proposalId) }),
     });
     expect(res.ok).toBe(true); // approving is still possible: only the ticket enforces a cumulative limit
 
@@ -400,9 +400,10 @@ describe('a revoked mandate leaves no way to act', () => {
     const res = await fetch(`${SP_URL}/api/proposals/${pendingProposalId}/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': w.apiKey },
-      body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+      body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(SP_URL, w.apiKey, pendingProposalId) }),
     });
     expect(res.ok).toBe(false);
+    expect(((await res.json()) as { errors: Array<{ code: string }> }).errors[0].code).toBe('MANDATE_REVOKED');
   });
 
   it('a ticket for it is refused', async () => {

@@ -46,7 +46,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { ControlPlaneClient, GW_DIR, PROFILES_DIR } from '../src/helpers/gateway-stack.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { loadProfile, profileHashFor } from '../src/helpers/profiles.js';
 import {
   MAX_BYTES, buildPdf, docx, gif, jpeg, mp4, ole2, pdfAnnotated, pdfEmbeddedFile, pdfForm, pdfIncrementalUpdate,
@@ -55,6 +55,7 @@ import {
 } from '../src/helpers/file-fixtures.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { connectorFile, connectorPackageDir } from '../src/helpers/connector-path.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 // 19970–19979 belong to this file.
 const AS_PORT = e2ePort(19970);
@@ -195,12 +196,12 @@ async function pendingProposals(): Promise<Array<{ id: string; tool: string }>> 
 }
 
 async function commit(proposalId: string) {
-  const r = await asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner' });
+  const r = await asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, apiKey, proposalId) });
   expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
 }
 
 async function reject(proposalId: string) {
-  await asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'reject', domain: 'owner' });
+  await asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'reject', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, apiKey, proposalId) });
 }
 
 async function awaitExecution(proposalId: string, ms = 40_000): Promise<{ denied: boolean; text: string }> {
@@ -240,7 +241,6 @@ async function grant(profileId: string, keys: string[], bounds: Record<string, u
     profile_id: profileId, profile_hash: profileHashFor(profileId, PROFILES_DIR), group_id: groupId,
     bounds, bounds_hash: boundsHash, scope_hash: contextHash, domain: 'owner', did,
     commitment_mode: mode, gate_content_hashes: hashGateContent(gate),
-    execution_context_hash: hashExecutionContext({ intent }),
   });
   await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: scope }, profileId, gate);
   return att.authorization_id;

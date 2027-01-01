@@ -39,11 +39,12 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { ControlPlaneClient, GW_DIR, PROFILES_DIR } from '../src/helpers/gateway-stack.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
 import { todayVienna } from '../src/helpers/erp-local-stack.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(19910);
 const MCP_PORT = e2ePort(19911);
@@ -135,7 +136,7 @@ async function cpGet(path: string) {
 }
 
 async function commit(proposalId: string) {
-  const r = await asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner' });
+  const r = await asApi('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, apiKey, proposalId) });
   expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
 }
 
@@ -166,7 +167,6 @@ async function grant(profileId: string, keys: string[], bounds: Record<string, u
     profile_id: profileId, profile_hash: profileHashFor(profileId, PROFILES_DIR), group_id: groupId,
     bounds, bounds_hash: boundsHash, scope_hash: contextHash, domain: 'owner', did,
     commitment_mode: 'review', gate_content_hashes: hashGateContent(gate),
-    execution_context_hash: hashExecutionContext({ intent }),
   });
   await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: scope }, profileId, gate);
   return att.authorization_id;

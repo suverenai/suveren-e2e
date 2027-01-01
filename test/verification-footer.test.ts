@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { addMailConnector, callText, startMailGateway } from '../src/helpers/mail-connector.js';
 import { e2ePort } from '../src/helpers/ports.js';
@@ -73,7 +73,6 @@ async function submitEmailAttestation(): Promise<string> {
     did: userDid,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent(GATE_CONTENT),
-    execution_context_hash: hashExecutionContext({ recipient_count: 1, allowed_recipients: TEST_RECIPIENT, allowed_domains: TEST_DOMAIN }),
   });
   await gw.pushGateContent({ authorizationId: result.authorization_id, boundsHash: result.bounds_hash, contextHash, context: CONTEXT }, EXEC_PATH, GATE_CONTENT);
   return result.authorization_id;

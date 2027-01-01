@@ -23,6 +23,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import type { ProcessManager } from './process-manager';
 import type { SPClient } from './sp-client';
 import { computeBoundsHash, computeScopeHash, hashGateContent } from './crypto';
+import { mandateVersionOf } from './hap-version';
 import { PROFILE_V07, profileHashFor, executionContextHashFor } from './profiles';
 import { AS_IMAGE_MODE, imageAdmin } from './as-image';
 
@@ -288,12 +289,22 @@ export async function operatorTeamId(asUrl: string, apiKey: string): Promise<str
   return groups.find((g) => !g.isPersonal && g.isAdmin)?.id ?? null;
 }
 
-/** What a released gateway sends as `supported_versions` (copied: hap-core SUPPORTED_VERSIONS, used in the gateway's mandate-ceremony.ts); the Authority Server then issues a 0.8 mandate. */
-export const GATEWAY_SUPPORTED_VERSIONS = ['0.8', '0.7'];
+export { GATEWAY_SUPPORTED_VERSIONS } from './hap-version';
 
 /**
- * Grant a records mandate on `sp`. Without `supportedVersions` the mandate is a v0.7 one (SPClient's default), which is NOT what a
- * released gateway gets: pass GATEWAY_SUPPORTED_VERSIONS for the path production runs. `version` is the one that was signed.
+ * The DID the account has now. The seeded operator starts with an old-style DID, and the Authority Server replaces it with a
+ * key-bearing one at the account's first v0.8 mandate (its lib/users.ts, ensureKeyBearingDid); the old one is then DID_MISMATCH.
+ */
+async function currentDid(asUrl: string, apiKey: string): Promise<string> {
+  const res = await fetch(`${asUrl}/api/auth/session`, { method: 'POST', headers: { 'X-API-Key': apiKey } });
+  const body = await res.json() as { user?: { did?: string } };
+  if (!body.user?.did) throw new Error(`POST /api/auth/session: no did (${res.status})`);
+  return body.user.did;
+}
+
+/**
+ * Grant a records mandate on `sp`, v0.8 as a released gateway gets it. Pass `supportedVersions: V07_ONLY` for the mandate an older
+ * gateway holds. `version` is the one that was signed.
  */
 export async function grantRecordsMandate(
   sp: SPClient,
@@ -303,6 +314,7 @@ export async function grantRecordsMandate(
   },
 ): Promise<{ authorizationId: string; boundsHash: string; scopeHash: string; gateContent: { intent: string }; version: string }> {
   const groupId = opts.groupId ?? await sp.getPersonalGroupId(opts.apiKey);
+  const did = opts.did === SEED_DID ? await currentDid(sp.url, opts.apiKey) : opts.did;
   const bounds = {
     profile: RECORDS_PROFILE_ID,
     read_access: 'unlimited',
@@ -321,14 +333,13 @@ export async function grantRecordsMandate(
     bounds_hash: boundsHash,
     scope_hash: scopeHash,
     domain: 'owner',
-    did: opts.did,
+    did,
     commitment_mode: opts.mode,
     gate_content_hashes: hashGateContent(gateContent),
     execution_context_hash: executionContextHashFor(RECORDS_PROFILE_ID, PROFILES_DIR),
     ...(opts.supportedVersions ? { supported_versions: opts.supportedVersions } : {}),
   });
-  const { payload } = JSON.parse(Buffer.from(att.blob, 'base64url').toString('utf8')) as { payload: { version: string } };
-  return { authorizationId: att.authorization_id, boundsHash, scopeHash, gateContent, version: payload.version };
+  return { authorizationId: att.authorization_id, boundsHash, scopeHash, gateContent, version: mandateVersionOf(att.blob) };
 }
 
 /** The Authority Server's own count against the mandate's daily write limit: how many writes it has counted. */
