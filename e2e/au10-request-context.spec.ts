@@ -338,9 +338,9 @@ test.describe.serial('AU10: request and customer history on the approval card (r
     await page.click('.sidebar-item:has-text("Approvals")');
     await page.waitForURL('**/approvals');
     const sums = page.getByTestId('approval-row-summary');
-    await expect(sums.filter({ hasText: 'New contact J. Kraus' })).toHaveCount(1, { timeout: 30_000 });
-    await expect(sums.filter({ hasText: 'New contact No Source' })).toHaveCount(1);
-    await expect(sums.filter({ hasText: 'Email to j.kraus@bavaria-umform.de: Re: RF 55 Stillstand' })).toHaveCount(1);
+    await expect(sums.filter({ hasText: 'New contact Written by the AI: J. Kraus' })).toHaveCount(1, { timeout: 30_000 });
+    await expect(sums.filter({ hasText: 'New contact Written by the AI: No Source' })).toHaveCount(1);
+    await expect(sums.filter({ hasText: 'Email to j.kraus@bavaria-umform.de Written by the AI: Re: RF 55 Stillstand' })).toHaveCount(1);
     await expect(sums.filter({ hasText: /^Send quote of 385\.00 EUR net — 0 % discount$/ })).toHaveCount(1);
     // Never the bare action name when the template could be filled.
     await expect(sums.filter({ hasText: /^(Create contact|Send message|Send quote)$/ })).toHaveCount(0);
@@ -348,9 +348,9 @@ test.describe.serial('AU10: request and customer history on the approval card (r
 
   test('A: request linked by the AI, and the latest entries for the same email domain', async () => {
     test.setTimeout(120_000);
-    // By the title ("New contact J. Kraus"): the address is in the body, which renders later, and also in the
+    // By the AI's line under the title ("Written by the AI: J. Kraus"): the address is in the body, which renders later, and also in the
     // email proposal to J. Kraus (run 2 of 5, 2026-11-19).
-    const card = await openCard(page, 'New contact J. Kraus');
+    const card = await openCard(page, 'Written by the AI: J. Kraus');
     await expect(card).toContainText('j.kraus@bavaria-umform.de', { timeout: 30_000 });
     const req = card.getByTestId('au10-request');
     const hist = card.getByTestId('au10-history');
@@ -387,7 +387,7 @@ test.describe.serial('AU10: request and customer history on the approval card (r
 
   test('B: no link → "No request linked."; approving still creates the contact', async () => {
     test.setTimeout(120_000);
-    const card = await openCard(page, 'New contact No Source');
+    const card = await openCard(page, 'Written by the AI: No Source');
     await expect(card).toContainText('nosource@au10-nolink.de', { timeout: 30_000 });
     await expect(card.getByTestId('au10-request')).toContainText('No request linked.', { timeout: 45_000 });
     await expect(card.getByTestId('au10-request')).not.toContainText('Linked by the AI');
@@ -438,7 +438,7 @@ test.describe.serial('AU10: request and customer history on the approval card (r
 
   test('C: an unreadable link is shown as such and never blocks', async () => {
     test.setTimeout(120_000);
-    // Found by the title the card shows from the start ("New contact Unknown Connector"), not by a value
+    // Found by the line the card shows under its title from the start ("Written by the AI: Unknown Connector"), not by a value
     // in its body, which can render after the walk looked (run 4 of 5, 2026-11-19).
     const unknown = await openCard(page, 'Unknown Connector');
     await expect(unknown).toContainText('unknown@au10-bad.de', { timeout: 30_000 });
@@ -465,7 +465,7 @@ test.describe.serial('AU10: request and customer history on the approval card (r
 
   test('F: a reply with in_reply_to shows the request although the AI gave no _source', async () => {
     test.setTimeout(120_000);
-    // By the title (the subject); the body text "IMPLICIT-REPLY" renders later (run 2 of 5, 2026-11-19).
+    // By the AI's line under the title (the subject); the body text "IMPLICIT-REPLY" renders later (run 2 of 5, 2026-11-19).
     const card = await openCard(page, 'Re: RF 55 Stillstand');
     await expect(card).toContainText('IMPLICIT-REPLY', { timeout: 30_000 }); // the body is shown (it was the lookup before)
     const req = card.getByTestId('au10-request');

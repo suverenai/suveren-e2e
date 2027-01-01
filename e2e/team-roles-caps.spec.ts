@@ -678,7 +678,7 @@ test.describe('Team approval from a row (UI spec §12.2)', () => {
       await expect(row).toContainText('Team approval');
     }
     const card = await openApprovalById(page, id);
-    await expect(card.getByTestId('approval-summary')).toContainText('TR5 Row Approval', { timeout: 30_000 });
+    await expect(card.getByTestId('approval-ai-text')).toContainText('TR5 Row Approval', { timeout: 30_000 });
     await card.locator('button:has-text("Approve")').click();
     let approvalRecordId = '';
     await expect(async () => {

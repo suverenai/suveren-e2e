@@ -882,7 +882,10 @@ test.describe('stage D3: give a mandate on the phone (plan 4.4 Transport, DEC-86
     await phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     const card = phone.page.getByTestId('give-card');
     await expect(card).toBeVisible({ timeout: 20_000 });
-    await expect(card.getByTestId('give-title')).toHaveText('Sales · Quotes');
+    await expect(card.getByTestId('give-title')).toHaveText('New mandate for Sales');
+    // The title is the person's own here (no AI proposal behind it): labelled as the title, never as the AI's words.
+    await expect(card.getByTestId('card-own-title')).toHaveText('Title: Quotes');
+    await expect(card.getByTestId('approval-ai-text')).toHaveCount(0);
     await expect(card.getByTestId('give-from')).toContainText('Prepared on Office Mac');
     await expect(card.locator('[data-testid="mandate-intent-ai"] p')).toHaveText(intent);
     await expect(card.getByTestId('mandate-summary')).toBeVisible();
@@ -1063,7 +1066,7 @@ test.describe('stage D3: change a mandate on the phone (mockup B1, DEC-90)', () 
     await phone.page.goto(stack.appUrl);
     await phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     const card = phone.page.getByTestId('give-card');
-    await expect(card.getByTestId('give-title')).toHaveText('Sales · Quotes', { timeout: 20_000 });
+    await expect(card.getByTestId('give-title')).toHaveText('New mandate for Sales', { timeout: 20_000 });
     await card.getByTestId('btn-give').click();
     await signedWithoutAlarm(phone.page, computerTakesIt(comp, token, mandateId, 1, 0));
     return { phone, comp, token, state, profile, bounds, scope, intent, groupId, mandateId, authz1, mk, p1 };
@@ -1080,7 +1083,7 @@ test.describe('stage D3: change a mandate on the phone (mockup B1, DEC-90)', () 
     await v.phone.page.reload();
     await v.phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     const card = v.phone.page.getByTestId('give-card');
-    await expect(card.getByTestId('give-title')).toHaveText('Change the mandate for Quotes', { timeout: 20_000 });
+    await expect(card.getByTestId('give-title')).toHaveText('Change the mandate for Sales', { timeout: 20_000 });
     // the gateway's change rows: the old value crossed out, then the new one
     const row = card.locator('[data-testid="change-row"]').filter({ hasText: '3' }).first();
     await expect(row).toBeVisible();

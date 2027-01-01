@@ -251,7 +251,10 @@ test('an ordinary action is approved on the phone and runs once; another is reje
     const card = phone.page.locator(`[data-testid="approval-card"][data-proposal-id="${proposalId}"]`).filter({ visible: true });
     await expect(card).toBeVisible({ timeout: 60_000 });
     // What the phone shows is what will run: the connector's own arguments, in words.
-    await expect(card.getByText('Approved on the phone')).toBeVisible({ timeout: 30_000 });
+    await expect(card.getByTestId('sealed-values').getByText('Approved on the phone')).toBeVisible({ timeout: 30_000 });
+    // The same headline as on the gateway's card: the action, then the AI's words on their own labelled line.
+    await expect(card.getByTestId('approval-summary')).toHaveText('New record');
+    await expect(card.getByTestId('approval-ai-text')).toHaveText('Written by the AI: note · Approved on the phone');
     await expect(card.getByText('Call back on Monday.')).toBeVisible();
     await expect(card.getByTestId('btn-approve')).toBeEnabled({ timeout: 30_000 });
     await shot(phone.page, 'p2-phone-card');
@@ -272,7 +275,7 @@ test('an ordinary action is approved on the phone and runs once; another is reje
     expect(secondId).not.toBe(proposalId);
     const card2 = phone.page.locator(`[data-testid="approval-card"][data-proposal-id="${secondId}"]`).filter({ visible: true });
     await expect(card2).toBeVisible({ timeout: 90_000 });
-    await expect(card2.getByText('Rejected on the phone')).toBeVisible({ timeout: 30_000 });
+    await expect(card2.getByTestId('sealed-values').getByText('Rejected on the phone')).toBeVisible({ timeout: 30_000 });
     await expect(card2.getByTestId('btn-reject')).toBeEnabled({ timeout: 30_000 });
     await shot(phone.page, 'p4-phone-card-to-reject');
     await card2.getByTestId('btn-reject').click();
