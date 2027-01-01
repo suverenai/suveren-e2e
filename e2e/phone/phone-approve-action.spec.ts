@@ -16,6 +16,10 @@
  *   reject  the AI writes another note: the phone shows it and rejects it; the note is never written, no ticket is issued, the
  *           Authority Server holds the proposal as rejected; and a later wait changes nothing.
  *
+ *   both    an AI's mandate is on the phone; the person edits it on the computer and gives it there: the phone's card goes, one mandate
+ *           is in force, the edited one. An AI's change of it is on the phone and given on the computer: it comes into force too
+ *           (the Authority Server already held the phone's copy of that version, and the gateway used to stop after the touch).
+ *
  * The check key is the password check key on a computer without Touch ID (the Linux CI), or the Touch ID key of the unlock helper's
  * DEBUG build where HAP_E2E_HELPER_APP names it (as touch-id.spec.ts: software backend, no prompt).
  *
@@ -210,6 +214,12 @@ async function callTool(agent: Client, name: string, args: Record<string, unknow
   return { text: content.map((x) => x.text ?? '').join('\n'), isError: r.isError === true };
 }
 
+/** The page closes the AI's request once the person gave the mandate themselves (apps/ui lib/use-give.ts closeReplacedProposal). */
+async function closeAsReplaced(gw: Gw, proposalId: string): Promise<void> {
+  const r = await page_(gw, 'POST', `/device-decision/${encodeURIComponent(proposalId)}/resolve`, { action: 'reject', domain: 'owner', outcome: 'replaced' });
+  expect(r.status, showRes(r)).toBeLessThan(300);
+}
+
 async function ticketsOf(authorizationId: string): Promise<number> {
   return (await db.query(`select count(*)::int as n from receipts where authorization_id = $1`, [authorizationId])).rows[0].n as number;
 }
@@ -290,6 +300,51 @@ test('an ordinary action is approved on the phone and runs once; another is reje
     expect(await ticketsOf(authorizationId), 'no ticket for the rejected action: still the one for the approved one').toBe(1);
     const again = await http(stack.asUrl, 'GET', `/api/proposals/${encodeURIComponent(secondId!)}`, { apiKey: p.apiKey });
     expect(again.json?.proposal?.status, show(again)).toBe('rejected');
+
+    // ── The same AI mandate on the phone and on the computer ─────────────────────────────────────────────────────────
+    const dir = join(process.env.HAP_E2E_PROFILES_DIR ?? join(import.meta.dirname, '..', '..', '..', 'hap-profiles'), 'delegation');
+    const setup = { profile: 'delegation', limits: { read_access: 'unlimited', brief_daily_max: 5, mandate_daily_max: 30 }, scope: { allowed_profiles: 'records', allowed_modes: 'review' }, intent: 'The AI prepares mandates.', mode: 'review', ttlSeconds: 3600, title: 'Setup', team: 'personal' };
+    expect(existsSync(dir)).toBe(true);
+    const give = async (request: Record<string, unknown>, fromProposal?: string) => {
+      const prepared = await page_(gw, 'POST', '/api/mandate/prepare', { ...request, ...(fromProposal ? { fromProposal } : {}) });
+      expect(prepared.status, showRes(prepared)).toBe(200);
+      return page_(gw, 'POST', '/api/mandate/sign', withPassword({ ...request, planHash: prepared.json.planHash, ...(fromProposal ? { fromProposal } : {}) }));
+    };
+    const s = await give(setup);
+    expect(s.status, showRes(s)).toBe(200);
+    await until('the Setup mandate is live for the AI', async () => (/delegation@/.test((await callTool(agent, 'list-authorizations', {})).text) ? true : undefined), 90_000);
+    const wide = { read_access: 'unlimited', write_daily_max: 40, delete_access: 'none', archive_access: 'allowed' };
+    const asked = await callTool(agent, 'setup__create_mandate', { profile: 'records', limits: wide, intent: 'Keep the notes of the visits.', mode: 'review', duration_hours: 1, title: 'Visits' });
+    const askedId = /Proposal ID: (\S+?)\./.exec(asked.text)?.[1];
+    expect(askedId, asked.text).toBeTruthy();
+    const giveCard = phone.page.getByTestId('give-card');
+    await expect(giveCard).toBeVisible({ timeout: 90_000 });
+    await expect(giveCard.getByText('40', { exact: true })).toBeVisible();
+    await shot(phone.page, 'b1-phone-holds-the-ai-version');
+    const narrow = { profile: 'records', limits: { ...wide, write_daily_max: 2 }, scope: {}, intent: 'Keep the notes of the visits.', mode: 'review', ttlSeconds: 3600, title: 'Visits, two a day', team: 'personal' };
+    const here = await give(narrow, askedId);
+    expect(here.status, showRes(here)).toBe(200);
+    // What the page does once it is given: it closes the AI's request.
+    await closeAsReplaced(gw, askedId!);
+    await expect(giveCard, 'the phone no longer offers the AI\'s version').toHaveCount(0, { timeout: 90_000 });
+    await shot(phone.page, 'b2-phone-after-the-computer-gave');
+    const issued = async () => (await db.query(`select count(*)::int as n from mandate_issuances i join mandate_grants g on g.mandate_id = i.mandate_id and g.mandate_version = i.mandate_version where g.user_id = $1`, [p.userId])).rows[0].n as number;
+    expect(await issued(), 'Notes, Setup and the edited one; the AI\'s version is no mandate').toBe(3);
+
+    // An AI's change of that mandate: offered to the phone, given on the computer.
+    const mandateId = here.json.authorizationId as string;
+    await until('the AI sees the edited mandate', async () => ((await callTool(agent, 'list-authorizations', { domain: 'records' })).text.includes(mandateId) ? true : undefined), 90_000);
+    const change = await callTool(agent, 'setup__change_mandate', { mandate_id: mandateId, limits: { write_daily_max: 9 } });
+    const changeId = /Proposal ID: (\S+?)\./.exec(change.text)?.[1];
+    expect(changeId, change.text).toBeTruthy();
+    await expect(giveCard, 'the change is on the phone').toBeVisible({ timeout: 90_000 });
+    const changes = { limits: { write_daily_max: 9 } };
+    const preview = await page_(gw, 'GET', `/api/mandate/change-preview?authorizationId=${mandateId}&changes=${encodeURIComponent(JSON.stringify(changes))}`);
+    expect(preview.status, showRes(preview)).toBe(200);
+    const changed = await page_(gw, 'POST', '/api/mandate/change', withPassword({ authorizationId: mandateId, changes, sealedDiff: preview.json.diff, fromProposal: changeId }));
+    expect(changed.status, showRes(changed)).toBe(200);
+    await until('the changed limit is in force for the AI', async () => (/write_daily_max: 9/.test((await callTool(agent, 'list-authorizations', { domain: 'records' })).text) ? true : undefined), 90_000);
+    expect(await issued()).toBe(4);
   } finally {
     await agent.close().catch(() => undefined);
     await phone.close();

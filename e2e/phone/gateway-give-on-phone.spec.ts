@@ -433,7 +433,7 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
     await typeTitle(page, 'Visits, two a day');
     const sendEdited = page.getByTestId('give-phone-send');
     const holds = page.getByTestId('give-phone-holds-other');
-    await expect(holds).toHaveText('Your phone still shows an earlier version of this mandate, without your changes. Reject it there first. Then you can send this one.', { timeout: 30_000 });
+    await expect(holds).toHaveText('Your phone still shows an earlier version of this mandate. It differs from this one. Reject it there first. Then you can send this one.', { timeout: 30_000 });
     await expect(sendEdited, 'the button is off: nothing else can go to the phone now').toBeDisabled();
     await shot('e1-phone-holds-the-ai-version');
     // The same when the page's button is passed by: the gateway refuses, and nothing new reaches the phone.
