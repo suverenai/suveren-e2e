@@ -342,14 +342,14 @@ const CHALLENGE_WINDOW_SECONDS = 60;
  * share ONE budget, and a case that started late in a busy minute met a 429, which the app shows as "Cannot reach …"
  * (CI 49539198110, 49587558610, 49764191750). This reads the server's own counter (rate_limit_buckets, the busiest
  * challenge caller in the current window) and waits for the next window only when this one is too full. The limit
- * itself is untouched.
+ * itself is untouched. Every device sign-in has the same limit of its own (`device-challenge:ip:`): the busier of the two decides.
  */
 export async function challengeRoom(db: pg.Client, need = 12): Promise<number> {
   const start = Date.now();
   for (;;) {
     const bucket = Math.floor(Date.now() / 1000 / CHALLENGE_WINDOW_SECONDS);
     const { rows } = await db.query<{ used: number | null }>(
-      `select max(count)::int as used from rate_limit_buckets where key like 'challenge:%' and bucket = $1`, [bucket],
+      `select max(count)::int as used from rate_limit_buckets where (key like 'challenge:%' or key like 'device-challenge:ip:%') and bucket = $1`, [bucket],
     );
     if ((rows[0]?.used ?? 0) + need <= CHALLENGE_LIMIT) return Date.now() - start;
     const nextWindow = (bucket + 1) * CHALLENGE_WINDOW_SECONDS * 1000;
