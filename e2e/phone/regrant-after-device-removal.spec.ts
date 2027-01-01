@@ -47,6 +47,7 @@ test.use({ launchOptions: { args: ['--disable-blink-features=AutomationControlle
 test.describe.configure({ mode: 'serial' });
 
 const PASSWORD = 'correct horse battery staple 42';
+const CLAIM = 'E2E-CLAIM-0001';
 let port = Number(process.env.HAP_E2E_REGRANT_BASE_PORT ?? e2ePort(19730));
 let stack: PhoneStack;
 let db: pg.Client;
@@ -69,7 +70,7 @@ interface Gw { name: string; url: string; mcpUrl: string; so: StackOptions; head
 async function gateway(name: string): Promise<Gw> {
   const dataDir = mkdtempSync(join(tmpdir(), `hap-e2e-regrant-${name}-`)); dirs.push(dataDir);
   const ports = { cp: port++, mcp: port++ };
-  const so: StackOptions = { dataDir, ports, secret: newSecret(), asUrl: stack.asUrl, extraEnv: { SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_APP_ORIGIN: stack.appUrl, SUVEREN_DEVICE_KEYS: 'on', ...(MODE === 'touch' && helper ? { SUVEREN_HELPER_APP: helper, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' } : {}) } };
+  const so: StackOptions = { dataDir, ports, secret: newSecret(), asUrl: stack.asUrl, extraEnv: { SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_APP_ORIGIN: stack.appUrl, SUVEREN_DEVICE_KEYS: 'on', SUVEREN_FIRST_START_CLAIM: CLAIM, ...(MODE === 'touch' && helper ? { SUVEREN_HELPER_APP: helper, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' } : {}) } };
   await startControlPlane(pm, so, `${name}-cp`); await startMcpServer(pm, so, `${name}-mcp`);
   return { name, url: `http://localhost:${ports.cp}`, mcpUrl: `http://localhost:${ports.mcp}`, so, headers: {} };
 }
@@ -270,16 +271,17 @@ test('b) the device a mandate was given on is removed: said before, on hold afte
 
 test('a) recovery with the master code on a new computer: one code and one link, the old mandates wait on hold, given again or ended', async ({ browser }) => {
   test.setTimeout(600_000);
+  // A new computer as the person has it: an empty data folder, no account key, the start page.
   const C = await gateway('c');
-  await signIn(C, anna);
   const cx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const p = await cx.newPage();
   let agent: Client | undefined;
   try {
-    await p.goto(`${C.url}/login`);
-    await p.locator('#unlock-password').fill(PASSWORD, { timeout: 30_000 });
-    await p.locator('#unlock-password').press('Enter');
-    await p.getByRole('button', { name: 'Use your master code' }).click();
+    await p.goto(`${C.url}/login#claim=${CLAIM}`);
+    await p.getByTestId('start-recover').click();
+    await p.locator('input[type=password]').nth(0).fill(PASSWORD);
+    await p.locator('input[type=password]').nth(1).fill(PASSWORD);
+    await p.getByRole('button', { name: 'Set password' }).click();
     // Before the person confirms: what stops.
     await expect(p.getByTestId('recover-mandates-stop')).toContainText('they all stop');
     await shot(p, 'a1-master-code');
@@ -322,8 +324,7 @@ test('a) recovery with the master code on a new computer: one code and one link,
     await expectOnHoldForAi(agent, C);
 
     // Both old mandates wait, from the server's list; none is shown as active.
-    await p.getByTestId('recover-next-button').click().catch(() => undefined);
-    if (!(await p.getByTestId('held-card').first().isVisible({ timeout: 10_000 }).catch(() => false))) { await unlockPage(p, C); await go(p, '/mandates'); }
+    await p.getByTestId('recover-next-button').click();
     await expect(p.getByTestId('held-card')).toHaveCount(2, { timeout: 30_000 });
     for (const t of ['Customer notes', 'Meeting notes']) await expect(heldCard(p, t).getByTestId('held-step')).toContainText('This computer knows it only from the list of');
     await expect(p.getByText('Active (0)')).toBeVisible();
