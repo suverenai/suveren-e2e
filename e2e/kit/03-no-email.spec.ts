@@ -78,8 +78,18 @@ async function checkIfAsked(page: Page, field: string): Promise<void> {
   if (!TOUCH) await page.locator(field).fill(PASSWORD);
 }
 
+/**
+ * All the computers of this test have one address, and it starts them within a minute of each other: the server's limits per
+ * caller for reading its key (30 a minute) and for Connect would stop it half way. Only those two are cleared; every limit on
+ * the one-time code stays as it is.
+ */
+function computersOfTheirOwnAddress(): void {
+  sqlValue("delete from rate_limit_buckets where key like 'challenge:%' or key like 'connect-signin:start:%'");
+}
+
 /** The first computer of an account: Connect with the administrator's sign-in code, unlock password, master code. */
 async function firstComputer(c: KitComputer, ctx: BrowserContext, email: string): Promise<{ page: Page; master: string }> {
+  computersOfTheirOwnAddress();
   await c.startFresh();
   const signin = await asAdmin(`/api/admin/users/${userIdOf(email)}/signin-code`, {});
   expect(signin.status).toBe(201);
@@ -114,6 +124,7 @@ async function firstComputer(c: KitComputer, ctx: BrowserContext, email: string)
 
 /** A new computer: unlock password, then "Use your master code" on the start page. Returns the gateway page and the server's page. */
 async function startRecovery(c: KitComputer, ctx: BrowserContext, master: string): Promise<{ page: Page; server: Page }> {
+  computersOfTheirOwnAddress();
   await c.startFresh();
   const page = await ctx.newPage();
   await page.goto(c.startPage());
