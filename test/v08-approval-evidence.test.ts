@@ -243,7 +243,7 @@ describe('v0.8 approval evidence: the approver\'s device decision (real Authorit
       const served = await as('GET', `/api/devices/chain?did=${encodeURIComponent(did)}`, { token: owner.token });
       expect(served.status, show(served)).toBe(200);
       const chain = await verifyChain({ expectedRootDid: did, entries: served.json.entries as ChainEntry[] } as Parameters<typeof verifyChain>[0]);
-      const device = chain.devices[kept.key_id];
+      const device = chain.devices[kept.decision.key_id];
       expect(device, 'the signing key is a device of the approver').toBeDefined();
       approverKey = device.sign_pub;
     });
@@ -273,7 +273,7 @@ describe('v0.8 approval evidence: the approver\'s device decision (real Authorit
       expect(signedBy(owner.dev.record.sign_pub, kept.decision, kept.sig)).toBe(false);
     });
 
-    it('the ticket names the same proposal, mandate and content as the decision, and carries no approval signature itself', async () => {
+    it('the ticket names the same proposal, mandate, action and content as the decision, and carries no approval signature itself', async () => {
       const r = await ticket(proposalId);
       expect(r.status, show(r)).toBeLessThan(300);
       const t = r.json.ticket;
@@ -284,6 +284,10 @@ describe('v0.8 approval evidence: the approver\'s device decision (real Authorit
       expect(t.proposalId).toBe(kept.decision.proposal_id);
       expect(t.mandateId).toBe(kept.decision.mandate_id);
       expect(t.proposalContentHash).toBe(kept.decision.proposal_content_hash);
+      expect(t.action).toBe(kept.decision.action);
+      expect(t.actionType).toBe(kept.decision.action_type);
+      // Known gap. The day the Authority Server puts the approver's signature into the ticket, this fails on purpose: then replace it
+      // (and its twin in test/v08-wire.test.ts) by a check that verifies the signature.
       expect(t).not.toHaveProperty('approvalSignature');
       expect(t).not.toHaveProperty('approvalSignatures');
       // The decision outlives the ticket: the content is deleted with it, the evidence is not.

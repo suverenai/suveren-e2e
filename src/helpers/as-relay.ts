@@ -11,7 +11,7 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 export interface TicketAnswer { status: number; body: Record<string, any> }
 
 export interface AsRelay {
-  /** The body of every ticket request that reached the real Authority Server, in order. */
+  /** The body of every ticket request the gateway sent, in order. */
   ticketRequests: Array<Record<string, any>>;
   /**
    * Arm the relay: the next ticket answer is read in full and NOT delivered. `then` runs first (e.g. kill the gateway); after it
@@ -72,7 +72,7 @@ export async function startAsRelay(o: { port: number; asPort: number }): Promise
         if (req.method === 'GET') res.on('finish', () => readCounts.set(url, (readCounts.get(url) ?? 0) + 1));
       },
     );
-    up.on('error', (e) => { res.writeHead(502, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: String(e) })); });
+    up.on('error', () => res.destroy()); // no server, no answer
     up.end(body);
   }
 

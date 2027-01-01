@@ -9,13 +9,16 @@
 // The file holds a text; only a call whose message contains that text is held. When it is held, <control folder>/held is written
 // (with the connector's answer for hold-answer). Nothing is answered in the connector's place.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const [control, script, ...args] = process.argv.slice(2);
 const connector = spawn(process.execPath, [script, ...args], { stdio: ['pipe', 'pipe', 'inherit'] });
-const held = (text) => writeFileSync(join(control, 'held'), text);
+const held = (text) => { // written aside and renamed, so a reader never sees half of it
+  writeFileSync(join(control, 'held.tmp'), text);
+  renameSync(join(control, 'held.tmp'), join(control, 'held'));
+};
 const holds = (name, line) => existsSync(join(control, name)) && line.includes(readFileSync(join(control, name), 'utf8'));
 
 let heldId; // the id of the call whose answer is held

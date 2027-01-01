@@ -526,11 +526,11 @@ describe('v0.8 — proposals (protocol.md → Proposals — what the Authority S
       expect(JSON.stringify(r.body)).not.toContain('Annual licence');
     });
 
-    // By design today: Suveren's approvals are signed by the approver's device and stay outside the ticket, because a v0.8 ticket
+    // Known gap: where Suveren's approvals are signed (by the approver's device), the signature stays outside the ticket, because a v0.8 ticket
     // may only carry a signature that verifies under the approver's DID key itself (suveren-gateway docs/CONFORMANCE.md,
     // "Requirements not met", *Approvals*; content/0.8/review.md, "Owner signatures by device keys under an offline root").
-    // The evidence that does exist is checked in test/v08-approval-evidence.test.ts. The day the Authority Server puts approval
-    // signatures into the ticket, this test fails on purpose: replace it then by one that verifies them.
+    // The approver here has no device keys and decides unsigned, so there is nothing a ticket could carry. The evidence that exists
+    // for a person with device keys, and the same gap there, is test/v08-approval-evidence.test.ts.
     it('the ticket carries proposalContentHash and NO approval signature (known gap: none is issued yet)', async () => {
       const r = await api(SP_URL, 'POST', '/api/as/ticket', grantor.apiKey, {
         authorizationId, boundsHash, mandateId, profileId: CHARGE_ID, action: 'create_payment_link', actionType: 'charge',

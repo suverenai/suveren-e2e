@@ -2,14 +2,15 @@
  * Exactly-once execution — one request, one ticket, one count, one execution, pinned end to end under a v0.8 mandate (what a
  * released gateway gets), with a real connector process and no simulation.
  *
- * 1. An approved request hit by every trigger at once. The protocol guarantees one TICKET per logical execution (Cumulative
+ * 1. An approved request hit by several triggers at once. The protocol guarantees one TICKET per logical execution (Cumulative
  *    Tracking rule 5). On 2026-09-04 that held perfectly and the tool still ran twice: two triggers inside one gateway process (the
  *    control-plane's post-resolve nudge and the 5 s poll) both requested a ticket for the same committed proposal; the AS replayed
  *    the original to the second caller, as the spec says a same-caller retry must receive; and nothing on the gateway side knew the
  *    tool had already been called. Two workflow dispatches, one ticket id, a duplicate stopped only by the deploy host's 409. The
- *    test recreates the collision deliberately, and makes sure it happens: the first ticket request is made to wait on its way, and
- *    the other triggers (nudges, two checks by the AI) find the proposal still approved and not run before it goes on. Fired at
- *    once without that, the first was usually finished before the second looked, and the test passed with every guard removed.
+ *    test recreates two triggers at one approved request, and makes sure they overlap: the first ticket request (the gateway's own
+ *    loop) is made to wait on its way, and the AI's two checks by id read the proposal as still approved and not run before it goes
+ *    on. (More nudges would add nothing: while the loop runs, the gateway drops them.) Fired at once without that wait, the first
+ *    was usually finished before the second looked, and the test passed with every guard removed.
  *
  * 2. An automatic request whose ticket answer is lost on the way back. The Authority Server has issued and counted the ticket; the
  *    gateway asks again with the same idempotency key and must get the original, and run the tool once.
@@ -97,7 +98,7 @@ afterAll(async () => {
   await pm.killAll();
 });
 
-describe('v0.8, an approved request hit by every trigger at once', () => {
+describe('v0.8, an approved request hit by several triggers at once', () => {
   const TITLE = `Once Record ${Date.now()}`;
   let relay: AsRelay;
   let w: World;
@@ -123,9 +124,11 @@ describe('v0.8, an approved request hit by every trigger at once', () => {
     proposalId = text.match(/Proposal ID: ([a-f0-9]+)/)![1];
     expect(await effects(w, TITLE)).toBe(0);
     expect(await counted(w)).toBe(countedBefore);
+    expect(await ticketsOf(w)).toEqual([]);
+    expect(relay.ticketRequests).toEqual([]);
   });
 
-  it('commit, then other triggers hit it while the first waits for its ticket: one effect, one ticket, one count', async () => {
+  it('commit, then the AI asks twice while the first trigger waits for its ticket: one effect, one ticket, one count', async () => {
     const first = relay.holdNextTicketRequest();
     const res = await fetch(`${SP_URL}/api/proposals/${proposalId}/resolve`, {
       method: 'POST',
@@ -137,13 +140,13 @@ describe('v0.8, an approved request hit by every trigger at once', () => {
     expect(res.ok, JSON.stringify(resolved)).toBe(true);
     expect(resolved.status).toBe('committed');
 
-    // The collision, on purpose. One trigger (the control-plane's nudge, or the poll loop) has asked for the ticket and waits;
-    // at the server the proposal is still `committed`. Then two more nudges and the AI asking twice, each reading it as such.
-    const nudge = () => fetch(`${w.url}/internal/run-committed`, { method: 'POST', headers: internalSecretHeaders(w.url) }).then((r) => r.status);
-    expect(await nudge()).toBe(200);
+    // The collision, on purpose. The gateway's loop (nudged by the control plane, or its own poll) has asked for the ticket and waits;
+    // at the server the proposal is still `committed`. Then the AI asks twice, and both checks read it as such.
+    const nudged = await fetch(`${w.url}/internal/run-committed`, { method: 'POST', headers: internalSecretHeaders(w.url) });
+    expect(nudged.status).toBe(200);
     await first.arrived;
     const readsBefore = relay.reads(`/api/proposals/${proposalId}`);
-    const others = Promise.all([nudge(), nudge(), callCheckPending(), callCheckPending()]);
+    const checks = Promise.all([callCheckPending(), callCheckPending()]);
     const deadline = Date.now() + 15_000;
     while (relay.reads(`/api/proposals/${proposalId}`) < readsBefore + 2) {
       if (Date.now() > deadline) throw new Error('the two checks by the AI did not read the proposal');
@@ -151,8 +154,7 @@ describe('v0.8, an approved request hit by every trigger at once', () => {
     }
     await sleep(1_000); // what they do with it, they do before the first one's ticket comes
     first.release();
-    const results = await others;
-    expect(results.slice(0, 2)).toEqual([200, 200]);
+    await checks;
 
     // Let the poll loop take at least one more pass over an already-executed
     // proposal (it polls every 5 s) before counting.
@@ -219,6 +221,8 @@ describe('v0.8, an automatic request whose ticket answer is lost', () => {
     expect(journal(w)).toMatchObject([{ requestKey: first.idempotencyKey, ticketId: first.id, state: 'done' }]);
   }, 60_000);
 
+  // Cumulative Tracking, rule 5, lists "agent re-run" among the retries that count once; no gateway can tell one from a new request.
+  // Recorded for v0.9 in content/0.8/review.md, 'A ticket the Gatekeeper abandons, and "agent re-run" in Exactly-once'.
   it('the control: asked a second time by the AI, it is a new request: its own key, ticket, count and effect', async () => {
     const title = `New key ${Date.now()}`;
     const countedBefore = await counted(w);

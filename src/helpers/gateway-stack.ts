@@ -288,7 +288,7 @@ export async function operatorTeamId(asUrl: string, apiKey: string): Promise<str
   return groups.find((g) => !g.isPersonal && g.isAdmin)?.id ?? null;
 }
 
-/** What a released gateway sends as `supported_versions`; the Authority Server then issues a 0.8 mandate. */
+/** What a released gateway sends as `supported_versions` (copied: hap-core SUPPORTED_VERSIONS, used in the gateway's mandate-ceremony.ts); the Authority Server then issues a 0.8 mandate. */
 export const GATEWAY_SUPPORTED_VERSIONS = ['0.8', '0.7'];
 
 /**
