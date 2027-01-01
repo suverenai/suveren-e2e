@@ -24,8 +24,8 @@
  * (the debug helper) on a Mac, the unlock password elsewhere. Seams: the account-key sign-in, the set-up and the member list
  * through the gateways' own routes; the admin's second device written into her chain.
  *
- * Known red rows are marked with the pull requests that fix them (HAP_E2E_MATRIX_KNOWN_RED, default below); a marked row that
- * passes fails the run, so the marker is removed when the fix lands. Never skipped silently.
+ * Known red rows are marked with the pull requests that fix them (HAP_E2E_MATRIX_KNOWN_RED, none by default); a marked row
+ * that passes fails the run, so the marker is removed when the fix lands. Never skipped silently.
  */
 import { test, expect, type Page, type Browser } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -57,9 +57,9 @@ test.use({ launchOptions: { args: ['--disable-blink-features=AutomationControlle
 const PASSWORD = 'correct horse battery staple 42';
 // Six ports (three gateways). Outside the machine's lanes and the rest of the suite; HAP_E2E_MATRIX_PORT moves them.
 const BASE_PORT = Number(process.env.HAP_E2E_MATRIX_PORT ?? e2ePort(16920));
-/** Rows known red today, each with the pull requests that fix it. */
+/** Rows known red, each with the pull requests that fix it (`<row>=<fix>`, separated by `;`). None today. */
 const KNOWN_RED: Record<string, string> = Object.fromEntries(
-  (process.env.HAP_E2E_MATRIX_KNOWN_RED ?? 'team-cap/review=suveren-gateway #434 + suveren-authority-server #67 (temp/1.0/review-teamcap-stuck.md)')
+  (process.env.HAP_E2E_MATRIX_KNOWN_RED ?? '')
     .split(';').map((x) => x.trim()).filter(Boolean).map((x) => { const i = x.indexOf('='); return i < 0 ? [x, 'a fix not merged yet'] : [x.slice(0, i), x.slice(i + 1)]; }),
 );
 

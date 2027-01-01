@@ -450,15 +450,22 @@ async function setupSignPage(page: Page, s: WalkState, changeText: boolean): Pro
   const card = page.locator('div').filter({ has: page.getByText('Your AI proposes mandates and its agent brief', { exact: false }) }).filter({ has: page.getByRole('button', { name: 'Give a mandate' }) }).last();
   await card.getByRole('button', { name: 'Give a mandate' }).click();
   await page.getByRole('button', { name: /^Next/ }).click();
-  await page.getByRole('button', { name: 'Start from this text' }).click();
-  const ta = page.locator('textarea').first();
+  // The starter text is in the field from the start, as text to edit (owner decision 2026-12-30, gateway 25ce18a1; before: a
+  // placeholder with a "Start from this text" button).
+  const ta = page.getByRole('textbox', { name: 'Intent' });
+  await expect(ta, 'the starter text is in the field from the start').not.toHaveValue('');
+  const starter = await ta.inputValue();
   if (changeText) {
-    await expect(ta, 'the cursor is in the box').toBeFocused();
     await expect(page.getByRole('button', { name: 'Continue to Review' }), 'unchanged, Continue stays off').toBeDisabled();
-    await expect(page.getByText('Change the text so it says what you want. It is signed as your words.')).toBeVisible();
-    await shot(page, 'p5-10a-started-from-text');
+    await expect(page.getByTestId('intent-starter-unchanged')).toHaveText('Change the text so it says what you want. It is signed as your words.');
+    await shot(page, 'p5-10a-starter-text');
   }
-  await ta.fill((await ta.inputValue()).replace('routine work', 'routine office work'));
+  // Typed, not filled: the first key used to clear the whole starter text.
+  await ta.click();
+  await page.keyboard.press('Meta+ArrowDown');
+  await page.keyboard.type(' Office work only.');
+  await expect(ta, 'typing adds to the starter text').toHaveValue(`${starter} Office work only.`);
+  await expect(page.getByTestId('intent-starter-unchanged')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Continue to Review' })).toBeEnabled();
   await page.getByRole('button', { name: 'Continue to Review' }).click();
   await expect(page.getByRole('heading', { name: 'Review & Commit' })).toBeVisible({ timeout: 30_000 });
@@ -474,10 +481,17 @@ test('step 10–11: Setup from the example text; 400 days refused out loud; 1 ye
   const { ctx, page } = await browserOf(anna);
   try {
     await setupSignPage(page, s, true);
-    // Known red from here only (the page above must open regardless): the longest duration the page offers.
-    test.fail(ttlMax < 365 * 86400, `known red: ${s.profiles.delegation} allows ${ttlMax / 86400} days; 1 year comes with delegation@0.7 (hap-profiles #34, not merged). Run with profiles_ref=profile/delegation-0.7`);
-    await expect(page.getByText('Longest possible: 1 year.')).toBeVisible();
-    await expect(page.getByRole('button', { name: '1 year', exact: true })).toBeVisible();
+    const year = page.getByRole('button', { name: '1 year', exact: true });
+    if (ttlMax < 365 * 86400) {
+      // The page is right for this profile: it names the profile's own maximum and offers no year.
+      await expect(page.getByTestId('duration-longest')).toContainText(`${ttlMax / 86400} days`);
+      await expect(year).toHaveCount(0);
+      // Known red: this one line, at once. Everything above must pass, and nothing after it is hidden behind the marker.
+      test.fail(true, `known red: ${s.profiles.delegation} allows ${ttlMax / 86400} days; 1 year comes with delegation@0.7 (hap-profiles #34, not merged). Run with profiles_ref=profile/delegation-0.7`);
+      expect(ttlMax / 86400, 'Setup can be given for 1 year').toBeGreaterThanOrEqual(365);
+    }
+    await expect(page.getByTestId('duration-longest')).toHaveText('Longest possible: 1 year.');
+    await expect(year).toBeVisible();
     const sign = page.getByTestId('give-touch-button');
     // The unit is two buttons, hours | days (suveren-gateway #435).
     await page.getByTestId('duration-unit-days').click();
@@ -486,7 +500,7 @@ test('step 10–11: Setup from the example text; 400 days refused out loud; 1 ye
     await expect(page.getByTestId('duration-too-long')).toHaveText('400 days is too long. This mandate can last at most 1 year. Choose 1 year or less.');
     await expect(sign, '400 days: nothing can be given').toBeDisabled();
     await shot(page, 'p5-11a-400-days');
-    await page.getByRole('button', { name: '1 year', exact: true }).click();
+    await year.click();
     await expect(page.getByText(/^365 days \(until /)).toBeVisible();
     await expect(sign).toBeEnabled();
     await expect(sign, 'the give button names the year that is signed').toHaveText('Give for 1 year with Touch ID');
@@ -513,17 +527,14 @@ test('step 10–11: Setup from the example text; 400 days refused out loud; 1 ye
 
 /**
  * The owner's live case (2026-12-30): 400 typed, "372 days is too long", 294 days signed. The Custom field was a number field:
- * the arrow keys, pressed to scroll while it had the focus, stepped it a day per press (temp/1.0/setup-year-cut.md).
+ * the arrow keys, pressed to scroll while it had the focus, stepped it a day per press. Fixed by suveren-gateway #435 (a text field).
  */
 test('step 11 (the 294-day cut): the arrow keys in the Custom field change no duration', async () => {
   const s = walkState();
-  const fix = process.env.HAP_E2E_WALK_FIX_YEAR_CUT ?? 'suveren-gateway #435 (the Custom field becomes type=text, inputMode=numeric)';
   const { ctx, page } = await browserOf(s.people.anna);
   try {
     await setupSignPage(page, s, false);
     const custom = page.getByPlaceholder('Custom');
-    const isNumber = (await custom.getAttribute('type')) === 'number';
-    test.fail(isNumber, `known red while the Custom field is <input type="number">: fixed by ${fix}`);
     await page.getByTestId('duration-unit-days').click();
     await custom.fill('400');
     await custom.focus();

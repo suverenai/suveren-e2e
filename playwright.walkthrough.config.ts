@@ -18,6 +18,7 @@ export default defineConfig({
   fullyParallel: false,
   globalSetup: './e2e/walkthrough/global-setup.ts',
   reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report/walkthrough' }]],
-  use: { headless: true, screenshot: 'on', trace: 'retain-on-failure' },
+  // A control that is not there fails at its own line, not by the whole test's timeout (Playwright's default: no limit).
+  use: { actionTimeout: 30_000, headless: true, screenshot: 'on', trace: 'retain-on-failure' },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--disable-blink-features=AutomationControlled'] } } }],
 });
