@@ -1,7 +1,8 @@
 /**
  * The start page of a new computer, from an empty data folder, as a person meets it: no account key, no session made by the test.
  *
- *   1. the first computer: Connect, unlock password, master code, dashboard;
+ *   1. the first computer: Connect, unlock password, master code, dashboard; here after the person pressed the wrong button first
+ *      (Connect at once is gateway-start-setup.spec.ts);
  *   2. a second computer, added from the phone: "Add this computer from my phone" on the start page, unlock password, the QR, the codes;
  *   3. a new computer when the others are gone: Connect is refused (the account already has a device) and names two ways; "Use your master
  *      code" is a button there; unlock password, the code, one email link, dashboard; the other devices are out.
@@ -138,18 +139,33 @@ let anna: Account;
 let code = '';
 let first: Gw;
 
-test('1. the first computer: Connect, unlock password, master code, dashboard', async ({ browser }) => {
+test('1. the first computer, also after the wrong button: Connect, unlock password, master code, dashboard', async ({ browser }) => {
   test.setTimeout(240_000);
   anna = await newAccount(stack, 'Anna Start');
   first = await newComputer('first');
   const { cx, p } = await startPage(browser, first);
   await shot(p, 's1-start');
-  const popup = cx.waitForEvent('page');
-  await p.getByRole('button', { name: 'Connect', exact: true }).click();
-  await confirmOnAs(await popup, anna.email);
-  await setPassword(p);
+  if (HAS_OTHER_WAYS) {
+    // A new person who pressed the wrong button: Back before the password leads to the start page, Back after it to the choice with Connect.
+    await p.getByTestId('start-add').click();
+    await p.getByTestId('start-way-back').click();
+    await p.getByTestId('start-add').click();
+    await setPassword(p);
+    await expect(p.getByRole('heading', { name: 'Add this computer' })).toBeVisible({ timeout: 60_000 });
+    await p.getByRole('button', { name: 'Back', exact: true }).click();
+    await p.getByRole('button', { name: 'Connect', exact: true }).click();
+    await typePasswordIfAsked(p, p.getByRole('heading', { name: 'Connect this computer to your Suveren account' }));
+    const popup = cx.waitForEvent('page');
+    await p.getByRole('button', { name: 'Connect', exact: true }).click();
+    await confirmOnAs(await popup, anna.email);
+  } else {
+    const popup = cx.waitForEvent('page');
+    await p.getByRole('button', { name: 'Connect', exact: true }).click();
+    await confirmOnAs(await popup, anna.email);
+    await setPassword(p);
+  }
   const codeBox = p.locator('.recovery-code');
-  await typePasswordIfAsked(p, codeBox);
+  if (!HAS_OTHER_WAYS) await typePasswordIfAsked(p, codeBox);
   await expect(codeBox).toBeVisible({ timeout: 60_000 });
   code = (await codeBox.innerText()).trim();
   await p.getByRole('checkbox').check();
