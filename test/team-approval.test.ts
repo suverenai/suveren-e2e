@@ -274,6 +274,7 @@ describe.each(['0.8', '0.7'] as const)('v%s mandates', (version) => {
 
       const res = await api('POST', `/api/proposals/${proposalId}/approve`, outsiderKey, leg.decision(args));
       expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(JSON.stringify(res.body)).toContain(leg.v08 ? 'DECIDER_INVALID' : 'You are not a required approver for this proposal');
       const after = await api('GET', `/api/proposals/${proposalId}`, adminKey);
       expect((after.body.proposal as { status: string }).status).toBe('pending');
     });

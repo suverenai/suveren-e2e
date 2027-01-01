@@ -24,7 +24,7 @@ import { SPClient, mintAuthorizationId } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { hashGateContent, computeBoundsHash, computeScopeHash, computeExecutionContextHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor, loadProfile } from '../src/helpers/profiles.js';
-import { V07_ONLY } from '../src/helpers/hap-version.js';
+import { GATEWAY_SUPPORTED_VERSIONS, V07_ONLY } from '../src/helpers/hap-version.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
 const SP_PORT = e2ePort(18960);
@@ -202,8 +202,8 @@ describe('A3-1, A6-2, A6-5 on the real Authority Server', () => {
     expect(errCode(m.body)).toBe('cap_exceeded');
   });
 
-  it('A3-1: a teammate gets no ticket on a colleague\'s mandate and files no request under it', async () => {
-    const m = await chargeMandate(bob, {}, { amount_max: 100 });
+  it.each(['0.8', '0.7'])('A3-1: under a v%s mandate a teammate gets no ticket on a colleague\'s mandate and files no request under it', async (version) => {
+    const m = await chargeMandate(bob, { supported_versions: version === '0.8' ? GATEWAY_SUPPORTED_VERSIONS : V07_ONLY }, { amount_max: 100 });
     expect(m.status, JSON.stringify(m.body)).toBe(201);
     const id = m.body.authorization_id as string;
     const byCarol = await charge(carol, id, 10);

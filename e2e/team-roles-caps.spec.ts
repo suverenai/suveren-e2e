@@ -25,19 +25,10 @@
  * ── The "Tom (grantor only)" reconciliation ─────────────────────────────────
  * The task brief describes Tom as "grantor only" (not an approver). But the
  * mockup's own note for screen 3 state B says "Tom is also on the approver
- * list for this profile" — and reading the shipped code
- * (apps/mcp-server/src/lib/tool-proxy.ts, the APPROVAL_REQUIRED branch)
- * shows why BOTH are true at once without contradiction: the gateway always
- * puts the proposal's own CREATOR at the front of `pendingApprovers`,
- * regardless of the team's configured approver list (decision #4, "above-cap
- * = everyone reviews, creator included"). So Tom never needs to be a
- * CONFIGURED team approver (he isn't, here — `approvers: [lisa, andreas]`
- * only) for his own proposal to still name him in pendingApprovers and for
- * the AS to still refuse his own approval (APPROVER_IS_PROPOSER). Under a v0.8
- * mandate the signed approvers decide and nobody is added (content/0.8/protocol.md,
- * Group roles, rule 6); his own card and the refusal stay. That is
- * exactly the mockup's screen 3 state B, reached without putting Tom in the
- * team's approver configuration at all.
+ * list for this profile". The product does not do that (TR5): the proposer is
+ * never one of the approvers, under v0.7 and v0.8 alike. He still sees his own
+ * proposal waiting on the others, with no Approve button, and the Authority
+ * Server refuses his approval. That is what screen 3 state B is tested as here.
  *
  * ── Multi-user / one shared gateway ─────────────────────────────────────────
  * This harness runs ONE gateway (fixed ports) for the whole Playwright run.

@@ -159,6 +159,10 @@ describe.skipIf(!available)('proposal content is encrypted end to end — the AS
       const one = await as('GET', `/api/proposals/${id}`);
       expect(one.status).toBe(200);
       expect(one.text).not.toContain(SECRET);
+      const { content } = (JSON.parse(one.text) as { proposal: { content: { readers?: string[]; keys: Record<string, unknown> } } }).proposal;
+      if (version === '0.8') expect(content.readers).toEqual([user.user.did]); // Proposals, rule 2
+      else expect(content.readers).toBeUndefined();
+      expect(Object.keys(content.keys)).toContain(version === '0.8' ? user.user.did : user.user.id);
       const list = await as('GET', '/api/proposals?domain=owner');
       expect(list.text).not.toContain(SECRET);
     }, 60_000);
