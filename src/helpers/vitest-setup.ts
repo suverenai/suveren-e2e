@@ -7,7 +7,7 @@
  *
  * Then fail a file of the conformance map that negotiated another protocol version than its entry says (version-guard.ts).
  */
-import { afterAll, expect } from 'vitest';
+import { afterAll } from 'vitest';
 import { ProcessManager } from './process-manager';
 import { checkMappedFile, watchMandateRequests } from './version-guard';
 
@@ -15,5 +15,6 @@ watchMandateRequests();
 
 afterAll(async (file) => {
   await ProcessManager.killEverything();
-  checkMappedFile(expect.getState().testPath!, file);
+  // The file's own path: expect's testPath is unset when a beforeAll failed and no test started.
+  checkMappedFile(file.filepath!, file);
 }, 60_000);

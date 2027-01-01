@@ -10,7 +10,9 @@
  * fails; a version the map names and the file never negotiated fails when every test of the file ran.
  * Playwright: `spApiAttest` calls `assertMappedVersion` on each mandate it requests.
  *
- * Not seen: a mandate given in the gateway's own page (the gateway negotiates there, as in production).
+ * Not seen: a mandate given in the gateway's own page (the gateway negotiates there, as in production). A refused request
+ * counts with the version it offered. A file with a skipped test is not held to "never negotiated", and Playwright is
+ * held only to "no version the map does not name".
  */
 import { mappedVersions } from '../../conformance/core-musts.js';
 import { highestOffered, mandateVersionOf } from './hap-version.js';

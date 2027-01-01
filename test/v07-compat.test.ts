@@ -3,12 +3,11 @@
  *
  * Who holds one: a gateway that offers nothing newer (up to 0.40), and everyone whose mandate was given by one and has
  * not run out. The server issues and exercises v0.7 until the switch SUVEREN_HAP_V08_ONLY is set (test/v08-wire.test.ts
- * holds that side); a v0.7 mandate is then worked under its own version's rules, never under v0.8's (content/0.8/
- * protocol.md, *Version negotiation*, rules 2 and 4).
+ * holds that side). Until then a v0.7 mandate is worked under its own version's rules, never under v0.8's: that is Suveren's
+ * transition, which the protocol ends with v0.8 (content/0.8/protocol.md, *Version negotiation*, rule 3, exception).
  *
- * The rest of the suite runs v0.8, as released gateways do (src/helpers/hap-version.ts). This file, the v0.7 legs of
- * team-approval and team-roles-caps, area-settings-existing-mandates-as, sec-as-062, security-batch-c and as-key-pinning are the v0.7
- * coverage: remove them only when the Authority Server stops issuing v0.7. The tests of an OLD gateway build against
+ * The rest of the suite runs v0.8, as released gateways do (src/helpers/hap-version.ts). This file and every
+ * test that names V07_ONLY are the v0.7 coverage (README, "Which protocol version the tests run"): remove them only when the Authority Server stops issuing v0.7. The tests of an OLD gateway build against
  * today's server are on the branch compat/gateway-0.58.0.
  *
  * Real Authority Server, real gateway, real records connector, no simulation.

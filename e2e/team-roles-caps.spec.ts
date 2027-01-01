@@ -33,7 +33,9 @@
  * = everyone reviews, creator included"). So Tom never needs to be a
  * CONFIGURED team approver (he isn't, here — `approvers: [lisa, andreas]`
  * only) for his own proposal to still name him in pendingApprovers and for
- * the AS to still refuse his own approval (APPROVER_IS_PROPOSER). That is
+ * the AS to still refuse his own approval (APPROVER_IS_PROPOSER). Under a v0.8
+ * mandate the signed approvers decide and nobody is added (content/0.8/protocol.md,
+ * Group roles, rule 6); his own card and the refusal stay. That is
  * exactly the mockup's screen 3 state B, reached without putting Tom in the
  * team's approver configuration at all.
  *
@@ -85,6 +87,7 @@ import {
   selectQueueView,
 } from './fixtures';
 import { registerAccount } from '../src/helpers/as-image';
+import { GATEWAY_SUPPORTED_VERSIONS, V07_ONLY, mandateVersionOf, type HapVersion } from '../src/helpers/hap-version';
 import { fingerprintAt } from '../src/helpers/proposal-decision';
 import { openApprovalById } from '../src/helpers/gateway-ui';
 import type { APIRequestContext } from '@playwright/test';
@@ -122,7 +125,7 @@ async function emailApprovalCap(request: APIRequestContext, t: { tom: AsUser; li
 /** Tom's email mandate: up to 3 recipients per message (above the team's approval cap of 1). */
 /** `push`: hand the mandate's gate content to the gateway (needs Tom signed in there: the gateway looks
  *  the mandate up under the signed-in account). A proposal made at the AS directly needs no push. */
-async function tomEmailMandate(request: APIRequestContext, tom: AsUser, groupId: string, intent: string, push = true): Promise<Record<string, unknown>> {
+async function tomEmailMandate(request: APIRequestContext, tom: AsUser, groupId: string, intent: string, push = true, version: HapVersion = '0.8'): Promise<Record<string, unknown>> {
   const sessionRes = await request.post(`${SP_URL}/api/auth/session`, { headers: { 'x-api-key': tom.apiKey } });
   const { user } = await sessionRes.json() as { user: { did: string } };
   const bounds = { profile: EMAIL_ESC_ID, read_access: 'unlimited', recipient_max: 3, send_daily_max: 20, read_max_age_days: 30, setup_daily_max: 0 };
@@ -133,7 +136,9 @@ async function tomEmailMandate(request: APIRequestContext, tom: AsUser, groupId:
     bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
     gate_content_hashes: hashGateContent({ intent }),
     commitment_mode: 'automatic',
+    supported_versions: version === '0.8' ? GATEWAY_SUPPORTED_VERSIONS : V07_ONLY,
   });
+  expect(mandateVersionOf(mandate.blob)).toBe(version);
   if (push) {
     const gw = new GatewayClient(GW_MCP_URL, INTERNAL_SECRET);
     await gw.pushGateContent({ authorizationId: mandate.authorization_id as string, boundsHash, contextHash: scopeHash, context: EMAIL_SCOPE }, EMAIL_ESC_ID, { intent });
@@ -251,178 +256,183 @@ test.describe('Team roles, caps and read limits — gateway (#119)', () => {
   //    mockup. Genuinely sequential (shared mcpClient/proposalId), so a
   //    single `.serial` block; no step here is expected to fail, so no
   //    worker restart risk for the chain itself.
-  test.describe.serial('escalation + approval', () => {
-    let tom: AsUser;
-    let lisa: AsUser;
-    let andreas: AsUser;
-    let groupId: string;
-    let mcpClient: Client;
-    let proposalId: string;
+  // v0.7 too: the Authority Server still issues it to older gateways, and the gateway routes those approvals by account id.
+  for (const version of ['0.8', '0.7'] as const) {
+    test.describe.serial(`escalation + approval, v${version} mandate`, () => {
+      let tom: AsUser;
+      let lisa: AsUser;
+      let andreas: AsUser;
+      let groupId: string;
+      let mcpClient: Client;
+      let proposalId: string;
 
-    test('setup: a team with a grantor-only member and two approvers, then Tom\'s above-cap mandate', async ({ request, page }) => {
-      ({ tom, lisa, andreas, groupId } = await setUpTeam(request));
+      test('setup: a team with a grantor-only member and two approvers, then Tom\'s above-cap mandate', async ({ request, page }) => {
+        ({ tom, lisa, andreas, groupId } = await setUpTeam(request));
 
-      // Sign Tom's browser in FIRST — pushGateContent below asks the MCP
-      // server to look the mandate up on the Authority Server using the
-      // CURRENTLY signed-in session; with nobody signed in yet it 401s.
-      await signInToGateway(page, tom.apiKey);
-      await handleOnboarding(page);
+        // Sign Tom's browser in FIRST — pushGateContent below asks the MCP
+        // server to look the mandate up on the Authority Server using the
+        // CURRENTLY signed-in session; with nobody signed in yet it 401s.
+        await signInToGateway(page, tom.apiKey);
+        await handleOnboarding(page);
 
-      // The mandate the gateway's OWN mandate editor should produce for
-      // these bounds (see the "mandate editor" test at the end of this file
-      // for the race that currently stops the UI from doing this itself) —
-      // created directly against the real Authority Server, the same call
-      // the gateway would have made on "Sign mandate".
-      //
-      // The AS only ever sees `scope_hash` (E2EE by design — "Encrypted on
-      // your device, never sent to the Authority Server") — the GATEKEEPER
-      // enforces the real scope (contact_type) locally, from content pushed
-      // to it directly, which the UI wizard would normally do on submit.
-      // Bypassing the UI here (the broken step) means doing that push too —
-      // same two-step shape crm-lifecycle.test.ts uses.
-      await emailApprovalCap(request, { tom, lisa, andreas, groupId });
-      const mandate = await tomEmailMandate(request, tom, groupId, "Send email on the team's behalf; to several recipients at once only when approved.");
-      expect(mandate.above_cap).toBe(true); // recipient_max=3 exceeds the per-message approval cap (1)
-      expect(mandate.commitment_mode).toBe('review_above_cap');
-    });
-
-    test("Tom's agent (real mail connector, test mailbox): one recipient sends; three at once escalate to an above-cap proposal", async ({ page }) => {
-      await signInToGateway(page, tom.apiKey);
-      await handleOnboarding(page);
-      await activateIntegration(page, 'Email');
-      const transport = new SSEClientTransport(new URL(`${GW_MCP_URL}/sse`));
-      mcpClient = new Client({ name: 'tr5-tom-agent', version: '0.1.0' }, { capabilities: {} });
-      await mcpClient.connect(transport);
-      await expect(async () => {
-        const { tools } = await mcpClient.listTools();
-        expect(tools.some(t => t.name === 'mail__send_message')).toBe(true);
-      }).toPass({ timeout: 30_000 });
-
-      // Within the per-message cap (1 recipient): sent at once, no proposal of any kind.
-      const first = await mcpClient.callTool({ name: 'mail__send_message', arguments: { to: ['one@example.com'], subject: 'TR5 single', body: 'Hello.' } });
-      const firstText = (first.content as Array<{ text: string }>)[0].text;
-      expect(first.isError, firstText).not.toBe(true);
-      expect(firstText).not.toMatch(/Proposal ID:/);
-
-      // Above it (3 recipients in one message): an above-cap proposal naming Lisa/Andreas.
-      const second = await mcpClient.callTool({ name: 'mail__send_message', arguments: { to: ['a@example.com', 'b@example.com', 'c@example.com'], subject: 'TR5 Escalated', body: 'Hello all.' } });
-      const secondText = (second.content as Array<{ text: string }>)[0].text;
-      expect(secondText).toMatch(/Approval required/i);
-      const match = secondText.match(/Proposal ID:\s*([^\s.]+)/);
-      expect(match).toBeTruthy();
-      proposalId = match![1];
-    });
-
-    // ── Approval card — signed-off mockup, screen 3 ─────────────────────────
-
-    test("Lisa's view: 'Needs 1 approval from…' and the over-the-limit reason (checked via the AS, no second gateway)", async ({ request }) => {
-      const lisaProposals = await getProposalsForApprover(request, lisa.apiKey);
-      const proposal = lisaProposals.find(p => p.id === proposalId);
-      expect(proposal, 'Lisa must be a pending approver on this proposal').toBeTruthy();
-      const pendingApprovers = (proposal as { pendingApprovers?: string[] }).pendingApprovers ?? [];
-      expect(pendingApprovers).toContain(lisa.id);
-      expect(pendingApprovers).toContain(andreas.id);
-      // Never yourself (TR5): the proposer is not one of the approvers.
-      expect(pendingApprovers).not.toContain(tom.id);
-    });
-
-    test("Tom's own card: he sees his proposal waiting on others, and cannot approve it", async ({ page }) => {
-      await signInToGateway(page, tom.apiKey);
-      await handleOnboarding(page);
-      // In-app navigation: a full reload (page.goto) drops the session.
-      await page.click('.sidebar-item:has-text("Approvals")');
-      await page.waitForURL('**/approvals');
-      // Tom is not an approver of his own action: it waits on others.
-      await selectQueueView(page, 'others');
-
-      const card = page.locator('.av3-other, .id-card', { hasText: /Needs 1 approval from/ }).first();
-      await expect(card).toBeVisible({ timeout: 15_000 });
-
-      await expect(card).toContainText(/Needs 1 approval from/);
-      await expect(card.getByTestId('above-cap-reason')).toContainText(/Above the team limit/i);
-
-      // D3 (signed-off mockup, screen 3 state B): never yourself. Replaced,
-      // not just disabled, so the reason is visible.
-      await expect(card.getByTestId('cant-approve-own-action')).toContainText(/You can.t approve your own action/);
-      await expect(card.locator('button:has-text("Approve")')).toHaveCount(0);
-    });
-
-    // ── Lisa approves via the Authority Server directly (one shared
-    //    gateway — see the file header) — the SAME endpoint a second
-    //    gateway would call.
-
-    test('one approval from Lisa is enough (approvals defaults to 1); the proposer never counts', async ({ request }) => {
-      const res = await request.post(`${SP_URL}/api/proposals/${encodeURIComponent(proposalId)}/approve`, {
-        headers: { 'x-api-key': lisa.apiKey },
-        data: { proposalContentHash: await fingerprintAt(SP_URL, lisa.apiKey, proposalId) },
+        // The mandate the gateway's OWN mandate editor should produce for
+        // these bounds (see the "mandate editor" test at the end of this file
+        // for the race that currently stops the UI from doing this itself) —
+        // created directly against the real Authority Server, the same call
+        // the gateway would have made on "Sign mandate".
+        //
+        // The AS only ever sees `scope_hash` (E2EE by design — "Encrypted on
+        // your device, never sent to the Authority Server") — the GATEKEEPER
+        // enforces the real scope (contact_type) locally, from content pushed
+        // to it directly, which the UI wizard would normally do on submit.
+        // Bypassing the UI here (the broken step) means doing that push too —
+        // same two-step shape crm-lifecycle.test.ts uses.
+        await emailApprovalCap(request, { tom, lisa, andreas, groupId });
+        const mandate = await tomEmailMandate(request, tom, groupId, "Send email on the team's behalf; to several recipients at once only when approved.", true, version);
+        expect(mandate.above_cap).toBe(true); // recipient_max=3 exceeds the per-message approval cap (1)
+        expect(mandate.commitment_mode).toBe('review_above_cap');
       });
-      expect(res.ok()).toBe(true);
-      const body = await res.json() as { status: string; approvedCount?: number; requiredApprovals?: number };
-      expect(body.status).toBe('committed');
-      expect(body.approvedCount).toBe(1);
-      expect(body.requiredApprovals).toBe(1);
-    });
 
-    test("Tom's agent executes the committed proposal — the email to three recipients is sent", async () => {
-      const result = await mcpClient.callTool({
-        name: 'check-pending-commitments',
-        arguments: { proposal_id: proposalId },
-      });
-      expect(result.isError).not.toBe(true);
-      const text = (result.content as Array<{ text: string }>)[0].text;
-      expect(text).toMatch(/committed and executed/i);
-      expect(text).toContain('TR5 Escalated');
-      await mcpClient.close();
-    });
-
-    test('Tom withdraws his own over-the-limit action: it disappears and can never run', async ({ page, request }) => {
-      // Today Tom has used his mandate's own 2 writes; a delete is over the
-      // team's hard cap… so use a fresh mandate on a fresh team instead.
-      const team2 = await setUpTeam(request);
-      await emailApprovalCap(request, team2);
-      await signInToGateway(page, team2.tom.apiKey);
-      await handleOnboarding(page);
-      await activateIntegration(page, 'Email');
-      await tomEmailMandate(request, team2.tom, team2.groupId, 'Withdraw test: several recipients at once need a team approval.');
-
-      const client = new Client({ name: 'tr5-withdraw-agent', version: '0.1.0' }, { capabilities: {} });
-      await client.connect(new SSEClientTransport(new URL(`${GW_MCP_URL}/sse`)));
-      let id = '';
-      try {
+      test("Tom's agent (real mail connector, test mailbox): one recipient sends; three at once escalate to an above-cap proposal", async ({ page }) => {
+        await signInToGateway(page, tom.apiKey);
+        await handleOnboarding(page);
+        await activateIntegration(page, 'Email');
+        const transport = new SSEClientTransport(new URL(`${GW_MCP_URL}/sse`));
+        mcpClient = new Client({ name: 'tr5-tom-agent', version: '0.1.0' }, { capabilities: {} });
+        await mcpClient.connect(transport);
         await expect(async () => {
-          const { tools } = await client.listTools();
+          const { tools } = await mcpClient.listTools();
           expect(tools.some(t => t.name === 'mail__send_message')).toBe(true);
         }).toPass({ timeout: 30_000 });
-        const res = await client.callTool({ name: 'mail__send_message', arguments: { to: ['w1@example.com', 'w2@example.com'], subject: 'TR5 Withdrawn', body: 'Hello.' } });
-        const t = (res.content as Array<{ text: string }>)[0].text;
-        expect(t).toMatch(/Approval required/i);
-        id = t.match(/Proposal ID:\s*([^\s.]+)/)![1];
-      } finally {
-        await client.close();
-      }
 
-      // Tom's own card, from the AS's creator=me list, offers Withdraw.
-      await page.click('.sidebar-item:has-text("Approvals")');
-      await page.waitForURL('**/approvals');
-      await selectQueueView(page, 'others');
-      const card = page.locator('.av3-other, .id-card', { hasText: /Needs 1 approval from/ }).first();
-      await expect(card).toBeVisible({ timeout: 15_000 });
-      await expect(card.getByTestId('cant-approve-own-action')).toBeVisible();
-      await card.locator('button:has-text("Withdraw")').click();
-      await expect(card).toHaveCount(0, { timeout: 15_000 });
+        // Within the per-message cap (1 recipient): sent at once, no proposal of any kind.
+        const first = await mcpClient.callTool({ name: 'mail__send_message', arguments: { to: ['one@example.com'], subject: 'TR5 single', body: 'Hello.' } });
+        const firstText = (first.content as Array<{ text: string }>)[0].text;
+        expect(first.isError, firstText).not.toBe(true);
+        expect(firstText).not.toMatch(/Proposal ID:/);
 
-      // On the AS: withdrawn by Tom, never approvable afterwards.
-      const got = await request.get(`${SP_URL}/api/proposals/${encodeURIComponent(id)}`, { headers: { 'x-api-key': team2.tom.apiKey } });
-      const proposal = (await got.json()).proposal as { status: string; withdrawnBy?: { userId: string } };
-      expect(proposal.status).toBe('rejected');
-      expect(proposal.withdrawnBy?.userId).toBe(team2.tom.id);
-      const approve = await request.post(`${SP_URL}/api/proposals/${encodeURIComponent(id)}/approve`, {
-        headers: { 'x-api-key': team2.lisa.apiKey }, data: { proposalContentHash: await fingerprintAt(SP_URL, team2.lisa.apiKey, id) },
+        // Above it (3 recipients in one message): an above-cap proposal naming Lisa/Andreas.
+        const second = await mcpClient.callTool({ name: 'mail__send_message', arguments: { to: ['a@example.com', 'b@example.com', 'c@example.com'], subject: 'TR5 Escalated', body: 'Hello all.' } });
+        const secondText = (second.content as Array<{ text: string }>)[0].text;
+        expect(secondText).toMatch(/Approval required/i);
+        const match = secondText.match(/Proposal ID:\s*([^\s.]+)/);
+        expect(match).toBeTruthy();
+        proposalId = match![1];
       });
-      expect(approve.ok()).toBe(false);
-      expect(((await approve.json()) as { errors: Array<{ code: string }> }).errors[0].code).toBe('PROPOSAL_ALREADY_DECIDED');
+
+      // ── Approval card — signed-off mockup, screen 3 ─────────────────────────
+
+      test("Lisa's view: 'Needs 1 approval from…' and the over-the-limit reason (checked via the AS, no second gateway)", async ({ request }) => {
+        const lisaProposals = await getProposalsForApprover(request, lisa.apiKey);
+        const proposal = lisaProposals.find(p => p.id === proposalId);
+        expect(proposal, 'Lisa must be a pending approver on this proposal').toBeTruthy();
+        const pendingApprovers = (proposal as { pendingApprovers?: string[] }).pendingApprovers ?? [];
+        expect(pendingApprovers).toContain(lisa.id);
+        expect(pendingApprovers).toContain(andreas.id);
+        // Never yourself (TR5): the proposer is not one of the approvers.
+        expect(pendingApprovers).not.toContain(tom.id);
+      });
+
+      test("Tom's own card: he sees his proposal waiting on others, and cannot approve it", async ({ page }) => {
+        await signInToGateway(page, tom.apiKey);
+        await handleOnboarding(page);
+        // In-app navigation: a full reload (page.goto) drops the session.
+        await page.click('.sidebar-item:has-text("Approvals")');
+        await page.waitForURL('**/approvals');
+        // Tom is not an approver of his own action: it waits on others.
+        await selectQueueView(page, 'others');
+
+        const card = page.locator('.av3-other, .id-card', { hasText: /Needs 1 approval from/ }).first();
+        await expect(card).toBeVisible({ timeout: 15_000 });
+
+        await expect(card).toContainText(/Needs 1 approval from/);
+        await expect(card.getByTestId('above-cap-reason')).toContainText(/Above the team limit/i);
+
+        // D3 (signed-off mockup, screen 3 state B): never yourself. Replaced,
+        // not just disabled, so the reason is visible.
+        await expect(card.getByTestId('cant-approve-own-action')).toContainText(/You can.t approve your own action/);
+        await expect(card.locator('button:has-text("Approve")')).toHaveCount(0);
+      });
+
+      // ── Lisa approves via the Authority Server directly (one shared
+      //    gateway — see the file header) — the SAME endpoint a second
+      //    gateway would call.
+
+      test('one approval from Lisa is enough (approvals defaults to 1); the proposer never counts', async ({ request }) => {
+        const res = await request.post(`${SP_URL}/api/proposals/${encodeURIComponent(proposalId)}/approve`, {
+          headers: { 'x-api-key': lisa.apiKey },
+          data: { proposalContentHash: await fingerprintAt(SP_URL, lisa.apiKey, proposalId) },
+        });
+        expect(res.ok()).toBe(true);
+        const body = await res.json() as { status: string; approvedCount?: number; requiredApprovals?: number };
+        expect(body.status).toBe('committed');
+        expect(body.approvedCount).toBe(1);
+        expect(body.requiredApprovals).toBe(1);
+      });
+
+      test("Tom's agent executes the committed proposal — the email to three recipients is sent", async () => {
+        const result = await mcpClient.callTool({
+          name: 'check-pending-commitments',
+          arguments: { proposal_id: proposalId },
+        });
+        expect(result.isError).not.toBe(true);
+        const text = (result.content as Array<{ text: string }>)[0].text;
+        expect(text).toMatch(/committed and executed/i);
+        expect(text).toContain('TR5 Escalated');
+        await mcpClient.close();
+      });
+
+      test('Tom withdraws his own over-the-limit action: it disappears and can never run', async ({ page, request }) => {
+        // Today Tom has used his mandate's own 2 writes; a delete is over the
+        // team's hard cap… so use a fresh mandate on a fresh team instead.
+        const team2 = await setUpTeam(request);
+        await emailApprovalCap(request, team2);
+        await signInToGateway(page, team2.tom.apiKey);
+        await handleOnboarding(page);
+        await activateIntegration(page, 'Email');
+        await tomEmailMandate(request, team2.tom, team2.groupId, 'Withdraw test: several recipients at once need a team approval.', true, version);
+
+        const client = new Client({ name: 'tr5-withdraw-agent', version: '0.1.0' }, { capabilities: {} });
+        await client.connect(new SSEClientTransport(new URL(`${GW_MCP_URL}/sse`)));
+        let id = '';
+        try {
+          await expect(async () => {
+            const { tools } = await client.listTools();
+            expect(tools.some(t => t.name === 'mail__send_message')).toBe(true);
+          }).toPass({ timeout: 30_000 });
+          const res = await client.callTool({ name: 'mail__send_message', arguments: { to: ['w1@example.com', 'w2@example.com'], subject: 'TR5 Withdrawn', body: 'Hello.' } });
+          const t = (res.content as Array<{ text: string }>)[0].text;
+          expect(t).toMatch(/Approval required/i);
+          id = t.match(/Proposal ID:\s*([^\s.]+)/)![1];
+        } finally {
+          await client.close();
+        }
+
+        // Tom's own card, from the AS's creator=me list, offers Withdraw.
+        await page.click('.sidebar-item:has-text("Approvals")');
+        await page.waitForURL('**/approvals');
+        await selectQueueView(page, 'others');
+        const card = page.locator('.av3-other, .id-card', { hasText: /Needs 1 approval from/ }).first();
+        await expect(card).toBeVisible({ timeout: 15_000 });
+        await expect(card.getByTestId('cant-approve-own-action')).toBeVisible();
+        await card.locator('button:has-text("Withdraw")').click();
+        await expect(card).toHaveCount(0, { timeout: 15_000 });
+
+        // On the AS: withdrawn by Tom, never approvable afterwards.
+        const got = await request.get(`${SP_URL}/api/proposals/${encodeURIComponent(id)}`, { headers: { 'x-api-key': team2.tom.apiKey } });
+        const proposal = (await got.json()).proposal as { status: string; withdrawnBy?: { userId: string } };
+        expect(proposal.status).toBe('rejected');
+        expect(proposal.withdrawnBy?.userId).toBe(team2.tom.id);
+        const approve = await request.post(`${SP_URL}/api/proposals/${encodeURIComponent(id)}/approve`, {
+          headers: { 'x-api-key': team2.lisa.apiKey }, data: { proposalContentHash: await fingerprintAt(SP_URL, team2.lisa.apiKey, id) },
+        });
+        expect(approve.ok()).toBe(false);
+        const late = JSON.stringify(await approve.json());
+        // v0.8 has a code for it (Proposals, rule 7); v0.7 gateways read the sentence.
+        expect(late).toContain(version === '0.8' ? 'PROPOSAL_ALREADY_DECIDED' : 'Proposal is already rejected');
+      });
     });
-  });
+  }
 
   // ── Team read ceiling (TR7) — the mail connector's practice mailbox ─────
   //
@@ -435,7 +445,7 @@ test.describe('Team roles, caps and read limits — gateway (#119)', () => {
   // (ageFloorArg: "received_after"), and its test mailbox
   // runs in CI. The old message is made by backdating one practice message in
   // the connector's own database (the simulation ignores package dates).
-  test.describe.serial('TR7 — team read ceiling: min(local, signed) in team mode, local wins in personal mode', () => {
+  test.describe.serial('TR7 — team read ceiling: min(local, signed); only a personal v0.7 mandate follows the local window alone', () => {
     // Our own email connector (test mailbox): it runs in CI. Its get_message is
     // age-checked per item (received_at) since gateway #116, its list view by the
     // received_after floor since 0.43.0.
@@ -443,7 +453,7 @@ test.describe('Team roles, caps and read limits — gateway (#119)', () => {
     const EMAIL_KEY_ORDER = ['profile', 'read_access', 'recipient_max', 'send_daily_max', 'read_max_age_days', 'setup_daily_max'];
     const gw = new GatewayClient(GW_MCP_URL, INTERNAL_SECRET);
 
-    async function emailMandate(request: APIRequestContext, user: AsUser, forGroupId: string): Promise<void> {
+    async function emailMandate(request: APIRequestContext, user: AsUser, forGroupId: string, version: HapVersion = '0.8'): Promise<void> {
       const sessionRes = await request.post(`${SP_URL}/api/auth/session`, { headers: { 'x-api-key': user.apiKey } });
       const { user: sessionUser } = await sessionRes.json() as { user: { did: string } };
       const intent = 'TR7: read the shared inbox, at most 30 days back.';
@@ -455,8 +465,10 @@ test.describe('Team roles, caps and read limits — gateway (#119)', () => {
         bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
         gate_content_hashes: hashGateContent({ intent }),
         commitment_mode: 'automatic',
+        supported_versions: version === '0.8' ? GATEWAY_SUPPORTED_VERSIONS : V07_ONLY,
       });
       expect(mandate.authorization_id).toBeTruthy();
+      expect(mandateVersionOf(mandate.blob)).toBe(version);
       await gw.pushGateContent({ authorizationId: mandate.authorization_id as string, boundsHash, contextHash: scopeHash, context: {} }, EMAIL_ID, { intent });
     }
 
@@ -507,28 +519,37 @@ test.describe('Team roles, caps and read limits — gateway (#119)', () => {
       }
     });
 
-    test('PERSONAL mode: a different, never-teamed user is governed by the local window alone, even beyond the signed value', async ({ request, page }) => {
-      const solo = await registerAsUser(request, 'Solo Reader');
-      await signInToGateway(page, solo.apiKey);
-      await handleOnboarding(page);
-      await activateIntegration(page, 'Email (simulation)');
-      const groupsRes = await request.get(`${SP_URL}/api/groups`, { headers: { 'x-api-key': solo.apiKey } });
-      const { groups } = await groupsRes.json() as { groups: Array<{ id: string; allowLazyEnable?: boolean; isPersonal?: boolean }> };
-      const personal = groups.find(g => g.allowLazyEnable || g.isPersonal) ?? groups[0];
-      await emailMandate(request, solo, personal.id);
-      expect((await gw.setReadPolicy('mail', 365)).ok).toBe(true);
+    for (const version of ['0.8', '0.7'] as const) {
+      test(version === '0.8'
+        ? 'PERSONAL mode, v0.8 mandate: the signed 30 days are the ceiling; a wider local window does not raise it'
+        : 'PERSONAL mode, v0.7 mandate: the local window alone governs, even beyond the signed value', async ({ request, page }) => {
+        const solo = await registerAsUser(request, 'Solo Reader');
+        await signInToGateway(page, solo.apiKey);
+        await handleOnboarding(page);
+        await activateIntegration(page, 'Email (simulation)');
+        const groupsRes = await request.get(`${SP_URL}/api/groups`, { headers: { 'x-api-key': solo.apiKey } });
+        const { groups } = await groupsRes.json() as { groups: Array<{ id: string; allowLazyEnable?: boolean; isPersonal?: boolean }> };
+        const personal = groups.find(g => g.allowLazyEnable || g.isPersonal) ?? groups[0];
+        await emailMandate(request, solo, personal.id, version);
+        expect((await gw.setReadPolicy('mail', 365)).ok).toBe(true);
 
-      const client = new Client({ name: 'tr7-solo-agent', version: '0.1.0' }, { capabilities: {} });
-      await client.connect(new SSEClientTransport(new URL(`${GW_MCP_URL}/sse`)));
-      try {
-        const id = await oldMessageId(client);
-        // Rule 8 (unchanged by TR7): personally, the local window governs.
-        const res = await client.callTool({ name: 'mail__get_message', arguments: { id } });
-        expect(res.isError, JSON.stringify(res.content)).not.toBe(true);
-      } finally {
-        await client.close();
-      }
-    });
+        const client = new Client({ name: 'tr7-solo-agent', version: '0.1.0' }, { capabilities: {} });
+        await client.connect(new SSEClientTransport(new URL(`${GW_MCP_URL}/sse`)));
+        try {
+          const id = await oldMessageId(client);
+          const res = await client.callTool({ name: 'mail__get_message', arguments: { id } });
+          if (version === '0.8') {
+            // content/0.8/protocol.md, Group ceilings, rules 2-3: the signed value is the ceiling in every mode; a local policy may only be lower.
+            expect(res.isError, 'the signed 30 days must win over the local 365').toBe(true);
+            expect((res.content as Array<{ text: string }>)[0]?.text ?? '').toMatch(/30-day/);
+          } else {
+            expect(res.isError, JSON.stringify(res.content)).not.toBe(true);
+          }
+        } finally {
+          await client.close();
+        }
+      });
+    }
   });
 
   // ── Mandate editor (Tom) — signed-off mockup, screen 2 ────────────────────
@@ -645,73 +666,95 @@ const HAS_CORE_UI = gatewayHas('approval row', '0.31.0', existsSync(gwUiFile(GW_
 test.describe('Team approval from a row (UI spec §12.2)', () => {
   test.skip(!HAS_CORE_UI, 'gateway without the core-objects Approvals rows');
 
-  test('Lisa opens the team approval in place and approves it; the AS records her approval', async ({ page, request }) => {
-    test.setTimeout(180_000);
-    const team = await setUpTeam(request);
-    await emailApprovalCap(request, team);
-    const mandate = await tomEmailMandate(request, team.tom, team.groupId, 'Row approval test: an email to several recipients, above the team cap.', false);
-    expect(mandate.status).toBe('active');
+  for (const version of ['0.8', '0.7'] as const) {
+    test(`v${version} mandate: Lisa opens the team approval in place and approves it; the AS records her approval`, async ({ page, request }) => {
+      test.setTimeout(180_000);
+      const team = await setUpTeam(request);
+      await emailApprovalCap(request, team);
+      const mandate = await tomEmailMandate(request, team.tom, team.groupId, 'Row approval test: an email to several recipients, above the team cap.', false, version);
+      expect(mandate.status).toBe('active');
 
-    // Lisa signs in first: a gateway publishes its person's reader key at sign-in, and the proposal is sealed to the keys there are.
-    await signInToGateway(page, team.lisa.apiKey);
-    await handleOnboarding(page);
-    await expect.poll(async () => (await request.get(`${SP_URL}/api/users/me/pubkey`, { headers: { 'x-api-key': team.lisa.apiKey } })).status(), { timeout: 15_000 }).toBe(200);
-    const { id, proposalContentHash } = await spApiPropose(request, team.tom.apiKey, {
-      mandate, profileId: EMAIL_ESC_ID, pendingDomains: [team.tom.id], tool: 'mail__send_message', actionType: 'send',
-      args: { to: ['row-a@example.com', 'row-b@example.com'], subject: 'TR5 Row Approval', body: 'Hello both.' },
-      executionContext: { recipient_count: 2 }, approverIds: [team.lisa.id, team.andreas.id],
+      // Lisa signs in first: a gateway publishes its person's reader key at sign-in, and the proposal is sealed to the keys there are.
+      await signInToGateway(page, team.lisa.apiKey);
+      await handleOnboarding(page);
+      // By her id, not /users/me: `request` holds Tom's session cookie (tomEmailMandate), and the server prefers it to the key header.
+      await expect.poll(async () => (await request.get(`${SP_URL}/api/users/${team.lisa.id}/pubkey`, { headers: { 'x-api-key': team.lisa.apiKey } })).status(), { timeout: 15_000 }).toBe(200);
+      const args = { to: ['row-a@example.com', 'row-b@example.com'], subject: 'TR5 Row Approval', body: 'Hello both.' };
+      const executionContext = version === '0.8' ? { recipient_count: 2 } : { recipient_count: 2, action_type: 'send' };
+      let id: string;
+      let forTicket: Record<string, unknown>;
+      if (version === '0.8') {
+        const filed = await spApiPropose(request, team.tom.apiKey, {
+          mandate, profileId: EMAIL_ESC_ID, pendingDomains: [team.tom.id], tool: 'mail__send_message', actionType: 'send',
+          args, executionContext, approverIds: [team.lisa.id, team.andreas.id],
+        });
+        id = filed.id;
+        forTicket = { proposalContentHash: filed.proposalContentHash };
+      } else {
+        // An older gateway files the arguments in the clear.
+        const created = await request.post(`${SP_URL}/api/proposals`, {
+          headers: { 'x-api-key': team.tom.apiKey },
+          data: {
+            authorization_id: mandate.authorization_id, profile_id: EMAIL_ESC_ID, pending_domains: [team.tom.id], tool: 'mail__send_message',
+            tool_args: args, execution_context: executionContext, pending_approvers: [team.lisa.id, team.andreas.id], created_by: team.tom.id,
+          },
+        });
+        expect(created.ok(), await created.text()).toBe(true);
+        id = ((await created.json()) as { proposal: { id: string } }).proposal.id;
+        forTicket = { toolArgs: args };
+      }
+
+      await page.click('.sidebar-item:has-text("Approvals")');
+      await page.waitForURL('**/approvals');
+      // A lone item opens by itself (its card); otherwise the list shows its row first.
+      const row = page.locator(`[data-testid="approval-row"][data-proposal-id="${id}"]:not(.is-open)`);
+      const lone = page.locator(`[data-testid="approval-card"][data-proposal-id="${id}"]`);
+      await expect(row.or(lone).first()).toBeVisible({ timeout: 30_000 });
+      if (await row.count()) {
+        // In the list: one sentence (manifest template), and it says others are involved.
+        await expect(row.getByTestId('approval-row-summary')).toContainText('TR5 Row Approval', { timeout: 30_000 });
+        await expect(row).toContainText('Team approval');
+      }
+      const card = await openApprovalById(page, id);
+      await expect(card.getByTestId('approval-summary')).toContainText('TR5 Row Approval', { timeout: 30_000 });
+      await card.locator('button:has-text("Approve")').click();
+      let approvalRecordId = '';
+      await expect(async () => {
+        const got = await request.get(`${SP_URL}/api/proposals/${encodeURIComponent(id)}`, { headers: { 'x-api-key': team.lisa.apiKey } });
+        const p = (await got.json()).proposal as { approvedBy?: Record<string, { receiptId?: string }> };
+        expect(Object.keys(p.approvedBy ?? {})).toContain(team.lisa.id);
+        approvalRecordId = p.approvedBy?.[team.lisa.id]?.receiptId ?? '';
+      }).toPass({ timeout: 30_000 });
+      expect(approvalRecordId).not.toBe('');
+      // Nothing has run yet: Lisa's card waits, and says the owner's gateway runs it now (approved by the owner, 2026-12-29).
+      await expect(page.getByTestId('decision-waiting')).toContainText("'s gateway runs it now", { timeout: 15_000 });
+
+      // One approval, one ticket, one id everywhere (0.59 Touch ID kit walk: Ben's stamp showed his approval record's id as
+      // "Ticket …", Anna's Tickets page another id). Tom's side asks for the ticket of the approved proposal, as his gateway
+      // does when it runs it; the ticket has its own id, never Lisa's approval record's. Lisa's card waits for that outcome,
+      // then shows its stamp: the stamp names no ticket, least of all her approval record.
+      const ticket = await spApiReceipt(request, team.tom.apiKey, {
+        authorizationId: mandate.authorization_id, profileId: EMAIL_ESC_ID,
+        action: 'mail__send_message', actionType: 'send', proposalId: id,
+        executionContext, ...forTicket,
+      });
+      expect(ticket.status, JSON.stringify(ticket.body)).toBe(201);
+      const ticketId = String((ticket.body.ticket as { id?: string } | undefined)?.id ?? '');
+      expect(ticketId).not.toBe('');
+      expect(ticketId).not.toBe(approvalRecordId);
+
+      const stamp = page.getByTestId('decision-stamp');
+      let stampText = '';
+      await expect(async () => {
+        stampText = (await stamp.textContent({ timeout: 1_000 }).catch(() => '')) ?? '';
+        expect(stampText).toContain('Approved');
+      }).toPass({ timeout: 30_000 });
+      expect(stampText).not.toContain(approvalRecordId.slice(0, 8));
+      expect(stampText).not.toMatch(/Ticket/);
+      // Tom's side has the ticket now (the AS set the proposal executed when it issued it), so the stamp says so (D2, owner
+      // decision 2026-12-30): "<Owner>'s gateway got the ticket." It never claims the action ran.
+      expect(stampText).toContain("Tom's gateway got the ticket.");
+      expect(stampText).not.toMatch(/runs it now|\bran\b/);
     });
-
-    await page.click('.sidebar-item:has-text("Approvals")');
-    await page.waitForURL('**/approvals');
-    // A lone item opens by itself (its card); otherwise the list shows its row first.
-    const row = page.locator(`[data-testid="approval-row"][data-proposal-id="${id}"]:not(.is-open)`);
-    const lone = page.locator(`[data-testid="approval-card"][data-proposal-id="${id}"]`);
-    await expect(row.or(lone).first()).toBeVisible({ timeout: 30_000 });
-    if (await row.count()) {
-      // In the list: one sentence (manifest template), and it says others are involved.
-      await expect(row.getByTestId('approval-row-summary')).toContainText('TR5 Row Approval', { timeout: 30_000 });
-      await expect(row).toContainText('Team approval');
-    }
-    const card = await openApprovalById(page, id);
-    await expect(card.getByTestId('approval-summary')).toContainText('TR5 Row Approval', { timeout: 30_000 });
-    await card.locator('button:has-text("Approve")').click();
-    let approvalRecordId = '';
-    await expect(async () => {
-      const got = await request.get(`${SP_URL}/api/proposals/${encodeURIComponent(id)}`, { headers: { 'x-api-key': team.lisa.apiKey } });
-      const p = (await got.json()).proposal as { approvedBy?: Record<string, { receiptId?: string }> };
-      expect(Object.keys(p.approvedBy ?? {})).toContain(team.lisa.id);
-      approvalRecordId = p.approvedBy?.[team.lisa.id]?.receiptId ?? '';
-    }).toPass({ timeout: 30_000 });
-    expect(approvalRecordId).not.toBe('');
-    // Nothing has run yet: Lisa's card waits, and says the owner's gateway runs it now (approved by the owner, 2026-12-29).
-    await expect(page.getByTestId('decision-waiting')).toContainText("'s gateway runs it now", { timeout: 15_000 });
-
-    // One approval, one ticket, one id everywhere (0.59 Touch ID kit walk: Ben's stamp showed his approval record's id as
-    // "Ticket …", Anna's Tickets page another id). Tom's side asks for the ticket of the approved proposal, as his gateway
-    // does when it runs it; the ticket has its own id, never Lisa's approval record's. Lisa's card waits for that outcome,
-    // then shows its stamp: the stamp names no ticket, least of all her approval record.
-    const ticket = await spApiReceipt(request, team.tom.apiKey, {
-      authorizationId: mandate.authorization_id, profileId: EMAIL_ESC_ID,
-      action: 'mail__send_message', actionType: 'send', proposalId: id,
-      executionContext: { recipient_count: 2 }, proposalContentHash,
-    });
-    expect(ticket.status, JSON.stringify(ticket.body)).toBe(201);
-    const ticketId = String((ticket.body.ticket as { id?: string } | undefined)?.id ?? '');
-    expect(ticketId).not.toBe('');
-    expect(ticketId).not.toBe(approvalRecordId);
-
-    const stamp = page.getByTestId('decision-stamp');
-    let stampText = '';
-    await expect(async () => {
-      stampText = (await stamp.textContent({ timeout: 1_000 }).catch(() => '')) ?? '';
-      expect(stampText).toContain('Approved');
-    }).toPass({ timeout: 30_000 });
-    expect(stampText).not.toContain(approvalRecordId.slice(0, 8));
-    expect(stampText).not.toMatch(/Ticket/);
-    // Tom's side has the ticket now (the AS set the proposal executed when it issued it), so the stamp says so (D2, owner
-    // decision 2026-12-30): "<Owner>'s gateway got the ticket." It never claims the action ran.
-    expect(stampText).toContain("Tom's gateway got the ticket.");
-    expect(stampText).not.toMatch(/runs it now|\bran\b/);
-  });
+  }
 });

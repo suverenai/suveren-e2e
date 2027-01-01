@@ -225,10 +225,14 @@ Every test asks for a mandate the way a released gateway does, so it runs under
 The Authority Server still issues v0.7 to a gateway that offers nothing newer
 (up to 0.40), and v0.7 mandates given earlier run until they expire. Tests about
 that ask for it by name (`V07_ONLY`) and say v0.7 in their title:
-`v07-compat` (through the real gateway), the v0.7 half of `team-approval` and
-`team-roles-caps`, and single cases in `area-settings-existing-mandates-as`,
-`sec-as-062`, `security-batch-c` and `as-key-pinning`. Remove them only when the Authority Server
-stops issuing v0.7.
+
+- `v07-compat`: through the real gateway, automatic and review.
+- The v0.7 half of `team-approval`, `team-roles-caps`, `pe-proposal-encrypted`
+  and, in the browser, `e2e/team-roles-caps`.
+- Single cases in `area-settings-existing-mandates-as`, `sec-as-062`,
+  `security-batch-c`, `per-transaction-required-for` and `as-key-pinning`.
+
+Remove them only when the Authority Server stops issuing v0.7.
 
 A test in the conformance map that negotiates another version than the map says
 fails (`TEST_VERSIONS` in `conformance/core-musts.ts`, checked by

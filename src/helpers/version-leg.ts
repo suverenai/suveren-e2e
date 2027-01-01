@@ -1,6 +1,6 @@
 /**
- * One team scenario, two protocol versions. The Authority Server applies each mandate's own version (content/0.8/
- * protocol.md, *Version negotiation*, rule 4), and it still issues v0.7 to a gateway that offers nothing newer. So the
+ * One team scenario, two protocol versions. Suveren's Authority Server works each mandate under its own
+ * version's rules (its lib/hap-version.ts), and until the switch SUVEREN_HAP_V08_ONLY it still issues v0.7 to a gateway that offers nothing newer. So the
  * team suites run every scenario under v0.8, which released gateways get, and again under v0.7. This file holds what
  * differs in the REQUESTS; what differs in the answers stands in the tests, with the rule.
  */

@@ -59,10 +59,13 @@ export const AS_TEST_PREFIX = '../suveren-authority-server/';
  * decision written down here, never a default nobody chose.
  */
 export const TEST_VERSIONS: Record<string, Array<'0.7' | '0.8'>> = {
+  // Changes the gateway's local read setting only; no mandate is requested.
+  'test/read-policy.test.ts': [],
   // One contract test asks a v0.8-only Authority Server for v0.7, and is refused.
   'test/v08-wire.test.ts': ['0.7', '0.8'],
   // Each scenario runs under v0.8 and again under v0.7, which the Authority Server still issues to older gateways.
   'test/team-approval.test.ts': ['0.7', '0.8'],
+  'test/pe-proposal-encrypted.test.ts': ['0.7', '0.8'],
   'test/team-roles-caps.test.ts': ['0.7', '0.8'],
 };
 

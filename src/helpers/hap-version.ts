@@ -7,9 +7,8 @@
  * Authority Server then issues the highest version both support, 0.8 (content/0.8/protocol.md, *Version
  * negotiation*, rule 1), and signs every ticket in its mandate's version (rule 2).
  *
- * A test that is about a v0.7 mandate asks for it by name, with `V07_ONLY`, and says v0.7 in its title. What must
- * keep working under v0.7 until the Authority Server stops issuing it is test/v07-compat.test.ts and the v0.7 legs
- * of the team suites.
+ * A test that is about a v0.7 mandate asks for it by name, with `V07_ONLY`, and says v0.7 in its title. The list
+ * is in the README, "Which protocol version the tests run".
  */
 export type HapVersion = '0.7' | '0.8';
 

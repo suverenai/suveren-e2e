@@ -419,6 +419,8 @@ describe.each(['0.8', '0.7'] as const)('v%s mandates', (version) => {
       expect(res.status).toBe(403);
       // v0.8: the proposer is no decider of this proposal (Group roles, rule 4; Proposals, rule 7).
       expect((res.body as { errors?: Array<Record<string, unknown>> }).errors?.[0]?.code).toBe(leg.v08 ? 'DECIDER_INVALID' : 'APPROVER_IS_PROPOSER');
+      // v0.8 has one code for every non-decider, so the sentence says it is refused for being the proposer's own.
+      expect(JSON.stringify(res.body)).toMatch(/the proposer never counts|APPROVER_IS_PROPOSER/);
 
       // Never counted: approverA alone is enough to commit (approvals=1).
       const approved = await api('POST', `/api/proposals/${proposalId}/approve`, approverA.apiKey, leg.decision(args));
