@@ -257,7 +257,7 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
   expect(c.give.bounds.value_max).toBe(1000);
   expect(c.intent).toBe('Quotes wait two days.');
   // The person wrote the title and the intent on the form: the phone is told so and never calls them the AI's.
-  expect(c.give.shown?.written_by_person).toBe(true);
+  expect(c.give.shown?.persons_words).toEqual(['title', 'intent']);
   const members = grantMembersOf(c.give.payload as MandatePayload, { authorizationId: c.give.place.authorization_id, groupId: c.give.place.group_id, replaces: c.give.place.replaces, chainDids: c.give.place.chain_dids });
   const root = await rootKeyFromRecoveryCode(sb.recoveryCode);
   const state = await verifyChain({ expectedRootDid: root.did, entries: await chainEntries(p.userId) });
@@ -410,7 +410,7 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
     expect(opened2.intent).toBe('Keep the notes of the quotes.');
     // Given from the card, unedited: the words are still the AI's for the phone.
     expect(opened2.give.title).toBe('Notes');
-    expect(opened2.give.shown?.written_by_person).toBeUndefined();
+    expect(opened2.give.shown?.persons_words).toBeUndefined();
     await expect(card.getByTestId('give-touch-given')).toBeVisible({ timeout: 60_000 });
     await expect(card.getByTestId('give-touch-given').getByText('Signed')).toBeVisible();
     await shot('s3-card-given');
