@@ -13,6 +13,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "e2e/phone/**/*.ts", "playwright.phone.config.ts"],
+  "include": ["src/**/*.ts", "test/**/*.ts", "e2e/phone/**/*.ts", "e2e/walkthrough/**/*.ts", "e2e/matrix/**/*.ts", "playwright.phone.config.ts", "playwright.walkthrough.config.ts", "playwright.matrix.config.ts"],
   "exclude": ["node_modules", "dist"]
 }

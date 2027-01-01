@@ -8,6 +8,8 @@
     "test:watch": "vitest",
     "test:browser": "npx playwright test && npx playwright test -c playwright.simulation.config.ts",
     "test:phone": "npx playwright test -c playwright.phone.config.ts",
+    "test:walkthrough": "npx playwright test -c playwright.walkthrough.config.ts",
+    "test:matrix": "npx playwright test -c playwright.matrix.config.ts",
     "test:browser:headed": "npx playwright test --headed && npx playwright test -c playwright.simulation.config.ts --headed"
   },
   "devDependencies": {

@@ -393,7 +393,8 @@ export const CORE_MUSTS: CoreMust[] = [
     section: 'Proposals',
     requirement:
       'A decision from a non-decider is DECIDER_INVALID; a second decision by the same decider, or on a decided proposal, is PROPOSAL_ALREADY_DECIDED; a reject is final; every decision carries the fingerprint (PROPOSAL_CONTENT_MISMATCH on a difference); the proposer never counts',
-    tests: ['test/v08-wire.test.ts', 'test/team-roles-caps.test.ts'],
+    // v08-approval-evidence tests none of these codes; it adds the device layer under them: with device keys, the decision signed by the approver's device (the ticket carries no approval signature).
+    tests: ['test/v08-wire.test.ts', 'test/team-roles-caps.test.ts', 'test/v08-approval-evidence.test.ts'],
   },
   {
     id: 'GK-ticket-answers-request',
@@ -406,7 +407,9 @@ export const CORE_MUSTS: CoreMust[] = [
     id: 'GK-one-execution-per-ticket',
     section: 'Gatekeeper & Executor',
     requirement: 'A durable execution record (requested / started / completed) before the downstream call; a replayed ticket is a recovery signal, never a second execution',
-    tests: ['test/exactly-once-execution.test.ts'],
+    // v0.8 mandates, real records connector, no simulation. The first: several triggers at once; the same key after a lost answer.
+    // The second: the gateway killed between ticket and start (runs once), and between start and result (never run again).
+    tests: ['test/exactly-once-execution.test.ts', 'test/crash-window-resume.test.ts'],
   },
   {
     id: 'GK-wire-execution-context',

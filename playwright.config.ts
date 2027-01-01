@@ -5,7 +5,7 @@ export default defineConfig({
   testDir: './e2e',
   // Production gateway: the specs that use the practice CRM/ERP/mailbox run in
   // playwright.simulation.config.ts (a gateway is simulation OR production).
-  testIgnore: [...SIMULATION_SPECS, '**/phone/**', '**/kit/**'], // the phone app suite and the kit-with-gateway job have their own configs
+  testIgnore: [...SIMULATION_SPECS, '**/phone/**', '**/kit/**', '**/walkthrough/**', '**/matrix/**'], // the phone app suite, the kit-with-gateway job, the release walkthrough and the mode × cap matrix have their own configs
   timeout: 60_000,
   retries: 0,
   workers: 1, // Sequential — shared server state
