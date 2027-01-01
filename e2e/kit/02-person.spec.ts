@@ -117,7 +117,7 @@ test('1. the person opens the gateway page, presses Connect, signs in at the com
   console.log(`ok: signed in as ${person.email} with the one-time code; the company server connected this computer`);
 
   await expect(page.getByRole('heading', { name: 'Set an unlock password' })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(`Connected to the account of ${person.name} (${person.email}).`)).toBeVisible();
+  await expect(page.getByText(`Connected to ${person.name}'s account (${person.email}).`)).toBeVisible();
   const startPassword = page.waitForResponse((r) => new URL(r.url()).pathname === '/auth/start/password' && r.request().method() === 'POST');
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Password again').fill(PASSWORD);

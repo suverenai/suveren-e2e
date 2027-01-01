@@ -399,7 +399,7 @@ test.describe('a computer admits the phone', () => {
     const { qr } = await offerQr(comp); // no mailbox
     const phone = await newPhone(browser, { passkeys: true });
     await startJoin(phone, qr);
-    await expect(phone.page.getByText('This code is not open any more. Show a new one and scan it again.')).toBeVisible({ timeout: 20_000 });
+    await expect(phone.page.getByText('This code no longer works. Show a new one and scan it again.')).toBeVisible({ timeout: 20_000 });
     await phone.context.close();
   });
 
@@ -674,7 +674,7 @@ test.describe('stage D3: confirm a computer\'s change to a connector login on th
     const card = phone.page.getByTestId('change-card');
     await expect(card.getByTestId('change-sentence')).toContainText('Remove the login of "Gmail".', { timeout: 20_000 });
     await card.getByTestId('change-deny').click();
-    await expect(card.getByTestId('change-denied')).toHaveText('Not allowed. Office Mac keeps the login of "Gmail".', { timeout: 20_000 });
+    await expect(card.getByTestId('change-denied')).toHaveText('Not allowed. Office Mac keeps the current login of "Gmail".', { timeout: 20_000 });
     await expect(card.getByTestId('change-dismiss')).toBeVisible();
     const answer = await answerOf(phone, sent.requestId);
     expect(answer.check).toBeUndefined();
@@ -774,7 +774,7 @@ test.describe('the phone admits a computer', () => {
     const joiner = await newJoiner(stack, 'Computer wrong mac');
     await startAdmit(joiner.qr);
     await joiner.run({ wrongMacCommit: true }); // the Authority Server cannot tell: it holds no MAC key
-    await expect(phone.page.getByText('Something is wrong with this pairing. Nothing was added. Start again.')).toBeVisible({ timeout: 20_000 });
+    await expect(phone.page.getByText('Something went wrong while adding the device. Nothing was added. Start again.')).toBeVisible({ timeout: 20_000 });
     expect(await deviceCount()).toBe(before);
     expect((await waitForMessage(stack, joiner.pairing, 'done')).body).toEqual({ refused: 'BAD_MESSAGE' });
   });
@@ -800,7 +800,7 @@ test.describe('the phone admits a computer', () => {
     const joiner = await newJoiner(stack, 'Computer swapped entry');
     await startAdmit(joiner.qr);
     await joiner.run({ openOtherEntry: true });
-    await expect(phone.page.getByText('Something is wrong with this pairing. Nothing was added. Start again.')).toBeVisible({ timeout: 20_000 });
+    await expect(phone.page.getByText('Something went wrong while adding the device. Nothing was added. Start again.')).toBeVisible({ timeout: 20_000 });
     await expect(phone.page.getByTestId('code-choice')).toHaveCount(0);
     expect(await deviceCount()).toBe(before);
     expect((await waitForMessage(stack, joiner.pairing, 'done')).body).toEqual({ refused: 'COMMIT_MISMATCH' });
@@ -1266,7 +1266,7 @@ test.describe('WebKit', () => {
       // It must say WHICH ability is missing, in the app's own sentences; the Ed25519 / X25519 sentence means this WebKit is too old.
       const lines = await needs.locator('li').allTextContents();
       test.info().annotations.push({ type: 'webkit-needs', description: lines.join(' | ') });
-      for (const l of lines) expect(l).toMatch(/^(A screen lock|A newer system|A browser that can keep data|The app opened from its icon)/);
+      for (const l of lines) expect(l).toMatch(/^(A screen lock|A newer system|A browser that can keep data|Its own icon on your home screen)/);
     } else {
       test.info().annotations.push({ type: 'webkit-needs', description: 'none: this WebKit reports a platform authenticator' });
     }
