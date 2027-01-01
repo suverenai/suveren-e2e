@@ -474,7 +474,8 @@ describe.skipIf(!available)('ERP Local in production (real AS + gateway + erp-mc
     it('create_quote becomes a proposal; the card carries the quote PDF as it will be issued', async () => {
       quoteProposal = await propose('erp__create_quote', {
         customer_id: c1.id, number: QUOTE_NO, document_date: todayVienna(), lines: QUOTE_LINES,
-        value: 1900, discount_pct: 0, currency: 'EUR', valid_until: '2026-12-31',
+        // Valid for 30 days from the quote's date: a fixed date here stopped the test on 2027-01-01 (the quote's date passed it).
+        value: 1900, discount_pct: 0, currency: 'EUR', valid_until: todayVienna(new Date(Date.now() + 30 * 86_400_000)),
       });
       const card = await s.cardPreview(quoteProposal);
       const doc = card.reads.find((r) => r.kind === 'document');
