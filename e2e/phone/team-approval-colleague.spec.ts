@@ -404,6 +404,12 @@ test('an existing team: the admin starts the list, a colleague is added, the col
     await shotB('4-on-the-list');
 
     T('4 colleague added');
+    // No support (gateway #452): a member's message ends "Tell {name}, your team admin." with the name the admin SIGNED in the list
+    // this gateway verified, never one from the Authority Server's records. Each gateway says which side it stands on.
+    const trustB = await call(gwB, 'GET', '/api/mandate/team-trust?refresh=1');
+    expect(trustB.json, showRes(trustB)).toMatchObject({ state: 'verified', self: 'member', adminName: 'Anna Admin' });
+    const trustA = await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1');
+    expect(trustA.json, showRes(trustA)).toMatchObject({ state: 'verified', self: 'admin' });
     // ── 5. A person in the team but not on the list is refused as an approver ────────
     await setTeam([bob.userId, carol.userId]);
     const outsider = await call(gwA, 'POST', '/api/mandate/prepare', REQUEST);
