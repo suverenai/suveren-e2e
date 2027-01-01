@@ -90,7 +90,9 @@ async function session(g: Gw, res: Response): Promise<void> {
   expect(res.status, JSON.stringify(b)).toBe(200);
   const cookie = /suveren_page_session=([^;]+)/.exec(res.headers.get('set-cookie') ?? '')?.[1];
   g.headers = { 'content-type': 'application/json', origin: g.url, cookie: `suveren_page_session=${cookie}`, 'x-suveren-session': b.sessionToken! };
-  g.byPassword = (await call(g, 'GET', '/auth/platform/capabilities')).json?.checkWith === 'password';
+  // Before the set-up there is no check yet (`checkWith` null): `newCheckWith` says what a new one would be.
+  const caps = (await call(g, 'GET', '/auth/platform/capabilities')).json;
+  g.byPassword = (caps?.checkWith ?? caps?.newCheckWith) === 'password';
 }
 const unlock = async (g: Gw): Promise<void> => session(g, await fetch(`${g.url}/auth/unlock`, { method: 'POST', headers: { 'content-type': 'application/json', origin: g.url }, body: JSON.stringify({ password: PASSWORD }) }));
 async function call(g: Gw, method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ status: number; json: any }> {
