@@ -26,10 +26,11 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient, internalSecretHeaders } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { AS_DIR } from '../src/helpers/as-dir.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const SP_PORT = e2ePort(17760);
 const GW_PORT = e2ePort(17792);
@@ -99,7 +100,7 @@ async function grant(key: ProfileKey, kind: 'setup' | 'work', mode: 'review' | '
   const att = await sp.submitMandate(apiKey, {
     profile_id: p.id, profile_hash: profileHashFor(p.id, PROFILES_DIR), group_id: groupId, bounds, bounds_hash: boundsHash, scope_hash: contextHash,
     domain: 'owner', did, commitment_mode: mode,
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ kind, mode }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: p.ctx }, p.id, gate);
   return att.authorization_id;
@@ -122,7 +123,7 @@ async function resolveProposal(proposalId: string): Promise<void> {
   const res = await fetch(`${SP_URL}/api/proposals/${proposalId}/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
-    body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+    body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(SP_URL, apiKey, proposalId) }),
   });
   const body = await res.json().catch(() => ({}));
   expect(res.ok, JSON.stringify(body)).toBe(true);
@@ -306,7 +307,7 @@ describe.skipIf(!refusedAvailable)('review-mode load_simulation: the Authority S
     const att = await sp2.submitMandate(apiKey2, {
       profile_id: p.id, profile_hash: profileHashFor(p.id, PROFILES_DIR), group_id: groupId2, bounds, bounds_hash: boundsHash, scope_hash: contextHash,
       domain: 'owner', did: did2, commitment_mode: mode,
-      gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ kind, mode }),
+      gate_content_hashes: hashGateContent(gate),
     });
     await gw2.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: p.ctx }, p.id, gate);
     return att.authorization_id;
@@ -322,7 +323,7 @@ describe.skipIf(!refusedAvailable)('review-mode load_simulation: the Authority S
     const res = await fetch(`${SP_URL_2}/api/proposals/${proposalId}/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey2 },
-      body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+      body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(SP_URL_2, apiKey2, proposalId) }),
     });
     const body = await res.json().catch(() => ({}));
     expect(res.ok, JSON.stringify(body)).toBe(true);

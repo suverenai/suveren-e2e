@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, PROFILES_DIR, newSecret, startControlPlane, startMcpServer, textOf, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { localProfilesForAs } from '../src/helpers/local-profiles.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
@@ -107,7 +107,7 @@ async function signDelegation(): Promise<string> {
   const att = await sp.submitMandate(user.apiKey, {
     profile_id: DELEGATION, profile_hash: profileHashFor(DELEGATION, PROFILES_DIR), group_id: groupId, bounds, bounds_hash: boundsHash, scope_hash: contextHash,
     domain: 'owner', did: user.user.did, commitment_mode: 'review',
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ g: 1 }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await mcpInternal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: scope }, DELEGATION, gate);
   return att.authorization_id;

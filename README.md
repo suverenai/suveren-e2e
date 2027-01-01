@@ -15,7 +15,7 @@ more than the one before.
 
 | Layer | What it proves | What you need |
 |---|---|---|
-| **1. Offline conformance** | Canonicalisation bytes and hashes match the published vectors; every profile declares `actionTypes` and `appliesTo`; every mapped MUST resolves to a real test or a recorded gap | This repo, Node 22 and git. `npm ci && npm run test:offline` fetches the three public repositories it reads (spec, profiles, gateway) and runs 122 tests. No server, no build, no credentials. It runs under its own `vitest.offline.config.ts`, which skips the build step the live suites need |
+| **1. Offline conformance** | Canonicalisation bytes and hashes match the published vectors; every profile declares `actionTypes` and `appliesTo`; every mapped MUST resolves to a real test or a recorded gap | This repo, Node 22 and git. `npm ci && npm run test:offline` fetches the three public repositories it reads (spec, profiles, gateway) and runs 130 tests. No server, no build, no credentials. It runs under its own `vitest.offline.config.ts`, which skips the build step the live suites need |
 | **2. Live suite against Suveren** | The invariant itself: pre-flight tickets, fail-closed on an unreachable Authority Server, bounds, revocation, review flows, read governance, content binding | All six repositories next to this one, including [`suveren-authority-server`](https://github.com/suverenai/suveren-authority-server) (open source), plus Postgres 16 and pnpm. See *Running it*. Without the Authority Server checkout, `npm test` fails in the build step |
 | **3. Live suite against your own Authority Server** | That *your* implementation satisfies the same MUSTs | Not possible yet — see *Bring your own Authority Server* |
 
@@ -119,7 +119,7 @@ Layer 1, from a fresh clone of this repo:
 
 ```bash
 npm ci
-npm run test:offline      # 122 tests: vectors, profiles, the MUST map, the AS_DIR layout resolver
+npm run test:offline      # 130 tests: vectors, profiles, the MUST map, the AS_DIR layout resolver
 ```
 
 The first run fetches `hap-protocol`, `hap-profiles` and `suveren-gateway` into
@@ -216,6 +216,24 @@ they test the running implementation and its wire has not been renamed yet. The
 rename is tracked in the protocol's changelog and in `CONFORMANCE.md`; this
 README uses the current words for concepts and the old ones when naming a file
 or a field that really is still called that.
+
+## Which protocol version the tests run
+
+Every test asks for a mandate the way a released gateway does, so it runs under
+**v0.8**. The default is set in one place, `src/helpers/hap-version.ts`.
+
+The Authority Server still issues v0.7 to a gateway that offers nothing newer
+(up to 0.40), and v0.7 mandates given earlier run until they expire. Tests about
+that ask for it by name (`V07_ONLY`) and say v0.7 in their title:
+`v07-compat` (through the real gateway), the v0.7 half of `team-approval` and
+`team-roles-caps`, and single cases in `area-settings-existing-mandates-as`,
+`sec-as-062`, `security-batch-c` and `as-key-pinning`. Remove them only when the Authority Server
+stops issuing v0.7.
+
+A test in the conformance map that negotiates another version than the map says
+fails (`TEST_VERSIONS` in `conformance/core-musts.ts`, checked by
+`src/helpers/version-guard.ts`). A mandate given in the gateway's own page is not
+seen by that check; there the gateway negotiates, as in production.
 
 ## Where the tests are
 

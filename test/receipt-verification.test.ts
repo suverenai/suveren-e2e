@@ -12,7 +12,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
-import { hashGateContent, hashExecutionContext, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -56,7 +56,6 @@ beforeAll(async () => {
     did,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent({ intent: 'Receipt verification test.' }),
-    execution_context_hash: hashExecutionContext({ action_type: 'charge', amount: 20, currency: 'USD' }),
   });
 
   const r = await sp.postTicket(apiKey, {

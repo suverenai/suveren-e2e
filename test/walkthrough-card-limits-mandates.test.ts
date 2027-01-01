@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import {
   ControlPlaneClient, MANIFESTS_DIR, PROFILES_DIR, newSecret, startControlPlane, startMcpServer, textOf, type StackOptions,
@@ -31,6 +31,7 @@ import {
 import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { settleAfterSignIn } from '../src/helpers/gateway-ui';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(19850);
 const CP_PORT = e2ePort(19851);
@@ -84,14 +85,14 @@ async function grant(profileId: string, keys: string[], bounds: Record<string, s
     profile_id: profileId, profile_hash: profileHashFor(profileId, PROFILES_DIR), group_id: groupId,
     bounds: full, bounds_hash: boundsHash, scope_hash: scopeHash,
     domain: 'owner', did: user.user.did, commitment_mode: 'review',
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ intent }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await mcpInternal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash: scopeHash, context: scope }, profileId, gate);
 }
 
 async function rejectPending() {
   for (const p of await pending()) {
-    const r = await cp.authed(user.apiKey, 'POST', `/api/proposals/${p.id}/resolve`, { action: 'reject', domain: 'owner' });
+    const r = await cp.authed(user.apiKey, 'POST', `/api/proposals/${p.id}/resolve`, { action: 'reject', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, p.id) });
     expect(r.ok, await r.text()).toBe(true);
   }
 }
@@ -170,7 +171,7 @@ describe.skipIf(!available)('walkthrough 2026-11-11: update card, limit names, M
     expect(c.denied, c.text).toBe(false);
     const id = c.text.match(/Proposal ID: ([a-f0-9-]+)/)?.[1];
     expect(id, c.text).toBeTruthy();
-    const r = await cp.authed(user.apiKey, 'POST', `/api/proposals/${id}/resolve`, { action: 'commit', domain: 'owner' });
+    const r = await cp.authed(user.apiKey, 'POST', `/api/proposals/${id}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, id!) });
     expect(r.ok, await r.text()).toBe(true);
     const until = Date.now() + 30_000;
     while (!contactId && Date.now() < until) {
@@ -270,7 +271,7 @@ describe.skipIf(!available)('walkthrough 2026-11-11: update card, limit names, M
 
       // Signed through the gateway's /api proxy — the request the card's "Sign mandate" button sends.
       const signedAt = Date.now();
-      const res = await cp.authed(user.apiKey, 'POST', `/api/proposals/${proposal.id}/resolve`, { action: 'commit', domain: 'owner' });
+      const res = await cp.authed(user.apiKey, 'POST', `/api/proposals/${proposal.id}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, proposal.id) });
       expect(res.ok, await res.text()).toBe(true);
 
       // Backend truth, read again by the page: no reload, no navigation.

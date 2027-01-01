@@ -35,11 +35,12 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, newSecret, seedOperator, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor, newestProfileId } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { adminPasskeyEnv, adminVerify } from '../src/helpers/admin-passkey.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 // 18540–18549 belong to this file.
 const AS_PORT = e2ePort(18540);
@@ -112,7 +113,7 @@ async function call(gw: Gateway, args: Record<string, unknown>) {
 
 async function approveAndWait(gw: Gateway, proposalId: string, action: 'commit' | 'reject'): Promise<string | null> {
   const before = new Set(Object.keys(await gatewayMandates(gw)));
-  const r = await as('POST', `/api/proposals/${proposalId}/resolve`, gw.owner!.apiKey, { action, domain: gw.domain });
+  const r = await as('POST', `/api/proposals/${proposalId}/resolve`, gw.owner!.apiKey, { action, domain: gw.domain, proposalContentHash: await fingerprintAt(AS_URL, gw.owner!.apiKey, proposalId) });
   expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
   const until = Date.now() + 25_000;
   while (Date.now() < until) {
@@ -145,7 +146,7 @@ async function startGatewayWithDelegation(gw: Gateway, owner: Account, groupId: 
   const att = await sp.submitMandate(owner.apiKey, {
     profile_id: DELEGATION, profile_hash: profileHashFor(DELEGATION, PROFILES_DIR), group_id: groupId, bounds, bounds_hash: boundsHash, scope_hash: contextHash,
     domain, did: owner.user.did, commitment_mode: 'review',
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: 'delegation' }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await gw.mcpInternal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: {} }, DELEGATION, gate);
 

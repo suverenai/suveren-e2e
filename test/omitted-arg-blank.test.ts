@@ -27,7 +27,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, MANIFESTS_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { localProfilesForAs } from '../src/helpers/local-profiles.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
@@ -178,7 +178,7 @@ describe('a blank write argument is not a stated value (real stack, made-up area
     const att = await sp.submitMandate(owner.apiKey, {
       profile_id: VENUE, profile_hash: profileHashFor(VENUE, profiles), group_id: groupId, bounds: b, bounds_hash: boundsHash, scope_hash: contextHash,
       domain: 'owner', did: owner.user.did, commitment_mode: 'automatic',
-      gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: VENUE }),
+      gate_content_hashes: hashGateContent(gate),
     });
     mandateId = att.authorization_id;
     await mcp.pushGateContent({ authorizationId: mandateId, boundsHash, contextHash, context: scope }, VENUE, gate);

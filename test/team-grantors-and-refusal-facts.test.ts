@@ -24,10 +24,11 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 // 19980–19989 belong to this file.
 const AS_PORT = e2ePort(19980);
@@ -107,7 +108,7 @@ describe.skipIf(!available)('(a) a team with grantors and no approvers: the AI c
     const att = await sp.submitMandate(bernd.apiKey, {
       profile_id: DELEGATION, profile_hash: profileHashFor(DELEGATION, PROFILES_DIR), group_id: t.teamId, bounds, bounds_hash: boundsHash, scope_hash: contextHash,
       domain: bernd.user.id, did: bernd.user.did, commitment_mode: 'review',
-      gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: 'delegation' }),
+      gate_content_hashes: hashGateContent(gate),
     });
     await mcpInternal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: {} }, DELEGATION, gate);
     await sleep(1_500);
@@ -139,7 +140,7 @@ describe.skipIf(!available)('(a) a team with grantors and no approvers: the AI c
     const p = (await pending()).find((x: { status: string }) => x.status === 'pending');
     expect(p, 'no pending proposal').toBeTruthy();
     const before = new Set(await mandates());
-    const res = await as('POST', `/api/proposals/${p.id}/resolve`, bernd.apiKey, { action: 'commit', domain: bernd.user.id });
+    const res = await as('POST', `/api/proposals/${p.id}/resolve`, bernd.apiKey, { action: 'commit', domain: bernd.user.id, proposalContentHash: await fingerprintAt(AS_URL, bernd.apiKey, p.id) });
     expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
     let created: string[] = [];
     for (let i = 0; i < 50 && !created.length; i++) {
@@ -184,7 +185,7 @@ describe.skipIf(!available)('(b) the limit fills up after the proposal: the fact
     const att = await sp.submitMandate(who.apiKey, {
       profile_id: CUSTOMERS, profile_hash: profileHashFor(CUSTOMERS, PROFILES_DIR), group_id: teamId, bounds, bounds_hash: boundsHash, scope_hash: contextHash,
       domain: who.user.id, did: who.user.did, commitment_mode: mode,
-      gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ contact_type: contactType, write_count_daily: limit }),
+      gate_content_hashes: hashGateContent(gate),
     });
     if (who === bernd) await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context }, CUSTOMERS, gate);
     return att.authorization_id;
@@ -234,7 +235,7 @@ describe.skipIf(!available)('(b) the limit fills up after the proposal: the fact
     expect(sum.body.cumulative_usage).toContainEqual({ field: 'write_daily_max', action_type: 'write', kind: 'cumulative_count', window: 'daily', used: 2, limit: 2 });
 
     // Bernd approves; the gateway asks for the ticket and the server refuses it.
-    const r = await as('POST', `/api/proposals/${proposalId}/resolve`, bernd.apiKey, { action: 'commit', domain: bernd.user.id });
+    const r = await as('POST', `/api/proposals/${proposalId}/resolve`, bernd.apiKey, { action: 'commit', domain: bernd.user.id, proposalContentHash: await fingerprintAt(AS_URL, bernd.apiKey, proposalId) });
     expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
     let proposal: Record<string, any> = {};
     for (let i = 0; i < 40; i++) {

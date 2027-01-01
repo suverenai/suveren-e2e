@@ -25,7 +25,6 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
@@ -94,11 +93,6 @@ afterAll(async () => {
 describe('Authorization Bounds — Attestation', () => {
   it('submits a v0.4 attestation with tight authorization bounds', async () => {
     const gateContentHashes = hashGateContent(GATE_CONTENT);
-    const executionContextHash = hashExecutionContext({
-      action_type: CONTEXT.action_type,
-      amount: TIGHT_BOUNDS.amount_max,
-      currency: CONTEXT.currency,
-    });
     const contextHash = computeScopeHash(CONTEXT, CONTEXT_KEY_ORDER);
 
     const result = await sp.submitMandate(agentApiKey, {
@@ -112,7 +106,6 @@ describe('Authorization Bounds — Attestation', () => {
       did: agentDid,
       commitment_mode: 'automatic',
       gate_content_hashes: gateContentHashes,
-      execution_context_hash: executionContextHash,
     });
 
     // The receipt route keys on the per-ceremony authorizationId, not on a

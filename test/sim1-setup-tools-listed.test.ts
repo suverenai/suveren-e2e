@@ -37,7 +37,7 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient, registerGatewaySecret } from '../src/helpers/gateway-client.js';
 import { newSecret, startControlPlane, startMcpServer, type StackOptions } from '../src/helpers/gateway-stack.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -113,7 +113,7 @@ async function grantSetupMandate(): Promise<void> {
     profile_id: SALES_ID, profile_hash: profileHashFor(SALES_ID, PROFILES_DIR), group_id: groupId,
     bounds: SALES_SETUP_BOUNDS, bounds_hash: boundsHash, scope_hash: contextHash,
     domain: 'owner', did, commitment_mode: 'automatic',
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ profile_id: SALES_ID }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await gw.pushGateContent(
     { authorizationId: att.authorization_id, boundsHash, contextHash, context: SALES_CONTEXT },

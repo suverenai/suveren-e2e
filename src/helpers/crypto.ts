@@ -22,8 +22,8 @@ export function hashGateContent(content: { intent: string }): Record<string, str
  * NOT the v0.8 `execution_context_hash`: that is the hash of the PROFILE's
  * executionContextSchema (computeExecutionContextHash below), and a v0.8
  * Authority Server refuses anything else (MALFORMED_MANDATE). A 0.7 mandate
- * request signs the value as sent, so the suite's 0.7 requests still use
- * this; a 0.8 request uses computeExecutionContextHash.
+ * request signs the value as sent, so the tests about v0.7 may send this one;
+ * everything else sends computeExecutionContextHash (SPClient's default).
  */
 export function hashExecutionContext(ctx: Record<string, unknown>): string {
   const sorted = Object.keys(ctx)

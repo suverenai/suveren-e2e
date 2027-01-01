@@ -25,7 +25,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import {
   ControlPlaneClient, MANIFESTS_DIR, PROFILES_DIR, newSecret, startControlPlane, startMcpServer, type StackOptions,
@@ -33,6 +33,7 @@ import {
 import { openFirstApprovalInPanel } from '../src/helpers/gateway-ui.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { settleAfterSignIn } from '../src/helpers/gateway-ui';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(19810);
 const CP_PORT = e2ePort(19811);
@@ -113,7 +114,7 @@ async function grant(mode: 'automatic' | 'review', bounds: Record<string, string
     profile_id: PROFILE_ID, profile_hash: profileHashFor(PROFILE_ID, PROFILES_DIR), group_id: groupId,
     bounds: full, bounds_hash: boundsHash, scope_hash: scopeHash,
     domain: 'owner', did: user.user.did, commitment_mode: mode,
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ intent }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await mcpInternal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash: scopeHash, context: SCOPE }, PROFILE_ID, gate);
 }
@@ -212,7 +213,7 @@ describe.skipIf(!available)('AU3 for the CRM: the approval card shows the contac
   it('approved anyway: the CRM refuses the outdated revision and nothing is archived', async () => {
     const r = await fetch(`${AS_URL}/api/proposals/${proposalId}/resolve`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': user.apiKey },
-      body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+      body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, proposalId) }),
     });
     expect(r.ok).toBe(true);
 

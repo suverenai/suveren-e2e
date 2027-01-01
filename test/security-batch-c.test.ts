@@ -5,7 +5,7 @@
  *  - C0  an action type no bound governs (a delete under `calendar@0.6`) is refused for every caller;
  *  - C2  a ticket request naming another profile id than the mandate is refused;
  *  - C4  /api/tickets/:id answers an unrelated account as it answers an unknown id;
- *  - C8  a negative or non-numeric amount is refused on a v0.7 mandate.
+ *  - C8  a negative or non-numeric amount is refused, on a v0.8 and on a v0.7 mandate.
  *
  * C1, C3, C5, C6, C7 and C10 need a team, device keys or a changing published file; they are covered through the
  * real route handlers and Postgres in suveren-authority-server (`security-batch-c*.test.ts`). They are NOT covered here.
@@ -16,6 +16,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { hashGateContent, computeScopeHash } from '../src/helpers/crypto.js';
+import { GATEWAY_SUPPORTED_VERSIONS, V07_ONLY, mandateVersionOf } from '../src/helpers/hap-version.js';
 import { PROFILE_V07, profileHashFor, executionContextHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -109,8 +110,13 @@ describe('C4 — /api/tickets/:id is scoped', () => {
 });
 
 describe('C8 — a negative or non-numeric amount is refused', () => {
-  it('C8: -5 and "abc" are refused with MALFORMED_TICKET_REQUEST; 10 gets a ticket', async () => {
-    const att = await sp.submitMandate(aliceKey, mandateBody(CHARGE, CHARGE_BOUNDS, ['currency', 'action_type'], { currency: 'USD', action_type: 'charge' }));
+  // The gap C8 closed was on v0.7 mandates, which the Authority Server still exercises; v0.8 has the rule in the protocol (RI-only-what-a-bound-reads).
+  it.each(['0.8', '0.7'])('C8: under a v%s mandate -5 and "abc" are refused with MALFORMED_TICKET_REQUEST; 10 gets a ticket', async (version) => {
+    const att = await sp.submitMandate(aliceKey, {
+      ...mandateBody(CHARGE, CHARGE_BOUNDS, ['currency', 'action_type'], { currency: 'USD', action_type: 'charge' }),
+      supported_versions: version === '0.8' ? GATEWAY_SUPPORTED_VERSIONS : V07_ONLY,
+    });
+    expect(mandateVersionOf(att.blob)).toBe(version);
     const ask = (amount: unknown) => sp.postTicket(aliceKey, {
       authorizationId: att.authorization_id, profileId: CHARGE, action: 'charge', actionType: 'charge',
       executionContext: { amount, currency: 'USD', action_type: 'charge' },

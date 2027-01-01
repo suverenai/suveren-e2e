@@ -15,7 +15,8 @@
  * `main`.
  */
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { computeProfileHash, computeExecutionContextHash } from './crypto.js';
 
 /** The newest (v0.7-wire) version of each profile, as of hap-profiles
@@ -42,6 +43,10 @@ export const PROFILE_0520 = {
   publish: 'github.com/humanagencyprotocol/hap-profiles/publish@0.10',
   email: 'github.com/humanagencyprotocol/hap-profiles/email@0.12',
 } as const;
+
+/** The hap-profiles checkout the suites' servers read: HAP_E2E_PROFILES_DIR, else the sibling folder. */
+export const localProfilesDir = (): string =>
+  process.env.HAP_E2E_PROFILES_DIR ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'hap-profiles');
 
 interface ProfilesIndex {
   profiles: Record<string, string>;

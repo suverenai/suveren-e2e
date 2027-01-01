@@ -7,7 +7,7 @@
  * 3. User reviews and commits/rejects in browser
  * 4. Revocation blocks further activity
  */
-import { test, expect, ensureUsersRegistered, ALICE, signInToGateway, handleOnboarding, createAuthorization, activateIntegration, spApiAttest, SP_URL, GW_URL , ensureProfileEnabledForActiveGroups, latestProfileId, openApprovalCard,
+import { test, expect, ensureUsersRegistered, ALICE, signInToGateway, handleOnboarding, createAuthorization, activateIntegration, spApiAttest, spApiPropose, SP_URL, GW_URL , ensureProfileEnabledForActiveGroups, latestProfileId, openApprovalCard,
   selectQueueView,
 } from './fixtures';
 
@@ -18,6 +18,7 @@ test.describe.serial('Journey 5: Agent Flow', () => {
   let apiKey: string;
   let userDid: string;
   let authorizationId: string;
+  let reviewMandate: Record<string, unknown>;
   let proposalId: string;
   let reviewDomain: string;
 
@@ -77,7 +78,6 @@ test.describe.serial('Journey 5: Agent Flow', () => {
       bounds: { profile: CUSTOMERS_PROFILE, read_access: 'unlimited', export_access: 'none', write_daily_max: 5, delete_daily_max: 2, setup_daily_max: 0 },
       scope_hash: 'sha256:' + '0'.repeat(64),
       gate_content_hashes: { intent: 'sha256:' + 'a'.repeat(64) },
-      execution_context_hash: 'sha256:' + 'd'.repeat(64),
       defer_commitment: true,
     });
     expect(data.status).toBe('active');
@@ -85,24 +85,21 @@ test.describe.serial('Journey 5: Agent Flow', () => {
     expect(data.deferred_commitment_domains).toContain(reviewDomain);
     // Proposals/revoke/receipts key on the per-ceremony authorization id.
     authorizationId = data.authorization_id as string;
+    reviewMandate = data;
   });
 
   test('5.4 Create proposal (simulating agent tool call)', async ({ request }) => {
-    const res = await request.post(`${SP_URL}/api/proposals`, {
-      headers: { 'x-api-key': apiKey },
-      data: {
-        authorization_id: authorizationId,
-        profile_id: CUSTOMERS_PROFILE,
-        pending_domains: [reviewDomain],
-        tool: 'crm__create_contact',
-        tool_args: { name: 'Jane Smith', email: 'jane@example.com', type: 'customer' },
-        execution_context: { contact_type: 'customer' },
-      },
+    const proposal = await spApiPropose(request, apiKey, {
+      mandate: reviewMandate,
+      profileId: CUSTOMERS_PROFILE,
+      pendingDomains: [reviewDomain],
+      tool: 'crm__create_contact',
+      actionType: 'write',
+      args: { name: 'Jane Smith', email: 'jane@example.com', type: 'customer' },
+      executionContext: {},
     });
-    expect(res.ok()).toBe(true);
-    const data = await res.json();
-    expect(data.proposal.status).toBe('pending');
-    proposalId = data.proposal.id;
+    expect(proposal.status).toBe('pending');
+    proposalId = proposal.id;
   });
 
   test('5.5 Review proposal is approvable in the gateway', async ({ page, request }) => {

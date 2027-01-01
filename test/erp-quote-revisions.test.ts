@@ -31,10 +31,11 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const SP_PORT = e2ePort(17365);
 const GW_PORT = e2ePort(17395);
@@ -120,7 +121,7 @@ async function commitProposal(proposalId: string): Promise<void> {
   const res = await fetch(`${SP_URL}/api/proposals/${proposalId}/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
-    body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+    body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(SP_URL, apiKey, proposalId) }),
   });
   expect(res.ok).toBe(true);
 }
@@ -167,7 +168,6 @@ describe.skipIf(!available)('ERP quote revisions: an approval binds one exact ve
       bounds: boundsA, bounds_hash: boundsHashA, scope_hash: contextHashA,
       domain: 'owner', did: userDid, commitment_mode: 'automatic',
       gate_content_hashes: hashGateContent(gateContentA),
-      execution_context_hash: hashExecutionContext({ quote_count_daily: boundsA.quote_daily_max }),
     });
     await gw.pushGateContent(
       { authorizationId: attA.authorization_id, boundsHash: boundsHashA, contextHash: contextHashA, context: CONTEXT },
@@ -188,7 +188,6 @@ describe.skipIf(!available)('ERP quote revisions: an approval binds one exact ve
       bounds: boundsB, bounds_hash: boundsHashB, scope_hash: contextHashB,
       domain: 'owner', did: userDid, commitment_mode: 'review',
       gate_content_hashes: hashGateContent(gateContentB),
-      execution_context_hash: hashExecutionContext({ send_count_daily: boundsB.send_daily_max }),
     });
     await gw.pushGateContent(
       { authorizationId: attB.authorization_id, boundsHash: boundsHashB, contextHash: contextHashB, context: CONTEXT },

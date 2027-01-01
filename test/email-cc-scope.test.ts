@@ -34,7 +34,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
@@ -76,7 +76,7 @@ async function grant(scope: Record<string, string>, intent: string, v: Version =
   const att = await sp.submitMandate(owner.apiKey, {
     profile_id: v.profile, profile_hash: profileHashFor(v.profile, PROFILES_DIR), group_id: groupId, bounds: b, bounds_hash: boundsHash, scope_hash: contextHash,
     domain: 'owner', did: owner.user.did, commitment_mode: 'automatic',
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: v.profile }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await mcp.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: scope }, v.profile, gate);
   await new Promise((r) => setTimeout(r, 800));

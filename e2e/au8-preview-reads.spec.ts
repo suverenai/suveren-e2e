@@ -39,7 +39,7 @@ import {
   openApprovalCard,
   selectQueueView,
 } from './fixtures';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SCREENSHOT_DIR = join(__dirname, '..', 'test-results', 'au8');
@@ -131,7 +131,6 @@ test.describe.serial('AU8: several reads per preview (real stack)', () => {
       profile_id: SALES_PROFILE, domain: 'owner', did: userDid,
       bounds: autoBounds, bounds_hash: computeBoundsHash(autoBounds, BOUNDS_KEY_ORDER), scope_hash: computeScopeHash(SCOPE, ['currency']),
       gate_content_hashes: hashGateContent({ intent: autoIntent }),
-      execution_context_hash: hashExecutionContext({ value: 385, discount_pct: 0, quote_count_daily: 0, send_count_daily: 0 }),
       // No defer_commitment -> automatic (spApiAttest's own default).
     });
     expect(autoAtt.status).toBe('active');
@@ -154,7 +153,6 @@ test.describe.serial('AU8: several reads per preview (real stack)', () => {
       profile_id: SALES_PROFILE, domain: 'owner', did: userDid,
       bounds: reviewBounds, bounds_hash: computeBoundsHash(reviewBounds, BOUNDS_KEY_ORDER), scope_hash: computeScopeHash(SCOPE, ['currency']),
       gate_content_hashes: hashGateContent({ intent: REVIEW_INTENT }),
-      execution_context_hash: hashExecutionContext({ value: 385, discount_pct: 0, quote_count_daily: 0, send_count_daily: 0 }),
       defer_commitment: true,
     });
     expect(reviewAtt.status).toBe('active');

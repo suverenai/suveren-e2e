@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -88,10 +88,6 @@ afterAll(async () => {
 describe('Setup', () => {
   it('submits an automatic-mode publish attestation', async () => {
     const gateContentHashes = hashGateContent(GATE_CONTENT);
-    const executionContextHash = hashExecutionContext({
-      allowed_platforms: 'linkedin', content_type: 'text', audience: 'public',
-      post_count_daily: BOUNDS.post_daily_max, post_count_monthly: BOUNDS.post_monthly_max,
-    });
     boundsHash = computeBoundsHash(BOUNDS, BOUNDS_KEY_ORDER);
     contextHash = computeScopeHash(CONTEXT, CONTEXT_KEY_ORDER);
 
@@ -106,7 +102,6 @@ describe('Setup', () => {
       did: user.did,
       commitment_mode: 'automatic',
       gate_content_hashes: gateContentHashes,
-      execution_context_hash: executionContextHash,
     });
     authorizationId = result.authorization_id;
     expect(authorizationId).toBeTruthy();

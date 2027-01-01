@@ -32,10 +32,11 @@ import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { ControlPlaneClient, PROFILES_DIR, newSecret, startControlPlane, startMcpServer, textOf, type StackOptions } from '../src/helpers/gateway-stack.js';
-import { computeBoundsHash, computeScopeHash, hashGateContent, hashExecutionContext } from '../src/helpers/crypto.js';
+import { computeBoundsHash, computeScopeHash, hashGateContent } from '../src/helpers/crypto.js';
 import { profileHashFor } from '../src/helpers/profiles.js';
 import { addMailConnector } from '../src/helpers/mail-connector.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(18880);
 const CP_PORT = e2ePort(18881);
@@ -123,7 +124,7 @@ const proposalIdOf = (text: string) => text.match(/Proposal ID: ([a-f0-9-]+)/)?.
 /** The person approves in the Authority Server; returns once the gateway holds the new mandate. */
 async function approveMandate(proposalId: string): Promise<string> {
   const before = new Set(Object.keys(await gatewayMandates()));
-  const res = await as('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner' });
+  const res = await as('POST', `/api/proposals/${proposalId}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, owner.apiKey, proposalId) });
   expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
   const until = Date.now() + 30_000;
   while (Date.now() < until) {
@@ -170,7 +171,7 @@ describe.skipIf(!available)('an app that never re-lists tools reaches every tool
     const att = await sp.submitMandate(owner.apiKey, {
       profile_id: DELEGATION, profile_hash: profileHashFor(DELEGATION, PROFILES_DIR), group_id: groupId, bounds,
       bounds_hash: boundsHash, scope_hash: contextHash, domain: 'owner', did: owner.user.did, commitment_mode: 'review',
-      gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ m: 'delegation-0.6' }),
+      gate_content_hashes: hashGateContent(gate),
     });
     await internal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: scope }, DELEGATION, gate);
     await new Promise((r) => setTimeout(r, 1_500));

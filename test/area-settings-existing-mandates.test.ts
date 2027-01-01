@@ -38,7 +38,7 @@ import { SPClient, mintAuthorizationId } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import { ControlPlaneClient, seedOperator } from '../src/helpers/gateway-stack.js';
 import { adminPasskeyEnv, adminPasskeySession } from '../src/helpers/admin-passkey.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -183,7 +183,6 @@ async function grant(s: Stack, label: string): Promise<string> {
     did: s.owner.did,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent(gateContent),
-    execution_context_hash: hashExecutionContext({ profile: PROFILE_ID, domain: 'owner' }),
   });
   await s.gw.pushGateContent({ authorizationId: m.authorization_id, boundsHash, contextHash, context: {} }, PROFILE_ID, gateContent);
   return m.authorization_id;

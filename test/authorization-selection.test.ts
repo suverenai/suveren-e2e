@@ -40,7 +40,6 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
@@ -130,7 +129,6 @@ async function bootScenario(spPort: number, gwPort: number, grants: Grant[]): Pr
   await gw.configure({ sessionCookie: `selection-e2e-${spPort}`, apiKey });
 
   const boundsHash = computeBoundsHash(BOUNDS, BOUNDS_KEY_ORDER);
-  const executionContextHash = hashExecutionContext({ contact_type: 'customer', write_count_daily: BOUNDS.write_daily_max });
 
   for (const grant of grants) {
     const context = { contact_type: grant.contactType };
@@ -148,7 +146,6 @@ async function bootScenario(spPort: number, gwPort: number, grants: Grant[]): Pr
       did,
       commitment_mode: grant.mode,
       gate_content_hashes: hashGateContent(gateContent),
-      execution_context_hash: executionContextHash,
     });
 
     await gw.pushGateContent(

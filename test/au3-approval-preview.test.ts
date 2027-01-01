@@ -32,7 +32,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import {
   ControlPlaneClient, MANIFESTS_DIR, PROFILES_DIR, newSecret, startControlPlane, startMcpServer, type StackOptions,
@@ -43,6 +43,7 @@ import { gwUiFile } from '../src/helpers/gw-ui-file.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
 import { settleAfterSignIn } from '../src/helpers/gateway-ui';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(19800);
 const CP_PORT = e2ePort(19801);
@@ -156,7 +157,7 @@ async function grant(bounds: Record<string, string | number>, mode: 'automatic' 
     profile_id: PROFILE_ID, profile_hash: profileHashFor(PROFILE_ID, PROFILES_DIR), group_id: groupId,
     bounds: full, bounds_hash: boundsHash, scope_hash: contextHash,
     domain: 'owner', did: user.user.did, commitment_mode: mode,
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ intent }),
+    gate_content_hashes: hashGateContent(gate),
   });
   await mcpInternal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: CONTEXT }, PROFILE_ID, gate);
 }
@@ -287,7 +288,7 @@ describe.skipIf(!available)('AU3/AU4: the approval preview is read from the syst
   it('approved anyway: the ERP refuses the stale revision, nothing is sent, and the outcome says so', async () => {
     const r = await fetch(`${AS_URL}/api/proposals/${proposalId}/resolve`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': user.apiKey },
-      body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+      body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, proposalId) }),
     });
     expect(r.ok).toBe(true);
 

@@ -51,7 +51,6 @@ async function reviewMandate(request: APIRequestContext, apiKey: string, did: st
     profile_id: CUSTOMERS_PROFILE, domain: 'owner', did,
     bounds: BOUNDS, bounds_hash: boundsHash, scope_hash: scopeHash,
     gate_content_hashes: hashGateContent({ intent }),
-    execution_context_hash: 'sha256:' + 'e'.repeat(64),
     commitment_mode: 'review', title: 'Customer review',
   });
   expect(att.status).toBe('active');

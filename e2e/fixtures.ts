@@ -15,7 +15,11 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AS_DIR, resolveNextBin } from '../src/helpers/as-dir';
 import { localProfilesForAs } from '../src/helpers/local-profiles';
-import { profileHashFor } from '../src/helpers/profiles';
+import { profileHashFor, executionContextHashFor } from '../src/helpers/profiles';
+import { GATEWAY_SUPPORTED_VERSIONS } from '../src/helpers/hap-version';
+import { assertMappedVersion } from '../src/helpers/version-guard';
+import { payloadOf } from '../src/helpers/version-leg';
+import { encryptProposalContent } from '@humanagencyp/hap-core';
 import { assertPortFree, stopGroup, stopTracked, trackProcess, untrack } from '../src/helpers/process-registry';
 import { typeTitle } from '../src/helpers/give-page';
 import { e2ePort, worldDbName, PORT_OFFSET } from '../src/helpers/ports.js';
@@ -915,7 +919,12 @@ export async function spApiAttest(
   if (body.profile_hash === undefined && typeof body.profile_id === 'string') {
     body.profile_hash = profileHashFor(body.profile_id, PROFILES_DIR);
   }
-  if (body.supported_versions === undefined) body.supported_versions = ['0.7'];
+  // v0.8, as a released gateway asks for it (src/helpers/hap-version.ts). An older gateway's v0.7 mandate is
+  // asked for by name: supported_versions: V07_ONLY.
+  if (body.supported_versions === undefined) body.supported_versions = GATEWAY_SUPPORTED_VERSIONS;
+  if (body.execution_context_hash === undefined && typeof body.profile_id === 'string') {
+    body.execution_context_hash = executionContextHashFor(body.profile_id, PROFILES_DIR);
+  }
   const res = await request.post(`${SP_URL}/api/as/mandate`, {
     headers: { 'x-api-key': apiKey },
     data: body,
@@ -924,7 +933,47 @@ export async function spApiAttest(
     const body = await res.json().catch(() => ({}));
     throw new Error(`Attest failed: ${res.status()} ${JSON.stringify(body)}`);
   }
-  return res.json();
+  const given = await res.json() as Record<string, unknown>;
+  if (given.blob) assertMappedVersion(base.info().file, given.blob);
+  return given;
+}
+
+/**
+ * File a proposal under a v0.8 mandate as the owner's gateway would (content/0.8/protocol.md, *Proposals*, rules 2 and 5): sealed
+ * to the owner and every signed approver, with a fingerprint, never in the clear. A person is a reader once their gateway has
+ * published their reader key, which happens when they sign in there; until then they are listed as `unreadable`.
+ */
+export async function spApiPropose(
+  request: APIRequestContext,
+  apiKey: string,
+  p: {
+    mandate: Record<string, unknown>; approverIds?: string[]; profileId: string; tool: string; actionType: string;
+    args: Record<string, unknown>; executionContext: Record<string, unknown>; pendingDomains?: string[];
+  },
+): Promise<{ id: string; status: string; proposalContentHash: string }> {
+  const signed = payloadOf(p.mandate.blob);
+  const readers: Array<{ did: string; publicKey: Uint8Array }> = [];
+  const unreadable: string[] = [];
+  for (const did of new Set([signed.mandate_owners[0].did, ...(signed.above_cap_approvers ?? [])])) {
+    const res = await request.get(`${SP_URL}/api/users/${encodeURIComponent(did)}/pubkey`, { headers: { 'x-api-key': apiKey } });
+    if (res.ok()) readers.push({ did, publicKey: new Uint8Array(Buffer.from((await res.json() as { pubkey: string }).pubkey, 'base64')) });
+    else if (res.status() === 404) unreadable.push(did);
+    else throw new Error(`reader key of ${did}: ${res.status()}`);
+  }
+  const sealed = await encryptProposalContent(p.args, readers, { unreadable });
+  const res = await request.post(`${SP_URL}/api/proposals`, {
+    headers: { 'x-api-key': apiKey },
+    data: {
+      authorization_id: p.mandate.authorization_id, mandateId: signed.mandate_id, boundsHash: signed.bounds_hash, profile_id: p.profileId,
+      tool: p.tool, action: p.tool, actionType: p.actionType, execution_context: p.executionContext, executionContext: p.executionContext,
+      content: sealed.content, proposalContentHash: sealed.proposalContentHash,
+      ...(p.pendingDomains ? { pending_domains: p.pendingDomains } : {}),
+      ...(p.approverIds ? { pending_approvers: p.approverIds } : {}),
+    },
+  });
+  if (!res.ok()) throw new Error(`Propose failed: ${res.status()} ${await res.text()}`);
+  const { proposal } = await res.json() as { proposal: { id: string; status: string } };
+  return { ...proposal, proposalContentHash: sealed.proposalContentHash };
 }
 
 export async function spApiReceipt(

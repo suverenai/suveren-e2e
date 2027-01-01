@@ -35,7 +35,7 @@ async function mandate(request: APIRequestContext, apiKey: string, did: string, 
   const att = await spApiAttest(request, apiKey, {
     profile_id: PROFILE, domain: 'owner', did, bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
     gate_content_hashes: hashGateContent({ intent }),
-    execution_context_hash: 'sha256:' + 'e'.repeat(64), commitment_mode: opts.mode, title: `Outcome ${opts.scope}`,
+    commitment_mode: opts.mode, title: `Outcome ${opts.scope}`,
   });
   expect(att.status).toBe('active');
   if (opts.push) {

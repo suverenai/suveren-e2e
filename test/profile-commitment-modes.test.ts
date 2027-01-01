@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash, computeProfileHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash, computeProfileHash, computeExecutionContextHash } from '../src/helpers/crypto.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
 import { localProfilesForAs, profilesDirWithFixtures } from '../src/helpers/local-profiles.js';
@@ -64,13 +64,12 @@ function attest(profileId: string, commitment_mode: string, profileDoc?: Record<
   return sp.submitMandateRaw(apiKey, {
     authorization_id: `authz_${randomUUID()}`,
     profile_id: profileId,
-    ...(profileDoc ? { profile_hash: computeProfileHash({ ...profileDoc, id: profileId }) } : {}),
+    ...(profileDoc ? { profile_hash: computeProfileHash({ ...profileDoc, id: profileId }), execution_context_hash: computeExecutionContextHash(profileDoc) } : {}),
     group_id: groupId, bounds,
     bounds_hash: computeBoundsHash(bounds, BOUNDS_KEY_ORDER),
     scope_hash: computeScopeHash({}, []),
     domain: 'owner', did, commitment_mode,
     gate_content_hashes: hashGateContent(GATE_CONTENT),
-    execution_context_hash: hashExecutionContext({ profile: profileId, commitment_mode }),
   });
 }
 

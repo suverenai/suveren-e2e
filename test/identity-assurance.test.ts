@@ -13,7 +13,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { seedOperator } from '../src/helpers/gateway-stack.js';
 import { SPClient } from '../src/helpers/sp-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import {
   decodeMandateBlob, encodeMandateBlob, deriveIdentityLine, verifyMandateSignature, encodeDidKey,
 } from '@humanagencyp/hap-core';
@@ -67,10 +67,6 @@ function attest(extra: Record<string, unknown> = {}) {
     did: agent.did,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent(GATE),
-    execution_context_hash: hashExecutionContext({
-      allowed_platforms: 'linkedin', content_type: 'text', audience: 'public',
-      post_count_daily: 10, post_count_monthly: 50,
-    }),
     ...extra,
   } as Parameters<typeof sp.submitMandate>[1]);
 }

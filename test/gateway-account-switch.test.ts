@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager';
 import { newSecret, startControlPlane } from '../src/helpers/gateway-stack';
 import { SPClient } from '../src/helpers/sp-client';
-import { computeBoundsHash, hashGateContent, hashExecutionContext } from '../src/helpers/crypto';
+import { computeBoundsHash, hashGateContent } from '../src/helpers/crypto';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -114,7 +114,6 @@ beforeAll(async () => {
     bounds_hash: boundsHash,
     scope_hash: contextHash,
     gate_content_hashes: hashGateContent({ intent }),
-    execution_context_hash: hashExecutionContext({ profile: PROFILE, domain: 'owner' }),
     commitment_mode: 'automatic',
   });
   authorizationId = att.authorization_id;

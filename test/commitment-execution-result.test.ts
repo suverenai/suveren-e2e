@@ -39,12 +39,12 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const PROFILES_DIR = join(ROOT, 'hap-profiles');
@@ -97,7 +97,7 @@ async function commitProposal(proposalId: string): Promise<void> {
   const res = await fetch(`${SP_URL}/api/proposals/${proposalId}/resolve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey },
-    body: JSON.stringify({ action: 'commit', domain: 'owner' }),
+    body: JSON.stringify({ action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(SP_URL, apiKey, proposalId) }),
   });
   expect(res.ok).toBe(true);
 }
@@ -150,7 +150,6 @@ describe.skipIf(!available)('Commitment execution result retention (review mode,
       bounds_hash: boundsHash,
       scope_hash: contextHash,
       gate_content_hashes: hashGateContent(gateContent),
-      execution_context_hash: hashExecutionContext({ profile: PROFILE_ID, domain: 'owner' }),
       commitment_mode: 'review',
     });
     await gw.pushGateContent(

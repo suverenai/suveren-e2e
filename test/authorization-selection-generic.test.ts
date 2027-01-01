@@ -36,7 +36,6 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
@@ -113,7 +112,6 @@ beforeAll(async () => {
 
   const boundsHash = computeBoundsHash(BOUNDS, BOUNDS_KEY_ORDER);
   const contextHash = computeScopeHash({}, []); // records has no context schema
-  const executionContextHash = hashExecutionContext({ profile: PROFILE_ID, domain: 'owner' });
 
   // Two grants under records@0.4. No scope → neither can be "more specific".
   // Submitted automatic-first so that today's first-pass-wins deterministically
@@ -136,7 +134,6 @@ beforeAll(async () => {
       did,
       commitment_mode: g.mode,
       gate_content_hashes: hashGateContent({ intent: g.intent }),
-      execution_context_hash: executionContextHash,
     });
     await gw.pushGateContent(
       { authorizationId: att.authorization_id, boundsHash, contextHash, context: {} },

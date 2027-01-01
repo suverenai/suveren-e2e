@@ -32,7 +32,6 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
 } from '../src/helpers/crypto.js';
@@ -116,7 +115,6 @@ async function boot(spPort: number, gwPort: number, readAccess: 'unlimited' | 'n
     did: user.user.did,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent(gateContent),
-    execution_context_hash: hashExecutionContext({ profile: PROFILE_ID, domain: 'owner' }),
   });
   await gw.pushGateContent(
     { authorizationId: att.authorization_id, boundsHash, contextHash, context: {} },

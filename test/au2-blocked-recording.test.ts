@@ -34,10 +34,9 @@ import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
 import {
   hashGateContent,
-  hashExecutionContext,
   computeBoundsHash,
   computeScopeHash,
-  computeProfileHash,
+  computeProfileHash, computeExecutionContextHash,
 } from '../src/helpers/crypto.js';
 import { e2ePort } from '../src/helpers/ports.js';
 import { PROFILES_DIR } from '../src/helpers/gateway-stack.js';
@@ -200,6 +199,7 @@ beforeAll(async () => {
   const mandate = await sp.submitMandate(apiKey, {
     profile_id: profileId,
     profile_hash: computeProfileHash({ ...testProfile(profileId), id: profileId }),
+    execution_context_hash: computeExecutionContextHash(testProfile(profileId)),
     group_id: groupId,
     bounds,
     bounds_hash: boundsHash,
@@ -208,7 +208,6 @@ beforeAll(async () => {
     did,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent(GATE_CONTENT),
-    execution_context_hash: hashExecutionContext({ profile: profileId, domain: 'owner' }),
   });
   authorizationId = mandate.authorization_id;
   await gw.pushGateContent({ authorizationId, boundsHash, contextHash: scopeHash, context: {} }, profileId, GATE_CONTENT);

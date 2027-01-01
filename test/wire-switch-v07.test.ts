@@ -33,7 +33,7 @@ import {
   ROOT, PROFILES_DIR as LOCAL_PROFILES_DIR, RECORDS_DIST, RECORDS_INTEGRATION, grantRecordsMandate,
 } from '../src/helpers/gateway-stack.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
-import { computeBoundsHash, computeScopeHash, computeProfileHash, hashGateContent, hashExecutionContext } from '../src/helpers/crypto.js';
+import { computeBoundsHash, computeScopeHash, computeProfileHash, hashGateContent, computeExecutionContextHash } from '../src/helpers/crypto.js';
 // Gateway-internal: the same ReceiptArchive class and hex->did:key helper the
 // real gateway process uses — reading the SAME on-disk file a real tool call
 // just wrote, from this test process, is exactly how an operator's own
@@ -97,7 +97,6 @@ describe('A pre-0.7 mandate request is refused with VERSION_UNSUPPORTED', () => 
       did: user.user.did,
       commitment_mode: 'automatic',
       gate_content_hashes: hashGateContent({ intent: 'pre-0.7 gateway e2e' }),
-      execution_context_hash: hashExecutionContext({ profile, domain: 'owner' }),
     });
     expect(r.status).toBe(426);
     expect(r.body.errors as unknown).toBeTruthy();
@@ -135,7 +134,6 @@ describe('A revoked authorization cannot be renewed', () => {
       did: user.user.did,
       commitment_mode: 'automatic' as const,
       gate_content_hashes: hashGateContent({ intent: 'revoke-then-renew e2e' }),
-      execution_context_hash: hashExecutionContext({ profile, domain: 'owner' }),
     };
     const att = await sp.submitMandate(user.apiKey, body);
 
@@ -200,7 +198,7 @@ describe('A profile whose appliesTo names an unregistered action type is refused
       did: user.did,
       commitment_mode: 'automatic',
       gate_content_hashes: hashGateContent({ intent: 'E2E: a profile with a bad appliesTo.' }),
-      execution_context_hash: hashExecutionContext({ profile: profileId }),
+      execution_context_hash: computeExecutionContextHash(badProfile),
     };
   }
 

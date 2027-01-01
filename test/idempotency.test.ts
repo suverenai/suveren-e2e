@@ -17,7 +17,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
-import { hashGateContent, hashExecutionContext, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 
 const PROFILES_DIR = `${process.cwd()}/../hap-profiles`;
@@ -58,7 +58,6 @@ beforeAll(async () => {
     did,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent({ intent: 'Idempotency replay test.' }),
-    execution_context_hash: hashExecutionContext({ action_type: 'charge', amount: 30, currency: 'USD' }),
   });
   authorizationId = att.authorization_id;
 }, 60_000);
@@ -244,7 +243,6 @@ describe('M3 seam — real gateway client + real AS + lost response', () => {
       did: user.user.did,
       commitment_mode: 'automatic',
       gate_content_hashes: hashGateContent({ intent: 'Seam test.' }),
-      execution_context_hash: hashExecutionContext({ action_type: 'charge', amount: 40, currency: 'USD' }),
     });
     gwAuthorizationId = att.authorization_id;
   }, 60_000);

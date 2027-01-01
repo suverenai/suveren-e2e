@@ -56,8 +56,8 @@ import { verifyTicketSignature, encodeDidKey } from '@humanagencyp/hap-core';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash, computeProfileHash } from '../src/helpers/crypto.js';
-import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash, computeProfileHash, computeExecutionContextHash } from '../src/helpers/crypto.js';
+import { PROFILE_V07, profileHashFor, executionContextHashFor } from '../src/helpers/profiles.js';
 import {
   ControlPlaneClient, GW_DIR, MANIFESTS_DIR, PROFILES_DIR, RECORDS_DIST, RECORDS_INTEGRATION, RECORDS_PROFILE_ID,
   newSecret, startControlPlane, startMcpServer, textOf, type StackOptions,
@@ -70,6 +70,7 @@ import { e2ePort } from '../src/helpers/ports.js';
 import { asHostNamed } from '../src/helpers/as-host.js';
 import { connectorFile } from '../src/helpers/connector-path.js';
 import { settleAfterSignIn } from '../src/helpers/gateway-ui';
+import { fingerprintAt } from '../src/helpers/proposal-decision.js';
 
 const AS_PORT = e2ePort(19600);
 const CP_PORT = e2ePort(19601);
@@ -220,10 +221,11 @@ async function grant(name: string, mode: 'automatic' | 'review' = 'automatic'): 
   const profileHash = s.id === REPORTING_OLD
     ? computeProfileHash({ ...REPORTING_OLD_DOC, id: REPORTING_OLD })
     : profileHashFor(s.id, PROFILES_DIR);
+  const executionContextHash = s.id === REPORTING_OLD ? computeExecutionContextHash(REPORTING_OLD_DOC) : executionContextHashFor(s.id, PROFILES_DIR);
   const att = await sp.submitMandate(user.apiKey, {
     profile_id: s.id, profile_hash: profileHash, group_id: groupId, bounds, bounds_hash: boundsHash, scope_hash: contextHash,
     domain: 'owner', did: user.user.did, commitment_mode: mode,
-    gate_content_hashes: hashGateContent(gate), execution_context_hash: hashExecutionContext({ name }),
+    gate_content_hashes: hashGateContent(gate), execution_context_hash: executionContextHash,
   });
   await mcpInternal.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: s.ctx }, s.id, gate);
   mandates[name] = { id: att.authorization_id, blob: att.blob, bounds, boundsHash, contextHash, intent: gate.intent, profile: s.id, mode };
@@ -670,7 +672,7 @@ describe.skipIf(!available)('RR7: regular reporting (real AS + gateway + records
     const proposal = pending.find((p) => p.tool === 'mail__send_message' && p.status === 'pending');
     expect(proposal, JSON.stringify(pending)).toBeTruthy();
     await new Promise((res) => setTimeout(res, 1_100)); // a measurable wait between request and decision
-    const resolved = await asApi('POST', `/api/proposals/${proposal.id}/resolve`, { action: 'commit', domain: 'owner' });
+    const resolved = await asApi('POST', `/api/proposals/${proposal.id}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, proposal.id) });
     expect(resolved.status, JSON.stringify(resolved.body)).toBeLessThan(300);
 
     const deadline = Date.now() + 30_000;
@@ -741,7 +743,7 @@ describe.skipIf(!available)('RR7: regular reporting (real AS + gateway + records
       authorization_id: authorizationId, profile_id: s.id, profile_hash: profileHashFor(s.id, PROFILES_DIR), group_id: groupId, bounds,
       bounds_hash: computeBoundsHash(bounds, s.keyOrder), scope_hash: computeScopeHash({}, []),
       domain: 'owner', did: user.user.did, commitment_mode: 'automatic',
-      gate_content_hashes: hashGateContent({ intent: 'too wide' }), execution_context_hash: hashExecutionContext({ m: 367 }),
+      gate_content_hashes: hashGateContent({ intent: 'too wide' }),
     });
     expect(r.status, JSON.stringify(r.body)).toBe(422);
     const err = (r.body.errors as Array<Record<string, unknown>>)[0];
@@ -773,7 +775,7 @@ describe.skipIf(!available)('RR7: regular reporting (real AS + gateway + records
     expect(ok.text).toMatch(/Awaiting commitment/);
     const [p] = await pending();
     expect(p).toMatchObject({ tool: 'setup__create_mandate' });
-    expect((await asApi('POST', `/api/proposals/${p.id}/resolve`, { action: 'reject', domain: 'owner' })).status).toBeLessThan(300);
+    expect((await asApi('POST', `/api/proposals/${p.id}/resolve`, { action: 'reject', domain: 'owner', proposalContentHash: await fingerprintAt(AS_URL, user.apiKey, p.id) })).status).toBeLessThan(300);
     expect(await pending()).toHaveLength(0);
   }, 60_000);
 

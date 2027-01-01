@@ -81,10 +81,11 @@ import {
   SP_URL, GW_URL, GW_MCP_URL, INTERNAL_SECRET,
   latestProfileId,
   signInToGateway, handleOnboarding, activateIntegration,
-  spApiAttest, spApiReceipt, gatewayDataDir,
+  spApiAttest, spApiPropose, spApiReceipt, gatewayDataDir,
   selectQueueView,
 } from './fixtures';
 import { registerAccount } from '../src/helpers/as-image';
+import { fingerprintAt } from '../src/helpers/proposal-decision';
 import { openApprovalById } from '../src/helpers/gateway-ui';
 import type { APIRequestContext } from '@playwright/test';
 import { gatewayHas } from '../src/helpers/gateway-feature.js';
@@ -131,7 +132,7 @@ async function tomEmailMandate(request: APIRequestContext, tom: AsUser, groupId:
     profile_id: EMAIL_ESC_ID, group_id: groupId, domain: tom.id, did: user.did,
     bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
     gate_content_hashes: hashGateContent({ intent }),
-    execution_context_hash: 'sha256:' + 'd'.repeat(64), commitment_mode: 'automatic',
+    commitment_mode: 'automatic',
   });
   if (push) {
     const gw = new GatewayClient(GW_MCP_URL, INTERNAL_SECRET);
@@ -353,6 +354,7 @@ test.describe('Team roles, caps and read limits — gateway (#119)', () => {
     test('one approval from Lisa is enough (approvals defaults to 1); the proposer never counts', async ({ request }) => {
       const res = await request.post(`${SP_URL}/api/proposals/${encodeURIComponent(proposalId)}/approve`, {
         headers: { 'x-api-key': lisa.apiKey },
+        data: { proposalContentHash: await fingerprintAt(SP_URL, lisa.apiKey, proposalId) },
       });
       expect(res.ok()).toBe(true);
       const body = await res.json() as { status: string; approvedCount?: number; requiredApprovals?: number };
@@ -414,8 +416,11 @@ test.describe('Team roles, caps and read limits — gateway (#119)', () => {
       const proposal = (await got.json()).proposal as { status: string; withdrawnBy?: { userId: string } };
       expect(proposal.status).toBe('rejected');
       expect(proposal.withdrawnBy?.userId).toBe(team2.tom.id);
-      const approve = await request.post(`${SP_URL}/api/proposals/${encodeURIComponent(id)}/approve`, { headers: { 'x-api-key': team2.lisa.apiKey } });
+      const approve = await request.post(`${SP_URL}/api/proposals/${encodeURIComponent(id)}/approve`, {
+        headers: { 'x-api-key': team2.lisa.apiKey }, data: { proposalContentHash: await fingerprintAt(SP_URL, team2.lisa.apiKey, id) },
+      });
       expect(approve.ok()).toBe(false);
+      expect(((await approve.json()) as { errors: Array<{ code: string }> }).errors[0].code).toBe('PROPOSAL_ALREADY_DECIDED');
     });
   });
 
@@ -449,7 +454,6 @@ test.describe('Team roles, caps and read limits — gateway (#119)', () => {
         profile_id: EMAIL_ID, group_id: forGroupId, domain: user.id, did: sessionUser.did,
         bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
         gate_content_hashes: hashGateContent({ intent }),
-        execution_context_hash: 'sha256:' + 'd'.repeat(64),
         commitment_mode: 'automatic',
       });
       expect(mandate.authorization_id).toBeTruthy();
@@ -648,24 +652,16 @@ test.describe('Team approval from a row (UI spec §12.2)', () => {
     const mandate = await tomEmailMandate(request, team.tom, team.groupId, 'Row approval test: an email to several recipients, above the team cap.', false);
     expect(mandate.status).toBe('active');
 
-    const created = await request.post(`${SP_URL}/api/proposals`, {
-      headers: { 'x-api-key': team.tom.apiKey },
-      data: {
-        authorization_id: mandate.authorization_id,
-        profile_id: EMAIL_ESC_ID,
-        pending_domains: [team.tom.id],
-        tool: 'mail__send_message',
-        tool_args: { to: ['row-a@example.com', 'row-b@example.com'], subject: 'TR5 Row Approval', body: 'Hello both.' },
-        execution_context: { recipient_count: 2, action_type: 'send' },
-        pending_approvers: [team.lisa.id, team.andreas.id],
-        created_by: team.tom.id,
-      },
-    });
-    expect(created.ok(), await created.text()).toBe(true);
-    const id = ((await created.json()) as { proposal: { id: string } }).proposal.id;
-
+    // Lisa signs in first: a gateway publishes its person's reader key at sign-in, and the proposal is sealed to the keys there are.
     await signInToGateway(page, team.lisa.apiKey);
     await handleOnboarding(page);
+    await expect.poll(async () => (await request.get(`${SP_URL}/api/users/me/pubkey`, { headers: { 'x-api-key': team.lisa.apiKey } })).status(), { timeout: 15_000 }).toBe(200);
+    const { id, proposalContentHash } = await spApiPropose(request, team.tom.apiKey, {
+      mandate, profileId: EMAIL_ESC_ID, pendingDomains: [team.tom.id], tool: 'mail__send_message', actionType: 'send',
+      args: { to: ['row-a@example.com', 'row-b@example.com'], subject: 'TR5 Row Approval', body: 'Hello both.' },
+      executionContext: { recipient_count: 2 }, approverIds: [team.lisa.id, team.andreas.id],
+    });
+
     await page.click('.sidebar-item:has-text("Approvals")');
     await page.waitForURL('**/approvals');
     // A lone item opens by itself (its card); otherwise the list shows its row first.
@@ -698,8 +694,7 @@ test.describe('Team approval from a row (UI spec §12.2)', () => {
     const ticket = await spApiReceipt(request, team.tom.apiKey, {
       authorizationId: mandate.authorization_id, profileId: EMAIL_ESC_ID,
       action: 'mail__send_message', actionType: 'send', proposalId: id,
-      executionContext: { recipient_count: 2, action_type: 'send' },
-      toolArgs: { to: ['row-a@example.com', 'row-b@example.com'], subject: 'TR5 Row Approval', body: 'Hello both.' },
+      executionContext: { recipient_count: 2 }, proposalContentHash,
     });
     expect(ticket.status, JSON.stringify(ticket.body)).toBe(201);
     const ticketId = String((ticket.body.ticket as { id?: string } | undefined)?.id ?? '');

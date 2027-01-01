@@ -139,7 +139,7 @@ test.describe.serial('Files connector: selector and approval card', () => {
     const intent = 'Files connector e2e: save files.';
     const att = await spApiAttest(request, apiKey, {
       profile_id: FILES_PROFILE, domain: 'owner', did, bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
-      gate_content_hashes: hashGateContent({ intent }), execution_context_hash: 'sha256:' + 'd'.repeat(64), commitment_mode: 'automatic',
+      gate_content_hashes: hashGateContent({ intent }), commitment_mode: 'automatic',
     });
     const pushed = await fetch(`${GW_MCP_URL}/internal/gate-content`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': INTERNAL_SECRET },

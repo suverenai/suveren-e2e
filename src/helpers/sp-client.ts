@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { fetchResilient } from './http.js';
 import { AS_IMAGE_MODE, imageRegister } from './as-image.js';
+import { GATEWAY_SUPPORTED_VERSIONS } from './hap-version.js';
+import { executionContextHashFor, localProfilesDir } from './profiles.js';
 
 /** Monotonic counter so auto-defaulted idempotency keys are unique per call. */
 let ticketKeySeq = 0;
@@ -15,8 +17,18 @@ export function mintAuthorizationId(): string {
   return `authz_${randomUUID()}`;
 }
 
+/** What a test did not say itself: the versions a released gateway offers, and the profile's own execution context hash. */
+export function withMandateDefaults(body: Record<string, unknown>): Record<string, unknown> {
+  return {
+    supported_versions: GATEWAY_SUPPORTED_VERSIONS,
+    ...('execution_context_hash' in body || typeof body.profile_id !== 'string'
+      ? {} : { execution_context_hash: executionContextHashFor(body.profile_id, localProfilesDir()) }),
+    ...body,
+  };
+}
+
 /**
- * Thin HTTP client for the Suveren Authority Server's REST API (v0.7).
+ * Thin HTTP client for the Suveren Authority Server's REST API.
  *
  * This is the seam that makes the live suite Suveren-specific. HAP fixes
  * payloads, canonicalisation and refusals but deliberately defines no
@@ -177,10 +189,14 @@ export class SPClient {
     return res.json();
   }
 
-  // ── Mandate (v0.7) ──────────────────────────────────────
+  // ── Mandate ──────────────────────────────────────
 
   /**
-   * POST /api/as/mandate — issue a signed mandate (v0.7).
+   * POST /api/as/mandate — issue a signed mandate.
+   *
+   * Offers the versions a released gateway offers, so the mandate is v0.8 (hap-version.ts). A test about an older
+   * gateway passes `supported_versions: V07_ONLY`. `execution_context_hash` is computed from the profile when
+   * omitted: v0.8 requires the hash of its executionContextSchema (*Mandate Request Schema*).
    *
    * The caller (the ceremony) mints the `authorization_id` (`authz_<uuid>`);
    * when omitted the helper mints one, mirroring the gateway UI. The AS
@@ -195,19 +211,19 @@ export class SPClient {
       /** Renew (extend expiry of) an existing authorization — content must match. */
       renew?: boolean;
       profile_id: string;
-      /** v0.7 requires group_id on every mandate (use personal group for individual flows). */
+      /** group_id is required on every mandate (use personal group for individual flows). */
       profile_hash?: string;
       group_id: string;
-      /** v0.7 bounds */
       bounds?: Record<string, unknown>;
       bounds_hash?: string;
       scope_hash: string;
       domain: string;
       did: string;
-      /** v0.7: 'automatic' (ticket issued at call time) or 'review' (human commits proposal) */
+      /** 'automatic' (ticket issued at call time) or 'review' (human commits proposal) */
       commitment_mode: 'automatic' | 'review' | 'review_above_cap';
       gate_content_hashes: Record<string, string>;
-      execution_context_hash: string;
+      /** Computed from the local profile when omitted. */
+      execution_context_hash?: string;
       supported_versions?: string[];
     },
   ): Promise<{
@@ -221,12 +237,7 @@ export class SPClient {
     required_domains: string[];
     version: number;
   }> {
-    // Add version negotiation if not provided
-    const withDefaults = {
-      supported_versions: ['0.7'],
-      authorization_id: mintAuthorizationId(),
-      ...body,
-    };
+    const withDefaults = withMandateDefaults({ authorization_id: mintAuthorizationId(), ...body });
     const res = await this.request('POST', '/api/as/mandate', withDefaults, apiKey);
     if (!res.ok) {
       const respBody = await res.json().catch(() => ({}));
@@ -244,10 +255,7 @@ export class SPClient {
     apiKey: string,
     body: Record<string, unknown>,
   ): Promise<{ status: number; body: Record<string, unknown> }> {
-    const withDefaults = {
-      supported_versions: ['0.7'],
-      ...body,
-    };
+    const withDefaults = withMandateDefaults(body);
     const res = await this.request('POST', '/api/as/mandate', withDefaults, apiKey);
     const responseBody = await res.json().catch(() => ({})) as Record<string, unknown>;
     return { status: res.status, body: responseBody };

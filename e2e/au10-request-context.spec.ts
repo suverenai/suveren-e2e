@@ -115,7 +115,6 @@ async function mandate(request: APIRequestContext, apiKey: string, did: string, 
     profile_id: opts.profile, domain: 'owner', did,
     bounds: opts.bounds, bounds_hash: boundsHash, scope_hash: scopeHash,
     gate_content_hashes: hashGateContent({ intent: opts.intent }),
-    execution_context_hash: 'sha256:' + 'd'.repeat(64),
     commitment_mode: opts.mode,
   });
   expect(att.status).toBe('active');

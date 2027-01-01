@@ -10,7 +10,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager';
 import { SPClient } from '../src/helpers/sp-client';
 import { GatewayClient } from '../src/helpers/gateway-client';
-import { computeBoundsHash, hashGateContent, hashExecutionContext } from '../src/helpers/crypto';
+import { computeBoundsHash, hashGateContent } from '../src/helpers/crypto';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -121,7 +121,6 @@ describe('Tool Gating', () => {
     const boundsHash = computeBoundsHash(bounds, ['profile', 'read_access', 'export_access', 'write_daily_max', 'delete_daily_max', 'setup_daily_max']);
     const contextHash = computeBoundsHash({}, []);
     const gateHashes = hashGateContent({ intent: 'test' });
-    const ecHash = hashExecutionContext({ profile, domain: 'owner' });
 
     // Attest
     const att = await sp.submitMandate(apiKey, {
@@ -134,7 +133,6 @@ describe('Tool Gating', () => {
       bounds_hash: boundsHash,
       scope_hash: contextHash,
       gate_content_hashes: gateHashes,
-      execution_context_hash: ecHash,
       commitment_mode: 'automatic',
     });
 

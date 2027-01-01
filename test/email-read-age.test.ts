@@ -32,7 +32,7 @@ import { join } from 'node:path';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { GatewayClient } from '../src/helpers/gateway-client.js';
-import { hashGateContent, hashExecutionContext, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
+import { hashGateContent, computeBoundsHash, computeScopeHash } from '../src/helpers/crypto.js';
 import { PROFILE_V07, profileHashFor } from '../src/helpers/profiles.js';
 import { addMailConnector, callText, practicePackage, startMailGateway } from '../src/helpers/mail-connector.js';
 import { e2ePort } from '../src/helpers/ports.js';
@@ -102,7 +102,6 @@ beforeAll(async () => {
     did: user.user.did,
     commitment_mode: 'automatic',
     gate_content_hashes: hashGateContent(gateContent),
-    execution_context_hash: hashExecutionContext({ recipient_count: 1, ...CONTEXT }),
   });
   await gw.pushGateContent({ authorizationId: att.authorization_id, boundsHash, contextHash, context: CONTEXT }, PROFILE_ID, gateContent);
 

@@ -66,7 +66,6 @@ async function mandate(request: APIRequestContext, apiKey: string, did: string, 
     profile_id: CUSTOMERS_PROFILE, domain: 'owner', did,
     bounds: BOUNDS, bounds_hash: boundsHash, scope_hash: scopeHash,
     gate_content_hashes: hashGateContent({ intent }),
-    execution_context_hash: 'sha256:' + 'd'.repeat(64),
     commitment_mode: mode,
     title: mode === 'automatic' ? 'Customer care' : 'Customer review',
   });
