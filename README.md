@@ -68,7 +68,12 @@ profile for the team and adds one person with `suveren-as create-user`; the pers
 records mandate with the unlock password; the AI reads (no ticket), writes (a ticket the server signed, verified against
 its published key), writes over the limit (refused), and with the Authority Server stopped a write is refused.
 The steps are `ci/kit-gateway/*.sh` and `e2e/kit/*.spec.ts` (`playwright.kit.config.ts`). It needs a Linux machine with
-Docker, sudo and port 443; it is not part of `npm test`. Not covered: a phone, Touch ID, email, push, a second computer.
+Docker, sudo and port 443; it is not part of `npm test`. Not covered: a phone, Touch ID, push.
+The kit has no email (its default). `e2e/kit/03-no-email.spec.ts` covers what that means for the master code: recovery on a
+new computer, a new master code, a check key, an administrator's own recovery with `suveren-as recovery-code`, and the
+hostile cases, each confirmed by the administrator's one-time code. Its computers are `src/helpers/kit-computer.ts`. It also
+runs by hand on a Mac (`KITGW_DIR`, `KITGW_BIN`, `KITGW_COMPUTERS_PORT`, `KITGW_IGNORE_TLS=1`, and `HAP_E2E_HELPER_APP` for the
+unlock helper's debug build).
 
 ## Going back to the previous gateway
 

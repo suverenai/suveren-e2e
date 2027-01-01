@@ -16,6 +16,8 @@ name: Kit with a gateway
 #      code, a records mandate given with the password; then the AI (an MCP client): one read (no ticket), one write (a
 #      ticket the server signed, verified), one write over the limit (refused), and with the Authority Server stopped a
 #      write is refused (fail closed).
+#   5. without email (the kit's default): people who lost their computer recover with the master code and a one-time code from
+#      the administrator, on computers of their own (the same installed package, other ports and data folders).
 #
 # Where it lives: here, not in the Authority Server repository, because the gateway side needs this repository's harness
 # (browser, MCP client, the administrator's passkey helper, the helpers for the gateway's own sign-in screens). The
@@ -145,6 +147,10 @@ jobs:
       - name: 5. The person connects, gives a mandate; the AI reads, writes, is refused, fails closed
         working-directory: suveren-e2e
         run: npx playwright test -c playwright.kit.config.ts e2e/kit/02-person.spec.ts
+
+      - name: 6. Without email, the master code and the administrator's one-time code (recovery, new master code, check key, hostile cases)
+        working-directory: suveren-e2e
+        run: npx playwright test -c playwright.kit.config.ts e2e/kit/03-no-email.spec.ts
 
       - name: Logs of a failed run
         if: failure()
