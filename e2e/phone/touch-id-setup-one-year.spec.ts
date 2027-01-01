@@ -220,7 +220,10 @@ for (const team of [true]) {
       await expect(form, why).toHaveAttribute('data-locked', 'true');
       await expect(page.locator('.wizard-cancel'), `${why}: Cancel is off`).toBeDisabled();
       await expect(page.getByRole('button', { name: 'Intent (done)' }), `${why}: the steps are off`).toBeDisabled();
-      for (const l of [custom, unitDays, unitHours, page.getByRole('button', { name: 'edit in step 2' }), page.locator('button', { hasText: /^30 days$/ }), page.locator('button', { hasText: /^1 year$/ }), page.locator('.field-editable input').first()]) {
+      // both "edit in step N" links (Intent and Limits; their numbers follow the step circles of the gateway build under test)
+      const editLinks = page.getByRole('button', { name: /^edit in step \d$/ });
+      await expect(editLinks, `${why}: both edit links are there`).toHaveCount(2);
+      for (const l of [custom, unitDays, unitHours, editLinks.nth(0), editLinks.nth(1), page.locator('button', { hasText: /^30 days$/ }), page.locator('button', { hasText: /^1 year$/ }), page.locator('.field-editable input').first()]) {
         await expect(l, `${why}: every field is off`).toBeDisabled();
       }
     };
