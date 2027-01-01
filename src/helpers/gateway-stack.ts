@@ -288,11 +288,20 @@ export async function operatorTeamId(asUrl: string, apiKey: string): Promise<str
   return groups.find((g) => !g.isPersonal && g.isAdmin)?.id ?? null;
 }
 
-/** Grant a records mandate on `sp`. */
+/** What a released gateway sends as `supported_versions` (copied: hap-core SUPPORTED_VERSIONS, used in the gateway's mandate-ceremony.ts); the Authority Server then issues a 0.8 mandate. */
+export const GATEWAY_SUPPORTED_VERSIONS = ['0.8', '0.7'];
+
+/**
+ * Grant a records mandate on `sp`. Without `supportedVersions` the mandate is a v0.7 one (SPClient's default), which is NOT what a
+ * released gateway gets: pass GATEWAY_SUPPORTED_VERSIONS for the path production runs. `version` is the one that was signed.
+ */
 export async function grantRecordsMandate(
   sp: SPClient,
-  opts: { apiKey: string; did: string; intent: string; mode: 'automatic' | 'review'; groupId?: string; writeDailyMax?: number },
-): Promise<{ authorizationId: string; boundsHash: string; scopeHash: string; gateContent: { intent: string } }> {
+  opts: {
+    apiKey: string; did: string; intent: string; mode: 'automatic' | 'review'; groupId?: string; writeDailyMax?: number;
+    supportedVersions?: string[];
+  },
+): Promise<{ authorizationId: string; boundsHash: string; scopeHash: string; gateContent: { intent: string }; version: string }> {
   const groupId = opts.groupId ?? await sp.getPersonalGroupId(opts.apiKey);
   const bounds = {
     profile: RECORDS_PROFILE_ID,
@@ -316,8 +325,20 @@ export async function grantRecordsMandate(
     commitment_mode: opts.mode,
     gate_content_hashes: hashGateContent(gateContent),
     execution_context_hash: executionContextHashFor(RECORDS_PROFILE_ID, PROFILES_DIR),
+    ...(opts.supportedVersions ? { supported_versions: opts.supportedVersions } : {}),
   });
-  return { authorizationId: att.authorization_id, boundsHash, scopeHash, gateContent };
+  const { payload } = JSON.parse(Buffer.from(att.blob, 'base64url').toString('utf8')) as { payload: { version: string } };
+  return { authorizationId: att.authorization_id, boundsHash, scopeHash, gateContent, version: payload.version };
+}
+
+/** The Authority Server's own count against the mandate's daily write limit: how many writes it has counted. */
+export async function writesCounted(asUrl: string, apiKey: string, authorizationId: string): Promise<number> {
+  const res = await fetch(`${asUrl}/api/authorizations/${authorizationId}`, { headers: { 'X-API-Key': apiKey } });
+  if (!res.ok) throw new Error(`GET /api/authorizations/${authorizationId} answered ${res.status}`);
+  const { cumulative_usage: usage } = (await res.json()) as { cumulative_usage?: Array<{ field: string; action_type: string; used: number }> };
+  const row = usage?.find((u) => u.field === 'write_daily_max' && u.action_type === 'write');
+  if (!row) throw new Error(`no write_daily_max count for "write" in ${JSON.stringify(usage)}`);
+  return row.used;
 }
 
 export function textOf(result: unknown): string {
