@@ -245,7 +245,8 @@ test('step 5: a browser the gateway does not know sees the password only; the pa
     const page = w.page;
     await page.goto(urlOf(anna));
     await expect(page.locator('#unlock-password')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('The computer restarted, so the gateway is locked.', { exact: false })).toBeVisible();
+    // The restart's sentence, not the Logout's ("The gateway is locked."); before and after the text round of gateway #447.
+    await expect(page.getByText(/restarted, so (the gateway|it) is locked\. Your AI cannot work until you unlock it\./)).toBeVisible();
     await page.waitForTimeout(1_500);
     await expect(page.getByRole('button', { name: TOUCH_UNLOCK }), 'no Touch ID for an unknown browser').toHaveCount(0);
     await shot(page, 'p2-05a-unknown-browser');
@@ -323,9 +324,13 @@ test('step 8: Give again keeps the old limits, title and duration; Automatic, on
   try {
     await openUnlocked(page, anna);
     await go(page, '/mandates');
-    await expect(page.getByText('This was given without your touch. Give it again so your AI can use it.')).toBeVisible({ timeout: 30_000 });
+    // By its state, not its sentence: on hold because no device of hers signed it.
+    const held = page.locator('[data-testid="held-card"][data-reason="touch_missing"]');
+    await expect(held, 'the one old mandate is on hold').toHaveCount(1, { timeout: 30_000 });
+    await expect(held).toBeVisible();
+    await expect(held.getByTestId('held-reason')).not.toBeEmpty();
     await shot(page, 'p3-08a-on-hold');
-    await page.getByRole('button', { name: 'Give again' }).click();
+    await held.getByTestId('held-give-again').click();
     const carried = { value_max: '500', discount_max: '0', order_value_daily_max: '0', quote_daily_max: '10', send_daily_max: '0', order_daily_max: '0' };
     for (const [k, v] of Object.entries(carried)) await expect(page.locator(`#bounds-field-${k}`), `Give again carries ${k}`).toHaveValue(v, { timeout: 30_000 });
     await expect(page.getByText(/Every EUR above 100 goes to Ben/)).toBeVisible();
