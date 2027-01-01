@@ -9,8 +9,8 @@
  *        we sign an attestation with a bogus bounds_hash while storing real
  *        bounds; the AS must recompute the hash on receipt and reject.)
  *  - H2: a receipt posted by someone who is neither the mandate's creator
- *        nor an active member of its group is rejected with
- *        NOT_AUTHORIZED_FOR_MANDATE (closes cross-tenant bound consumption).
+ *        nor an active member of its group is rejected as if the mandate did
+ *        not exist (closes cross-tenant bound consumption).
  *
  * H3 (fail-closed when Redis / signing key is absent in production) is covered
  * by unit tests in suveren-authority-server (redis.ts / keys.ts).
@@ -133,14 +133,13 @@ describe('H2 — receipt rejects a caller who does not own the attestation', () 
     const att = await sp.submitMandate(aliceKey, attestBody({}));
 
     // Bob is authenticated but is neither the creator nor a member of Alice's group.
-    // In the per-ceremony identity model the AS finds the record by authorizationId
-    // and then explicitly rejects Bob at the H2 ownership check (creator or active
-    // group member). 403 NOT_AUTHORIZED_FOR_MANDATE is the correct response.
+    // protocol.md, Ticket Issuance stage 2: a mandate that is not the caller's is answered like one that does not
+    // exist, 404 MANDATE_NOT_FOUND. Authority Servers up to 0.6.4 answer 403 NOT_AUTHORIZED_FOR_MANDATE instead.
     const r = await sp.postTicket(bobKey, receiptBody(att.authorization_id));
 
-    expect(r.status).toBe(403);
     const err = (r.body.errors as Array<Record<string, unknown>>)[0];
-    expect(err.code).toBe('NOT_AUTHORIZED_FOR_MANDATE');
+    expect(['404 MANDATE_NOT_FOUND', '403 NOT_AUTHORIZED_FOR_MANDATE']).toContain(`${r.status} ${err.code}`);
+    expect(r.body.ticket).toBeUndefined();
   });
 
   it('still allows the rightful owner to post a receipt', async () => {
