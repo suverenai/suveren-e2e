@@ -15,7 +15,8 @@
  * gateway has no helper: the first real paint must be the password-only form, and nothing may arrive after it.
  *
  * While a page shows its skeleton, no real card may be visible beside it (a section outside the page gate pops in).
- * Screenshots of every page: greyed out (while it loads) and loaded, kept with the run and in the HTML report.
+ * Screenshots of every page: greyed out (while it loads; the visible part only) and loaded (the full page, taken after its
+ * number was read), kept with the run and in the HTML report. Why the split: see shot().
  * Also: Tickets, Reports, Approvals, the authorise picker and the mandate wizard (the rest of DEC-98/DEC-100), and a
  * gateway in simulation mode (its banner in the greyed-out frame).
  * Not covered here: the approval card, the phone app's screens and a ticket's "what was done" panel (no ticket exists in
@@ -159,17 +160,29 @@ async function goInPage(page: Page, path: string): Promise<void> {
   await page.evaluate((to) => { window.history.pushState({}, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }, path);
 }
 
-async function shot(page: Page, info: TestInfo, name: string): Promise<void> {
+/**
+ * A screenshot for the report. `measuring`: a layout-shift sum is open, so only what is on screen is taken.
+ * Why: when the page is taller than the window, a full-page screenshot (Chromium's capture beyond the viewport) lays it
+ * out at 1×1 px for a moment and then at full size again (a `resize` to 1x1 and back, seen in the page). The browser
+ * reports that return as a layout shift of 0.69–0.99 and, as the update bar's height follows, one of 0.0093. Shifts in
+ * the ~500 ms after a viewport change count as after input and are left out — but a slow shot outlasts that: in e2e
+ * 52967384341 the picker's full-page shot took 694 ms (the others 57–70 ms) and its sum counted 0.9913 + 0.0093, every
+ * element "moving" from its 1-px-wide min-content box (the update bar's text wrapped to 72 px) to where it always was.
+ * So a full-page shot is taken only after the number was read, and is followed by a pause longer than that 500 ms: the
+ * next page's first real shifts would otherwise count as after input too and never be measured.
+ */
+async function shot(page: Page, info: TestInfo, name: string, { measuring = false }: { measuring?: boolean } = {}): Promise<void> {
   const path = info.outputPath(`${name}.png`);
-  await page.screenshot({ path, fullPage: true });
+  await page.screenshot({ path, fullPage: !measuring });
   await info.attach(name, { path, contentType: 'image/png' });
+  if (!measuring) await page.waitForTimeout(700);
 }
 
 /** A screenshot while the page is greyed out — if it ever is (an older gateway has no skeleton: noted, not failed). */
 async function shotWhileLoading(page: Page, info: TestInfo, name: string): Promise<boolean> {
   const skel = page.locator('.skel-area, [data-testid$="-skeleton"]').first();
   const there = await skel.waitFor({ state: 'visible', timeout: 1_200 }).then(() => true, () => false);
-  if (there) await shot(page, info, `${name}-skeleton`);
+  if (there) await shot(page, info, `${name}-skeleton`, { measuring: true });
   return there;
 }
 
@@ -190,9 +203,9 @@ async function measure(page: Page, info: TestInfo, shotName: string, name: strin
   await goInPage(page, path);
   await shotWhileLoading(page, info, shotName);
   await settle(page);
-  await shot(page, info, `${shotName}-loaded`);
   const v = await cls(page);
   report(info, name, v, await shifts(page));
+  await shot(page, info, `${shotName}-loaded`);
   expect.soft(v, `${name}: layout shift while it loads`).toBeLessThan(CLS_MAX);
   expect.soft(await mixedCards(page), `${name}: a real card was on screen beside the skeleton`).toEqual([]);
 }
@@ -235,6 +248,8 @@ test('DEC-98: every main page loads in one go under a slow network (CLS < 0.05),
   await shotWhileLoading(page, info, '01-unlock');
   await expect(page.locator('#unlock-password')).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(2_000); // anything that would still arrive (the Touch ID button, the reason) lands now
+  const unlockCls = await cls(page);
+  const unlockShifts = await shifts(page);
   await shot(page, info, '01-unlock-loaded');
   const first = await page.evaluate(() => (window as unknown as { __unlockFirst: { touch: boolean; skeletonSeen: boolean } | null }).__unlockFirst);
   expect(first, 'the page noted the first paint of the unlock form').not.toBeNull();
@@ -242,8 +257,7 @@ test('DEC-98: every main page loads in one go under a slow network (CLS < 0.05),
   expect.soft(touchNow, helper ? 'Touch ID is on for this gateway: the button is there' : 'no helper on this computer: no Touch ID button').toBe(!!helper);
   expect.soft(first!.touch, 'the Touch ID button is part of the first real paint of the unlock form, never later').toBe(touchNow);
   info.annotations.push({ type: 'unlock:first-paint', description: `touch=${first!.touch} skeletonBefore=${first!.skeletonSeen} touchAvailable=${!!helper}` });
-  const unlockCls = await cls(page);
-  report(info, 'unlock', unlockCls, await shifts(page));
+  report(info, 'unlock', unlockCls, unlockShifts);
   expect.soft(unlockCls, 'unlock: layout shift while it loads').toBeLessThan(CLS_MAX);
 
   // In: the password (the Touch ID path itself is covered by touch-id.spec.ts). DEC-100: between the password and the
@@ -258,14 +272,14 @@ test('DEC-98: every main page loads in one go under a slow network (CLS < 0.05),
   await resetCls(page);
   await page.locator('#unlock-password').press('Enter');
   await expect(page.getByTestId('shell-skeleton-dashboard'), 'DEC-100: the dashboard greyed out while signing in').toBeVisible({ timeout: 15_000 });
-  await shot(page, info, '01b-signin-skeleton');
+  await shot(page, info, '01b-signin-skeleton', { measuring: true });
   await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
   await settle(page);
   await page.unroute(`${gw}/auth/device/signin`, holdSignIn);
   await page.unroute(`${gw}/auth/device/status`, holdSignIn);
-  await shot(page, info, '01c-signin-dashboard');
   const signinCls = await cls(page);
   report(info, 'signin', signinCls, await shifts(page));
+  await shot(page, info, '01c-signin-dashboard');
   expect.soft(signinCls, 'sign-in → dashboard: layout shift').toBeLessThan(CLS_MAX);
 
   // 2. The main pages, each reached in the app (history + popstate, no click), from a page that is already loaded.
@@ -286,9 +300,9 @@ test('DEC-98: every main page loads in one go under a slow network (CLS < 0.05),
     await goInPage(page, pg.path);
     await shotWhileLoading(page, info, `${String(i + 2).padStart(2, '0')}-${pg.name}`);
     await settle(page);
-    await shot(page, info, `${String(i + 2).padStart(2, '0')}-${pg.name}-loaded`);
     const v = await cls(page);
     report(info, pg.name, v, await shifts(page));
+    await shot(page, info, `${String(i + 2).padStart(2, '0')}-${pg.name}-loaded`);
     expect.soft(v, `${pg.name}: layout shift while it loads`).toBeLessThan(CLS_MAX);
     expect.soft(await mixedCards(page), `${pg.name}: a real card was on screen beside the skeleton`).toEqual([]);
   }
@@ -370,16 +384,16 @@ test('DEC-100: in simulation mode the banner is there from the first frame after
       const shell = page.getByTestId('shell-skeleton-dashboard');
       await expect(shell, 'the dashboard greyed out while signing in').toBeVisible({ timeout: 15_000 });
       const bannerInShell = await page.evaluate(() => !!document.querySelector('[data-testid="shell-skeleton-dashboard"] .simulation-banner'));
-      await shot(page, info, 'sim-02-signin-skeleton');
+      await shot(page, info, 'sim-02-signin-skeleton', { measuring: true });
       expect.soft(bannerInShell, 'the greyed-out frame carries the simulation banner from its first frame').toBe(true);
       await expect(page.locator('.page-title').first()).toBeVisible({ timeout: 30_000 });
       await settle(page);
       await page.unroute(`${gw}/auth/device/signin`, holdSignIn);
       await page.unroute(`${gw}/auth/device/status`, holdSignIn);
-      await shot(page, info, 'sim-03-dashboard');
-      await expect(page.locator('.simulation-banner')).toBeVisible();
       const v = await cls(page);
       report(info, 'sim-signin', v, await shifts(page));
+      await shot(page, info, 'sim-03-dashboard');
+      await expect(page.locator('.simulation-banner')).toBeVisible();
       expect.soft(v, 'simulation: sign-in → dashboard layout shift').toBeLessThan(CLS_MAX);
     } finally {
       gw = saved;
