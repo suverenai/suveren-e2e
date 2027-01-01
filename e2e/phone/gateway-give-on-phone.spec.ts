@@ -26,7 +26,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import type pg from 'pg';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildEntry, entryHash, signEntry, rootKeyFromRecoveryCode, buildGrant, signObject, objectHash, verifyChain, type ChainEntry } from '@humanagencyp/hap-core/device-keys';
+import { buildDecision, buildEntry, entryHash, signEntry, rootKeyFromRecoveryCode, buildGrant, signObject, objectHash, verifyChain, type ChainEntry } from '@humanagencyp/hap-core/device-keys';
 import { decryptProposalContent, type MandatePayload } from '@humanagencyp/hap-core';
 import { grantMembersOf } from '../../src/helpers/mandate-grant';
 import { newPhone, assertion, phoneSigninBody, type Phone } from '../../src/helpers/phone-passkey';
@@ -104,14 +104,19 @@ async function admitPhone(p: Person, recoveryCode: string, phone: Phone): Promis
   );
 }
 
-/** The phone's device session at the Authority Server (its key and passkey). */
+/** The phone's device session at the Authority Server (its key and passkey). Kept for a minute, as the app keeps its own: a new one each
+ *  time runs into the server's limit for sign-in challenges. */
+const sessions = new Map<string, { token: string; at: number }>();
 async function phoneSession(p: Person, recoveryCode: string, phone: Phone): Promise<string> {
+  const kept = sessions.get(phone.record.key_id);
+  if (kept && Date.now() - kept.at < 60_000) return kept.token;
   const root = await rootKeyFromRecoveryCode(recoveryCode);
   const state = await verifyChain({ expectedRootDid: root.did, entries: await chainEntries(p.userId) });
   const ch = await http(stack.asUrl, 'POST', '/api/devices/challenge', { body: { key_id: phone.record.key_id } });
   expect(ch.status, show(ch)).toBe(200);
   const s = await http(stack.asUrl, 'POST', '/api/devices/session', { body: await phoneSigninBody(root, phone, state.head, ch.json) });
   expect(s.status, show(s)).toBe(200);
+  sessions.set(phone.record.key_id, { token: s.json.token as string, at: Date.now() });
   return s.json.token as string;
 }
 
@@ -145,6 +150,24 @@ async function phoneGrantsNext(p: Person, recoveryCode: string, phone: Phone, re
   if (!tamper) expect(stored.status, show(stored)).toBe(201);
   done.add(`${c.mandate_id}:${c.mandate_version}`);
   return c;
+}
+
+/** The phone rejects one waiting request: signed with its device key over the request's fingerprint (`mandateId`: the mandate it was made under). */
+async function phoneRejects(p: Person, recoveryCode: string, phone: Phone, proposalId: string, mandateId: string) {
+  const token = await phoneSession(p, recoveryCode, phone);
+  const root = await rootKeyFromRecoveryCode(recoveryCode);
+  const { head } = await verifyChain({ expectedRootDid: root.did, entries: await chainEntries(p.userId) });
+  const r = await http(stack.asUrl, 'GET', `/api/proposals/${encodeURIComponent(proposalId)}`, { token });
+  expect(r.status, show(r)).toBe(200);
+  const prop = r.json.proposal as { id: string; tool: string; contentHash: string };
+  const actionType = (await db.query(`select action_type from proposals where id = $1`, [proposalId])).rows[0]?.action_type as string;
+  const decision = buildDecision({
+    approver_did: root.did, key_id: phone.record.key_id, chain_seq: head.seq, chain_head: head.hash, proposal_id: prop.id, mandate_id: mandateId, action: prop.tool,
+    action_type: actionType, decision: 'reject', content_hash: prop.contentHash, proposal_content_hash: prop.contentHash, decided_at: nowSec(), nonce: b64uEncode(crypto.getRandomValues(new Uint8Array(16))),
+  });
+  return http(stack.asUrl, 'POST', `/api/proposals/${encodeURIComponent(proposalId)}/resolve`, {
+    token, body: { action: 'reject', domain: 'owner', content_hash: prop.contentHash, proposalContentHash: prop.contentHash, device_decision: { decision, sig: await signObject(decision, phone.seed) } },
+  });
 }
 
 /** Go to a page of the gateway WITHOUT a reload: the page session lives in the page's memory (a reload would lock it). */
@@ -301,7 +324,7 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
   await expect(page.getByTestId('give-phone-send')).toBeEnabled({ timeout: 30_000 });
   await page.getByTestId('give-phone-send').click();
   await expect(page.getByTestId('give-phone-waiting')).toBeVisible({ timeout: 30_000 });
-  await phoneGrantsNext(p, sb.recoveryCode, phone, read.priv, granted, 'the Setup give');
+  const setup = await phoneGrantsNext(p, sb.recoveryCode, phone, read.priv, granted, 'the Setup give');
   // The give page ends with the one shared result (whichever device gave it): "Signed", then Close to the mandate list.
   await expect(page.getByTestId('give-done')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('give-done').getByText('Signed')).toBeVisible();
@@ -373,6 +396,82 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
     await expect(badCard.getByTestId('btn-reject')).toBeVisible({ timeout: 15_000 });
     await badCard.getByTestId('btn-reject').click();
     await expect(cardOf(badId!)).toHaveCount(0, { timeout: 30_000 });
+
+    // 3b. EDITED (found 2027-01-01): the AI's mandate goes to the phone at once. The person opens "Edit before signing", allows less, and
+    //     wants to give it on the phone. The phone still holds the AI's version: the page says so and sends nothing. It used to answer
+    //     as if the edited one had been sent, and the phone gave the AI's.
+    const wide = await callTool(agent, 'setup__create_mandate', {
+      profile: 'records', limits: { read_access: 'unlimited', write_daily_max: 40, delete_access: 'allowed', archive_access: 'allowed' },
+      intent: 'Keep the notes of the visits.', mode: 'review', duration_hours: 24, title: 'Visits',
+    });
+    const wideId = /Proposal ID: (\S+?)\./.exec(wide.text)?.[1];
+    expect(wideId, wide.text).toBeTruthy();
+    /** What the phone is offered and has not granted, opened with its own key (the app hides a give whose request is closed). */
+    const onPhone = async () => {
+      const token = await phoneSession(p, sb.recoveryCode, phone);
+      const r = await http(stack.asUrl, 'GET', '/api/mandates/prepared', { token });
+      const out: Array<Record<string, any>> = [];
+      for (const row of (r.json?.prepared ?? []) as Array<Record<string, any>>) {
+        const o = await decryptProposalContent({ ciphertext: row.ciphertext, encrypted_keys: { [phone.record.key_id]: row.device_key }, readers: [phone.record.key_id], unreadable: [] }, phone.record.key_id, read.priv);
+        const args = o.arguments as Record<string, any>;
+        if (!granted.has(`${args.mandate_id}:${args.mandate_version}`)) out.push(args);
+      }
+      return out;
+    };
+    const ai = (await until('the AI\'s version is on the phone', async () => { const l = (await onPhone()).filter((g) => g.give.proposal_id === wideId); return l.length ? l : undefined; }, 60_000))[0];
+    expect(ai.give.bounds.write_daily_max).toBe(40);
+
+    const wideCard = await openCard(wideId!);
+    await wideCard.getByTestId('edit-before-signing').click();
+    await page.waitForURL((u) => u.pathname === '/mandates/new/intent', { timeout: 15_000 });
+    // The limits step of the form, as the form itself hands it on.
+    await page.evaluate(() => {
+      const g = JSON.parse(sessionStorage.getItem('agentGate')!) as { bounds: Record<string, unknown> };
+      g.bounds = { ...g.bounds, write_daily_max: 2, delete_access: 'none' };
+      sessionStorage.setItem('agentGate', JSON.stringify(g));
+    });
+    await goInPage(page, '/mandates/new/sign');
+    await typeTitle(page, 'Visits, two a day');
+    const sendEdited = page.getByTestId('give-phone-send');
+    const holds = page.getByTestId('give-phone-holds-other');
+    await expect(holds).toHaveText('Your phone still shows an earlier version of this mandate. It differs from this one. Reject it there first. Then you can send this one.', { timeout: 30_000 });
+    await expect(sendEdited, 'the button is off: nothing else can go to the phone now').toBeDisabled();
+    await shot('e1-phone-holds-the-ai-version');
+    // The same when the page's button is passed by: the gateway refuses, and nothing new reaches the phone.
+    const form = { team: 'personal', profile: newestProfileId('records'), limits: { read_access: 'unlimited', write_daily_max: 2, delete_access: 'none', archive_access: 'allowed' }, scope: {}, intent: 'Keep the notes of the visits.', mode: 'review', ttlSeconds: 86400, title: 'Visits, two a day', discloseIdentity: true };
+    const plan = await (await fetch(`${gw}/api/mandate/prepare`, { method: 'POST', headers, body: JSON.stringify(form) })).json() as { planHash: string };
+    const direct = await fetch(`${gw}/api/mandate/give-on-phone`, { method: 'POST', headers, body: JSON.stringify({ ...form, planHash: plan.planHash, fromProposal: wideId }) });
+    expect(direct.status).toBe(422);
+    expect((await direct.json() as { code?: string }).code).toBe('phone_holds_other');
+    expect((await onPhone()).length, 'one give on the phone, the AI\'s').toBe(1);
+
+    // Rejected on the phone: the button comes back by itself, and the edited one goes there as the person's own give.
+    const rejected = await phoneRejects(p, sb.recoveryCode, phone, wideId!, setup.mandate_id as string);
+    expect(rejected.status, show(rejected)).toBeLessThan(300);
+    await expect(sendEdited).toBeEnabled({ timeout: 30_000 });
+    await expect(holds).toHaveCount(0);
+    await sendEdited.click();
+    await expect(page.getByTestId('give-phone-waiting')).toBeVisible({ timeout: 30_000 });
+    await shot('e2-edited-sent');
+    const mine = (await onPhone()).filter((g) => g.mandate_id !== ai.mandate_id);
+    expect(mine).toHaveLength(1);
+    expect(mine[0].give.bounds).toMatchObject({ write_daily_max: 2, delete_access: 'none' });
+    expect(mine[0].give.proposal_id, 'under the closed request the phone would hide it').toBeUndefined();
+
+    // An old screen of the phone signs the AI's version all the same: the grant is stored, and no mandate ever comes of it.
+    const skip = new Set([...granted, `${mine[0].mandate_id}:${mine[0].mandate_version}`]);
+    await phoneGrantsNext(p, sb.recoveryCode, phone, read.priv, skip, 'the AI\'s version, rejected before');
+    granted.add(`${ai.mandate_id}:${ai.mandate_version}`);
+    await phoneGrantsNext(p, sb.recoveryCode, phone, read.priv, granted, 'the edited give');
+    await expect(page.getByTestId('give-done').getByText('Signed')).toBeVisible({ timeout: 60_000 });
+    await page.waitForTimeout(6_000);
+    const issuedFor = async (id: string) => (await db.query(`select count(*)::int as n from mandate_issuances where mandate_id = $1`, [id])).rows[0].n as number;
+    expect(await issuedFor(mine[0].mandate_id), 'the edited mandate is in force').toBe(1);
+    expect(await issuedFor(ai.mandate_id), 'the AI\'s version never became a mandate').toBe(0);
+    await page.getByTestId('give-done').getByTestId('give-touch-close').click();
+    // Out of the way of the steps below.
+    const ended = await fetch(`${gw}/api/mandate/revoke`, { method: 'POST', headers, body: JSON.stringify({ authorizationId: mine[0].give.place.authorization_id }) });
+    expect(ended.status, await ended.clone().text()).toBe(200);
 
     // 4. SUCCESS: the AI proposes; the person presses "Give this mandate" ON THE CARD. The give runs in place: same URL, no edit form,
     //    the give's own footer on the card. This computer has no check key (CI has no native helper), so it goes to the phone (DEC-90).
