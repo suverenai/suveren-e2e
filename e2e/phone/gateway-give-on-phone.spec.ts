@@ -256,6 +256,8 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
   expect(c.give.op).toBe('grant');
   expect(c.give.bounds.value_max).toBe(1000);
   expect(c.intent).toBe('Quotes wait two days.');
+  // The person wrote the title and the intent on the form: the phone is told so and never calls them the AI's.
+  expect(c.give.shown?.written_by_person).toBe(true);
   const members = grantMembersOf(c.give.payload as MandatePayload, { authorizationId: c.give.place.authorization_id, groupId: c.give.place.group_id, replaces: c.give.place.replaces, chainDids: c.give.place.chain_dids });
   const root = await rootKeyFromRecoveryCode(sb.recoveryCode);
   const state = await verifyChain({ expectedRootDid: root.did, entries: await chainEntries(p.userId) });
@@ -383,6 +385,9 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
     const proposalId = /Proposal ID: (\S+?)\./.exec(proposed.text)?.[1];
     expect(proposalId, proposed.text).toBeTruthy();
     const card = await openCard(proposalId!);
+    // The headline is the action and the area; the AI's title stands below it, labelled.
+    await expect(card.getByTestId('approval-summary')).toHaveText('New mandate for Records', { timeout: 30_000 });
+    await expect(card.getByTestId('approval-ai-text')).toHaveText('Written by the AI: Notes');
     // The summary line under the title: every value with the profile's own label (UI review; generic from the schema).
     const summary = card.getByTestId('mandate-summary');
     await expect(summary).toBeVisible();
@@ -403,6 +408,9 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
     const opened2 = await phoneGrantsNext(p, sb.recoveryCode, phone, read.priv, granted, 'the AI-proposed give');
     expect(opened2.give.bounds.write_daily_max).toBe(50);
     expect(opened2.intent).toBe('Keep the notes of the quotes.');
+    // Given from the card, unedited: the words are still the AI's for the phone.
+    expect(opened2.give.title).toBe('Notes');
+    expect(opened2.give.shown?.written_by_person).toBeUndefined();
     await expect(card.getByTestId('give-touch-given')).toBeVisible({ timeout: 60_000 });
     await expect(card.getByTestId('give-touch-given').getByText('Signed')).toBeVisible();
     await shot('s3-card-given');
@@ -444,6 +452,9 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
     // On this computer the card offers only the give (this computer has no check key: on the phone), never an Approve that would run it.
     const changeCard = await openCard(changeId!);
     await expect(changeCard.getByTestId('btn-approve')).toHaveText('Give this mandate on your phone', { timeout: 30_000 });
+    // A change keeps the title the person gave the mandate: on its own line, labelled, not as the AI's.
+    await expect(changeCard.getByTestId('change-title')).toHaveText('Change the mandate for Records');
+    await expect(changeCard.getByTestId('card-own-title')).toHaveText('Title: Notes');
     await shot('c1-change-card-on-computer');
 
     // The phone already holds the changed mandate: prepared by the gateway when the proposal arrived, naming it, with the version it
