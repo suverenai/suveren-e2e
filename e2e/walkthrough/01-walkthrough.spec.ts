@@ -353,7 +353,7 @@ test('step 8: Give again keeps the old limits, title and duration; Automatic, on
     const note = page.locator('div.av3-card:has([data-testid="give-touch"]) + div');
     const noteText = (await note.count()) === 1 && (await note.isVisible()) ? (await note.innerText()).trim() : null;
     const wrong = (await pageText(page)).match(/[^.\n]*(?:you and|regardless of your mode)[^.\n]*/g) ?? [];
-    writeFileSync(join(s.work, 'step8-over-cap.json'), JSON.stringify({ mode: 'automatic', noteText, wrong }));
+    writeFileSync(join(s.work, 'step8-over-cap.json'), JSON.stringify({ mode: 'automatic', noteText, wrong, approversRow: /Up to €100 your AI acts alone\. Above €100, 1 of these people must approve first: Ben/.test(await pageText(page)) }));
     await shot(page, 'p3-08c-review-chosen');
     // The give button names the duration that will be signed (suveren-gateway #435).
     const give = page.getByTestId('give-touch-button');
@@ -395,9 +395,11 @@ test('step 9: a 150 EUR quote — Ben approves above the team cap with a touch; 
     await expect(approve, 'the card opens by itself on Ben\'s page').toBeVisible({ timeout: 90_000 });
     await waitForPanelStill(B.page);
     const t = (await card.innerText()).replace(/\s+/g, ' ');
-    for (const want of ['Quote Q-T-1 of 150.00 EUR net', 'Needs 1 approval from: Ben', '(you)', 'Above the team limit: Max value per quote or order 150 (limit 100)', 'Requested by Anna', 'Keilriemen SPB 2000', 'No request linked.', 'Not available on this computer.']) {
+    for (const want of ['Quote of 150.00 EUR net', 'Needs 1 approval from: Ben', '(you)', 'Above the team limit: Max value per quote or order 150 (limit 100)', 'Requested by Anna', 'Keilriemen SPB 2000', 'No request linked.', 'Not available on this computer.']) {
       expect.soft(t, `Ben's card says "${want}"`).toContain(want);
     }
+    // The AI's own values never stand in the headline: below it, on a line that says whose they are (gateway #456).
+    expect.soft(t, 'the AI\'s words, labelled, below the headline').toMatch(/Quote of 150\.00 EUR net to … — 0 % discount WRITTEN BY THE AI ?: ?Q-T-1 · cust-bergbauer/i);
     await shot(B.page, 'p4-09a-ben-card');
     await approve.click();
     let stamp = '';
@@ -438,11 +440,14 @@ test('step 9: a 150 EUR quote — Ben approves above the team cap with a touch; 
  */
 test('step 8 (the over-cap sentence): under Automatic the give page names who really approves above the cap', async () => {
   const s = walkState();
-  const seen = JSON.parse(readFileSync(join(s.work, 'step8-over-cap.json'), 'utf8')) as { mode: string; noteText: string | null; wrong: string[] };
+  const seen = JSON.parse(readFileSync(join(s.work, 'step8-over-cap.json'), 'utf8')) as { mode: string; noteText: string | null; wrong: string[]; approversRow: boolean };
   test.info().annotations.push({ type: 'the note under the give button', description: String(seen.noteText) });
   expect(seen.mode).toBe('automatic');
   // The owner's sentence (b), 2026-12-31: under Automatic only Ben approves above the cap, the owner does not; nothing after it.
-  expect(seen.noteText, 'the note under the give button').toMatch(/^Above €100, .+ must approve each action before it runs\.$/);
+  // One statement per page (gateway AgentReviewPage showBottomNote, 2027-01-01): the Approvers row says it, and then no note
+  // stands under the button as well.
+  expect(seen.approversRow, 'the Approvers row: alone up to the cap, above it Ben').toBe(true);
+  expect(seen.noteText, 'no second statement under the give button').toBeNull();
   expect(seen.wrong, 'under Automatic no text on the give page says "you and" or "regardless of your mode"').toEqual([]);
 });
 
