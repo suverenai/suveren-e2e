@@ -214,6 +214,11 @@ async function openTeam(p: Page): Promise<void> {
 }
 const listCode = async (p: Page): Promise<string> => { await expect(p.getByTestId('list-code-digits')).toHaveText(/^(\d{4} ){5}\d{4}$/, { timeout: 30_000 }); return (await p.getByTestId('list-code-digits').textContent())!; };
 const names = async (p: Page): Promise<string[]> => (await p.getByTestId('repair-member').locator('strong').allTextContents()).sort();
+/** Only the one step is on the page: no list of people the gateway has not checked, no invite code. */
+async function onlyTheStep(p: Page): Promise<void> {
+  await expect(p.getByTestId('row-name')).toHaveCount(0);
+  await expect(p.getByTestId('team-invite-code')).toHaveCount(0);
+}
 async function typeCode(p: Page, code: string): Promise<void> { await p.getByTestId('repair-typed').fill(code); await p.getByTestId('repair-check').click(); }
 async function signAgain(p: Page): Promise<void> {
   await expect(p.getByTestId('repair-sign')).toBeVisible({ timeout: 20_000 });
@@ -225,7 +230,8 @@ async function signAgain(p: Page): Promise<void> {
 /** The member's own step: the admin's identity code, one confirmation, done; nobody is waited for. */
 async function confirmAdminAgain(browser: Browser, W: Gw, adminCode: string, shots?: [string, string]): Promise<void> {
   const p = await teamPage(browser, W);
-  await expect(p.getByTestId('join-compare')).toContainText('is no longer in your account. Until you confirm them again', { timeout: 40_000 });
+  await expect(p.getByTestId('join-compare')).toContainText('Ask Nora Admin to read you the identity code from their Devices page', { timeout: 40_000 });
+  await onlyTheStep(p);
   if (shots) await shot(p, shots[0]);
   await p.getByTestId('join-typed').fill(adminCode);
   await p.getByTestId('join-check').click();
@@ -280,21 +286,32 @@ test('1. the admin recovers: names, a member\'s list code, signed again; a hacke
   const p = await teamPage(browser, N);
   await expect(p.getByTestId('list-repair')).toBeVisible({ timeout: 30_000 });
   expect(await names(p)).toEqual(stay);
-  await expect(p.getByTestId('repair-off')).toHaveText('Ben Left left the team. Signing takes them off the list.');
+  await expect(p.getByTestId('repair-off')).toHaveText('Ben Left left the team and is taken off.');
   await expect(p.getByTestId('repair-sign'), 'no way to sign before the code matched').toHaveCount(0);
   await expect(p.getByText('Compare identity codes with your admin')).toHaveCount(0);
+  await onlyTheStep(p);
+  await expect(p.getByText('Mallory False'), 'the server\'s unchecked word is not shown').toHaveCount(0);
+  await expect(p.getByText('Sign first')).toHaveCount(0);
   await shot(p, 't2-admin-checks');
+  await p.getByTestId('repair-no-code').locator('summary').click();
+  await shot(p, 't2b-they-see-no-code');
+  await p.setViewportSize({ width: 375, height: 812 });
+  const [card, button] = [(await p.locator('article.su-card').first().boundingBox())!, (await p.getByTestId('team-manage').boundingBox())!];
+  expect(button.x + button.width, 'the button stays inside the card').toBeLessThanOrEqual(card.x + card.width - 8);
+  await p.setViewportSize({ width: 1280, height: 900 });
 
   // A hacked server shows an older list (without Ben), then the false one.
   const head = truth.at(-1)!;
   await hide(team, head.version); await openTeam(p);
   await expect(p.getByTestId('repair-off')).toHaveCount(0, { timeout: 20_000 });
-  await typeCode(p, code); await expect(p.getByTestId('repair-wrong')).toContainText('Do not sign this list.');
+  await typeCode(p, code); await expect(p.getByTestId('repair-wrong')).toContainText('This code does not match.');
   await expect(p.getByTestId('repair-sign')).toHaveCount(0);
   await serve(team, head); for (const r of falseRows) await serve(team, r);
   await openTeam(p); await expect(p.getByTestId('repair-member').filter({ hasText: 'Mallory False' })).toBeVisible({ timeout: 20_000 });
-  await typeCode(p, code); await expect(p.getByTestId('repair-wrong')).toContainText('Do not sign this list.');
+  await typeCode(p, code); await expect(p.getByTestId('repair-wrong')).toContainText('This code does not match.');
   await expect(p.getByTestId('repair-sign')).toHaveCount(0);
+  await expect(p.getByText('Sign first'), 'nothing speaks of signing after a wrong code').toHaveCount(0);
+  await onlyTheStep(p);
   await shot(p, 't3-wrong-code');
   for (const r of [...falseRows].reverse()) await hide(team, r.version);
   expect((await rows(team)).length, 'nothing was signed').toBe(truth.length);
@@ -304,6 +321,8 @@ test('1. the admin recovers: names, a member\'s list code, signed again; a hacke
   await typeCode(p, code.replace(/ /g, '')); await expect(p.getByTestId('repair-matched')).toBeVisible({ timeout: 20_000 });
   await shot(p, 't4-code-matches');
   await signAgain(p);
+  await expect(p.getByTestId('changes-result')).toBeInViewport();
+  await expect(p.getByTestId('team-invite-code'), 'everything else is back').toBeVisible({ timeout: 20_000 });
   await shot(p, 't5-signed');
   const now = (await rows(team)).at(-1)!;
   const keys = (await db.query('select key_id from devices where user_id = $1 and removed_seq is null', [nora.userId])).rows.map((r) => r.key_id);
@@ -385,7 +404,7 @@ test('4. the signing computer is removed from the phone, no recovery: the phone 
   // The new computer read the list when it signed in, without anybody opening its Team page.
   await new Promise((r) => setTimeout(r, 3_000));
   await phoneDevices(ph.page); await ph.page.getByTestId('device-row').filter({ hasText: 'Old computer' }).getByTestId('device-remove').click();
-  await expect(ph.page.getByTestId('remove-signed-team')).toContainText('The member list of your team was signed on Old computer.', { timeout: 20_000 });
+  await expect(ph.page.getByTestId('remove-signed-team')).toContainText('Old computer signed your team\'s member list.', { timeout: 20_000 });
   await shot(ph.page, 't8-phone-before-removal');
   await ph.page.getByTestId('remove-confirm').click();
   await until('the old computer is out', async () => ((await db.query('select 1 from devices where user_id = $1 and removed_seq is null', [uma.userId])).rowCount === 2 ? true : undefined), 30_000);
