@@ -155,7 +155,7 @@ async function expectOnHoldForAi(c: Client, g: Gw): Promise<void> {
   expect(refusal.isError, refusal.text).toBe(true);
   for (const text of [overview.slice(overview.indexOf('=== RULES ===') < 0 ? 0 : overview.indexOf('of the approver.') + 1), refusal.text]) {
     expect(text).toMatch(/on hold/i);
-    expect(text).toContain('on a device that is no longer in their account');
+    expect(text).toContain("on a device that is no longer in the owner's account");
     expect(text).toContain('**Give again**');
     expect(text, 'nobody revoked it').not.toMatch(/revoked/i);
     expect(text, 'never the page address').not.toContain(g.url);
@@ -304,7 +304,7 @@ test('a) recovery with the master code on a new computer: one code and one link,
     await expect(as.getByText('Your mandates stay')).toHaveCount(0);
     await as.getByRole('button', { name: 'Recover your account' }).click();
     await expect(p.getByTestId('recover-next')).toBeVisible({ timeout: 60_000 });
-    await expect(p.getByTestId('recover-next')).toContainText('Give them again under Mandates');
+    await expect(p.getByTestId('recover-next')).toContainText('give again the ones you still want');
     expect(mails().length - before, 'one email link for the whole way').toBe(1);
     await shot(p, 'a3-done');
     await as.close().catch(() => undefined);
@@ -326,7 +326,7 @@ test('a) recovery with the master code on a new computer: one code and one link,
     // Both old mandates wait, from the server's list; none is shown as active.
     await p.getByTestId('recover-next-button').click();
     await expect(p.getByTestId('held-card')).toHaveCount(2, { timeout: 30_000 });
-    for (const t of ['Customer notes', 'Meeting notes']) await expect(heldCard(p, t).getByTestId('held-step')).toContainText('This computer knows it only from the list of');
+    for (const t of ['Customer notes', 'Meeting notes']) await expect(heldCard(p, t).getByTestId('held-step')).toContainText('This computer never saw this mandate itself. It shows what');
     await expect(p.getByText('Active (0)')).toBeVisible();
     await shot(p, 'a4-mandates-on-hold');
     await go(p, '/');
