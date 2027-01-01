@@ -529,7 +529,13 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       expect(rp.json.mode, showRes(rp)).toBe('review');
       const rs = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REVIEW, planHash: rp.json.planHash }));
       expect(rs.status, showRes(rs)).toBe(200);
-      await until('only the Review mandate is live for the AI', async () => ((await callTool(agent, 'list-authorizations', {})).text.match(/charge@/g)?.length ?? 0) === 1 ? true : undefined, 60_000, 1_000);
+      // by id: list-authorizations names each mandate's area twice on its line, so a word count says nothing
+      const reviewId = rs.json.authorizationId as string;
+      const endedIds = [authorizationId, own2.json.authorizationId as string];
+      await until('the Review mandate is live for the AI and the ended ones are not', async () => {
+        const t = (await callTool(agent, 'list-authorizations', {})).text;
+        return t.includes(`Mandate id: ${reviewId}`) && endedIds.every((id) => !t.includes(`Mandate id: ${id}`)) ? true : undefined;
+      }, 60_000, 1_000);
       const rev = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Reviewed big invoice', content: 'x', tags: tagsOf(12) });
       const third = /Proposal ID: (\S+?)\./.exec(rev.text)?.[1];
       expect(third, rev.text).toBeTruthy();
