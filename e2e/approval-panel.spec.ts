@@ -114,7 +114,7 @@ test.describe.serial('Approval panel (real stack, simulation gateway)', () => {
     await expect(card).toHaveCount(1);
     // The headline holds only the action; the name the AI wrote stands on its own labelled line (gateway 2027-01-01).
     await expect(card.getByTestId('approval-summary')).toHaveText('New contact', { timeout: 30_000 });
-    await expect(card.getByTestId('approval-ai-text')).toHaveText('Written by the AI Panel Paula');
+    await expect(card.getByTestId('approval-ai-text')).toHaveText('Written by the AI: Panel Paula');
     await expect(page).toHaveURL(/\/$|\/dashboard/); // still the Dashboard underneath
 
     await card.locator('button:has-text("Approve")').click();

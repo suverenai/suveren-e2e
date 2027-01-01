@@ -139,7 +139,7 @@ test.describe.serial('ERP Local in production — the approval card and Blocked 
     const card = await openCard(page, s, /Kunde GmbH/);
     const dayAfter = todayVienna();
     await expect(card.getByTestId('approval-summary')).toHaveText('New customer — VAT ID ATU11111111');
-    await expect(card.getByTestId('approval-ai-text')).toHaveText('Written by the AI Kunde GmbH · AT');
+    await expect(card.getByTestId('approval-ai-text')).toHaveText('Written by the AI: Kunde GmbH · AT');
     for (const t of ['VAT ID', 'ATU11111111', 'Kundenweg 2', '4020 Linz']) await expect(card).toContainText(t);
 
     const checks = await checksOf(card);

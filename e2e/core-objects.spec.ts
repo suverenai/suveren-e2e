@@ -199,7 +199,7 @@ test.describe.serial('Core objects — dashboard, tickets, approvals (real stack
     await expect(cards).toHaveCount(1, { timeout: 30_000 });
     await expect(cards.first()).toHaveAttribute('data-proposal-id', openId!);
     await expect(cards.first().getByTestId('approval-summary')).toHaveText('New contact', { timeout: 30_000 });
-    await expect(cards.first().getByTestId('approval-ai-text')).toHaveText(/^Written by the AI (Dora|Emil) Review$/);
+    await expect(cards.first().getByTestId('approval-ai-text')).toHaveText(/^Written by the AI: (Dora|Emil) Review$/);
     await expect(page.getByTestId('approval-position')).toContainText('of 2');
     // The Approvals page is a list only: both, one sentence each (behind the panel).
     const rows = page.getByTestId('approval-row');
