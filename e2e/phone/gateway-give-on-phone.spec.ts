@@ -272,13 +272,12 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
   // The give page ends with the one shared result (whichever device gave it): "Signed", then Close to the mandate list.
   await expect(page.getByTestId('give-done')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('give-done').getByText('Signed')).toBeVisible();
+  // The list opens on THIS mandate: Close carries its authorization id, and the list marks that card. (The card shows the profile, not the
+  // title, so the title is no identity here.) Waited for from before the click: the list takes the id out of the address as soon as it has
+  // marked the card, so reading the address afterwards can come too late (seen in CI: highlight null).
+  const listOpened = page.waitForURL((u) => u.pathname === '/mandates' && u.searchParams.get('highlight') === c.give.place.authorization_id, { timeout: 15_000 });
   await page.getByTestId('give-done').getByTestId('give-touch-close').click();
-  // The give page itself is /mandates/new/sign, which already contains '/mandates': wait for the list, or the check below
-  // can read the URL before Close has navigated (seen once in CI: highlight null).
-  await page.waitForURL((u) => u.pathname === '/mandates', { timeout: 15_000 });
-  // The list opens on THIS mandate: Close carries its authorization id, and the list marks that card. (The card shows
-  // the profile, not the title, so the title is no identity here.)
-  expect(new URL(page.url()).searchParams.get('highlight')).toBe(c.give.place.authorization_id);
+  await listOpened;
   await expect(page.locator('[data-testid="mandate-card"].card-highlight')).toHaveCount(1, { timeout: 30_000 });
 
   // ── An AI-PROPOSED mandate on the same gateway (found on the dev lane 2026-11-20: every one was refused at execution with
