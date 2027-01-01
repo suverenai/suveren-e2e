@@ -303,6 +303,19 @@ describe('v0.8 — ticket issuance (protocol.md → Ticket Issuance, stages 1–
     expect(codeOf(r.body)).toBe('MANDATE_NOT_FOUND');
   });
 
+  // Two known deviations of this Authority Server from Ticket Request Schema, rule 1 (suveren-gateway docs/CONFORMANCE.md,
+  // "Requirements not met"): `boundsHash` is the specification's lookup key, `authorizationId` is Suveren's own. Pinned so that the
+  // day either changes, this test changes on purpose and the report with it.
+  it('known deviation: a request in the specification\'s own form, without authorizationId, is refused; one without boundsHash is served', async () => {
+    const spec = await api(SP_URL, 'POST', '/api/as/ticket', owner.apiKey, ticketBody({ authorizationId: undefined }));
+    expect(spec.status).toBe(400);
+    expect(codeOf(spec.body)).toBe('MALFORMED_TICKET_REQUEST');
+    expect(JSON.stringify(spec.body)).toContain('authorizationId');
+    const noHash = await api(SP_URL, 'POST', '/api/as/ticket', owner.apiKey, ticketBody({ boundsHash: undefined, mandateId: undefined }));
+    expect(noHash.status, JSON.stringify(noHash.body)).toBeLessThan(300);
+    expect((noHash.body.ticket as Record<string, unknown>).boundsHash).toBe(boundsHash);
+  });
+
   it('reserved-key-in-execution-context → MALFORMED_TICKET_REQUEST (stage 1; Ticket Request rule 8)', async () => {
     const r = await api(SP_URL, 'POST', '/api/as/ticket', owner.apiKey, ticketBody({ executionContext: { amount: 30, _source: 'crm:x' } }));
     expect(codeOf(r.body)).toBe('MALFORMED_TICKET_REQUEST');
@@ -513,7 +526,12 @@ describe('v0.8 — proposals (protocol.md → Proposals — what the Authority S
       expect(JSON.stringify(r.body)).not.toContain('Annual licence');
     });
 
-    it('the ticket carries proposalContentHash and the approver\'s signature entry in approvalSignatures', async () => {
+    // By design today: Suveren's approvals are signed by the approver's device and stay outside the ticket, because a v0.8 ticket
+    // may only carry a signature that verifies under the approver's DID key itself (suveren-gateway docs/CONFORMANCE.md,
+    // "Requirements not met", *Approvals*; content/0.8/review.md, "Owner signatures by device keys under an offline root").
+    // The evidence that does exist is checked in test/v08-approval-evidence.test.ts. The day the Authority Server puts approval
+    // signatures into the ticket, this test fails on purpose: replace it then by one that verifies them.
+    it('the ticket carries proposalContentHash and NO approval signature (known gap: none is issued yet)', async () => {
       const r = await api(SP_URL, 'POST', '/api/as/ticket', grantor.apiKey, {
         authorizationId, boundsHash, mandateId, profileId: CHARGE_ID, action: 'create_payment_link', actionType: 'charge',
         executionContext: { amount: 250 }, proposalId, proposalContentHash: fingerprint(args),
@@ -524,6 +542,8 @@ describe('v0.8 — proposals (protocol.md → Proposals — what the Authority S
       expect(ticket.proposalId).toBe(proposalId);
       expect(ticket.proposalContentHash).toBe(fingerprint(args));
       expect(ticket.idempotencyKey).toBeUndefined();
+      expect(ticket).not.toHaveProperty('approvalSignature');
+      expect(ticket).not.toHaveProperty('approvalSignatures');
     });
 
     it('proposal-executed-other-request → PROPOSAL_ALREADY_EXECUTED; the same request gets the original back', async () => {
