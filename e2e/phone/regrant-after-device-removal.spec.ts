@@ -326,7 +326,7 @@ test('a) recovery with the master code on a new computer: one code and one link,
     // Both old mandates wait, from the server's list; none is shown as active.
     await p.getByTestId('recover-next-button').click();
     await expect(p.getByTestId('held-card')).toHaveCount(2, { timeout: 30_000 });
-    for (const t of ['Customer notes', 'Meeting notes']) await expect(heldCard(p, t).getByTestId('held-step')).toContainText('This computer never saw this mandate itself. It shows what');
+    for (const t of ['Customer notes', 'Meeting notes']) await expect(heldCard(p, t).getByTestId('held-step')).toContainText('This card comes from the list of');
     await expect(p.getByText('Active (0)')).toBeVisible();
     await shot(p, 'a4-mandates-on-hold');
     await go(p, '/');
