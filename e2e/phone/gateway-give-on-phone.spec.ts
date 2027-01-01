@@ -506,9 +506,9 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
     const opened2 = await phoneGrantsNext(p, sb.recoveryCode, phone, read.priv, granted, 'the AI-proposed give');
     expect(opened2.give.bounds.write_daily_max).toBe(50);
     expect(opened2.intent).toBe('Keep the notes of the quotes.');
-    // Given from the card, unedited: the words are still the AI's for the phone.
+    // Given from the card, unedited: the phone is told that none of the words are the person's (an empty list), so they are still the AI's.
     expect(opened2.give.title).toBe('Notes');
-    expect(opened2.give.shown?.persons_words).toBeUndefined();
+    expect(opened2.give.shown?.persons_words).toEqual([]);
     await expect(card.getByTestId('give-touch-given')).toBeVisible({ timeout: 60_000 });
     await expect(card.getByTestId('give-touch-given').getByText('Signed')).toBeVisible();
     await shot('s3-card-given');
