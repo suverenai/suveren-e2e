@@ -198,7 +198,7 @@ async function joinedPhone(browser: Browser, phoneLabel: string, computerLabel: 
 /** From the "app closed" screen to the signed-in app: the passkey's touch, then the Devices tab. */
 async function openDevices(page: Page): Promise<void> {
   await page.goto(stack.appUrl);
-  await page.getByRole('button', { name: 'Open with a touch' }).click();
+  await page.getByRole('button', { name: 'Open with your screen lock' }).click();
   await page.getByRole('tab', { name: 'Devices', exact: true }).click();
   await expect(page.getByTestId('device-list')).toBeVisible({ timeout: 15_000 });
 }
@@ -348,7 +348,7 @@ test.describe('a computer admits the phone', () => {
     await expect(phone.page.getByTestId('rotate-offer')).toHaveCount(0);
     await phone.page.screenshot({ path: test.info().outputPath('dec96-2-phone-joined.png'), fullPage: true });
     await phone.page.getByRole('button', { name: 'Continue' }).click();
-    await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
+    await phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     await phone.page.getByRole('tab', { name: 'Devices', exact: true }).click();
     await expect(phone.page.getByTestId('identity-code')).toHaveText(await identityCodeOf(comp.root.did), { timeout: 15_000 });
     expect(await deviceNames(phone.page)).toEqual(['Office computer', 'My iPhone']);
@@ -399,7 +399,7 @@ test.describe('a computer admits the phone', () => {
     const { qr } = await offerQr(comp); // no mailbox
     const phone = await newPhone(browser, { passkeys: true });
     await startJoin(phone, qr);
-    await expect(phone.page.getByText('This code is not open any more. Show a new one and scan it again.')).toBeVisible({ timeout: 20_000 });
+    await expect(phone.page.getByText('This code no longer works. Show a new one and scan it again.')).toBeVisible({ timeout: 20_000 });
     await phone.context.close();
   });
 
@@ -560,7 +560,7 @@ test.describe('stage D3: replace the recovery code on the phone', () => {
     // DEC-96 (revises DEC-85): the join's done screen offers nothing; replacing is a plain section under Devices.
     await expect(page.getByTestId('rotate-offer')).toHaveCount(0);
     await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByRole('button', { name: 'Open with a touch' }).click();
+    await page.getByRole('button', { name: 'Open with your screen lock' }).click();
     await page.getByRole('tab', { name: 'Devices', exact: true }).click();
     await page.getByTestId('rotate-section').getByRole('button', { name: 'Make a new code' }).click();
 
@@ -631,7 +631,7 @@ test.describe('stage D3: confirm a computer\'s change to a connector login on th
 
   async function openRequests(page: Page): Promise<void> {
     await page.goto(stack.appUrl);
-    await page.getByRole('button', { name: 'Open with a touch' }).click();
+    await page.getByRole('button', { name: 'Open with your screen lock' }).click();
   }
 
   async function answerOf(phone: Awaited<ReturnType<typeof joinedPhone>>, requestId: string) {
@@ -674,7 +674,7 @@ test.describe('stage D3: confirm a computer\'s change to a connector login on th
     const card = phone.page.getByTestId('change-card');
     await expect(card.getByTestId('change-sentence')).toContainText('Remove the login of "Gmail".', { timeout: 20_000 });
     await card.getByTestId('change-deny').click();
-    await expect(card.getByTestId('change-denied')).toHaveText('Not allowed. Office Mac keeps the login of "Gmail".', { timeout: 20_000 });
+    await expect(card.getByTestId('change-denied')).toHaveText('Not allowed. Office Mac keeps the current login of "Gmail".', { timeout: 20_000 });
     await expect(card.getByTestId('change-dismiss')).toBeVisible();
     const answer = await answerOf(phone, sent.requestId);
     expect(answer.check).toBeUndefined();
@@ -774,7 +774,7 @@ test.describe('the phone admits a computer', () => {
     const joiner = await newJoiner(stack, 'Computer wrong mac');
     await startAdmit(joiner.qr);
     await joiner.run({ wrongMacCommit: true }); // the Authority Server cannot tell: it holds no MAC key
-    await expect(phone.page.getByText('Something is wrong with this pairing. Nothing was added. Start again.')).toBeVisible({ timeout: 20_000 });
+    await expect(phone.page.getByText('Something went wrong while adding the device. Nothing was added. Start again.')).toBeVisible({ timeout: 20_000 });
     expect(await deviceCount()).toBe(before);
     expect((await waitForMessage(stack, joiner.pairing, 'done')).body).toEqual({ refused: 'BAD_MESSAGE' });
   });
@@ -800,7 +800,7 @@ test.describe('the phone admits a computer', () => {
     const joiner = await newJoiner(stack, 'Computer swapped entry');
     await startAdmit(joiner.qr);
     await joiner.run({ openOtherEntry: true });
-    await expect(phone.page.getByText('Something is wrong with this pairing. Nothing was added. Start again.')).toBeVisible({ timeout: 20_000 });
+    await expect(phone.page.getByText('Something went wrong while adding the device. Nothing was added. Start again.')).toBeVisible({ timeout: 20_000 });
     await expect(phone.page.getByTestId('code-choice')).toHaveCount(0);
     expect(await deviceCount()).toBe(before);
     expect((await waitForMessage(stack, joiner.pairing, 'done')).body).toEqual({ refused: 'COMMIT_MISMATCH' });
@@ -879,10 +879,13 @@ test.describe('stage D3: give a mandate on the phone (plan 4.4 Transport, DEC-86
 
     // The phone: opened with a touch, the give opens full screen by itself (DEC-86), with what the computer prepared.
     await phone.page.goto(stack.appUrl);
-    await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
+    await phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     const card = phone.page.getByTestId('give-card');
     await expect(card).toBeVisible({ timeout: 20_000 });
-    await expect(card.getByTestId('give-title')).toHaveText('Sales · Quotes');
+    await expect(card.getByTestId('give-title')).toHaveText('New mandate for Sales');
+    // The title is the person's own here (no AI proposal behind it): labelled as the title, never as the AI's words.
+    await expect(card.getByTestId('card-own-title')).toHaveText('Title: Quotes');
+    await expect(card.getByTestId('approval-ai-text')).toHaveCount(0);
     await expect(card.getByTestId('give-from')).toContainText('Prepared on Office Mac');
     await expect(card.locator('[data-testid="mandate-intent-ai"] p')).toHaveText(intent);
     await expect(card.getByTestId('mandate-summary')).toBeVisible();
@@ -911,7 +914,7 @@ test.describe('stage D3: give a mandate on the phone (plan 4.4 Transport, DEC-86
     const phone = await joinedPhone(browser, 'Open Phone', 'Office Mac');
     const comp = phone.person;
     await phone.page.goto(stack.appUrl);
-    await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
+    await phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     await expect(phone.page.getByRole('tab', { name: 'Approvals' }).or(phone.page.getByRole('button', { name: 'Approvals', exact: true })).first()).toBeVisible({ timeout: 20_000 });
 
     // The computer prepares a give while the app is open (the gateway's `sendToPhone`).
@@ -982,7 +985,7 @@ test.describe('stage D3: give a mandate on the phone (plan 4.4 Transport, DEC-86
     let requests = 0;
     await phone.page.route(`${stack.asUrl}/**`, async (route) => { requests++; await new Promise((r) => setTimeout(r, 150)); await route.fallback(); });
     await phone.page.goto(stack.appUrl);
-    const openBtn = phone.page.getByRole('button', { name: 'Open with a touch' });
+    const openBtn = phone.page.getByRole('button', { name: 'Open with your screen lock' });
     await expect(openBtn).toBeVisible({ timeout: 20_000 });
     requests = 0;
     const t0 = Date.now();
@@ -1016,7 +1019,7 @@ test.describe('stage D3: give a mandate on the phone (plan 4.4 Transport, DEC-86
     const sealed = await encryptProposalContent(content, readers);
     expect((await http(stack.asUrl, 'POST', '/api/mandates/prepared', { token, body: { mandate_id: mandateId, mandate_version: 1, ciphertext: sealed.content.ciphertext, device_keys: sealed.content.encrypted_keys } })).status).toBe(201);
     await phone.page.goto(stack.appUrl);
-    await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
+    await phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     await expect(phone.page.getByRole('tab', { name: 'Approvals' }).or(phone.page.getByRole('button', { name: 'Approvals', exact: true })).first()).toBeVisible({ timeout: 20_000 });
     await phone.page.waitForTimeout(3000);
     await expect(phone.page.getByTestId('give-card')).toHaveCount(0);
@@ -1061,9 +1064,9 @@ test.describe('stage D3: change a mandate on the phone (mockup B1, DEC-90)', () 
     const p1 = mk(bounds, nowSec() + 3600);
     await seal(comp, token, state, { v: 2, mandate_id: mandateId, mandate_version: 1, scope, intent, give: { op: 'grant', profile, bounds, payload: p1, place: { authorization_id: authz1, group_id: groupId, replaces: null, chain_dids: [comp.root.did] }, title: 'Quotes', prepared_at: nowSec() } }, 1);
     await phone.page.goto(stack.appUrl);
-    await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
+    await phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     const card = phone.page.getByTestId('give-card');
-    await expect(card.getByTestId('give-title')).toHaveText('Sales · Quotes', { timeout: 20_000 });
+    await expect(card.getByTestId('give-title')).toHaveText('New mandate for Sales', { timeout: 20_000 });
     await card.getByTestId('btn-give').click();
     await signedWithoutAlarm(phone.page, computerTakesIt(comp, token, mandateId, 1, 0));
     return { phone, comp, token, state, profile, bounds, scope, intent, groupId, mandateId, authz1, mk, p1 };
@@ -1078,9 +1081,9 @@ test.describe('stage D3: change a mandate on the phone (mockup B1, DEC-90)', () 
     await seal(v.comp, v.token, v.state, { v: 2, mandate_id: v.mandateId, mandate_version: 2, scope: v.scope, intent: v.intent, give: { op: 'change', profile: v.profile, bounds: bounds2, payload: p2, place: { authorization_id: authz2, group_id: v.groupId, replaces: v.authz1, chain_dids: [v.comp.root.did] }, title: 'Quotes', prepared_at: nowSec(), previous } }, 2);
 
     await v.phone.page.reload();
-    await v.phone.page.getByRole('button', { name: 'Open with a touch' }).click();
+    await v.phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     const card = v.phone.page.getByTestId('give-card');
-    await expect(card.getByTestId('give-title')).toHaveText('Change the mandate for Quotes', { timeout: 20_000 });
+    await expect(card.getByTestId('give-title')).toHaveText('Change the mandate for Sales', { timeout: 20_000 });
     // the gateway's change rows: the old value crossed out, then the new one
     const row = card.locator('[data-testid="change-row"]').filter({ hasText: '3' }).first();
     await expect(row).toBeVisible();
@@ -1111,7 +1114,7 @@ test.describe('stage D3: change a mandate on the phone (mockup B1, DEC-90)', () 
     const previous = { profile: v.profile, bounds: { ...v.bounds, value_max: 50 }, scope: v.scope, intent: v.intent, expires_at: (v.p1 as any).expires_at, mandate_version: 1 };
     await seal(v.comp, v.token, v.state, { v: 2, mandate_id: v.mandateId, mandate_version: 2, scope: v.scope, intent: v.intent, give: { op: 'change', profile: v.profile, bounds: bounds2, payload: p2, place: { authorization_id: `authz_${randomUUID()}`, group_id: v.groupId, replaces: v.authz1, chain_dids: [v.comp.root.did] }, title: 'Quotes', prepared_at: nowSec(), previous } }, 2);
     await v.phone.page.reload();
-    await v.phone.page.getByRole('button', { name: 'Open with a touch' }).click();
+    await v.phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     await expect(v.phone.page.getByRole('tab', { name: 'Approvals' }).or(v.phone.page.getByRole('button', { name: 'Approvals', exact: true })).first()).toBeVisible({ timeout: 20_000 });
     await v.phone.page.waitForTimeout(3000);
     await expect(v.phone.page.getByTestId('give-card')).toHaveCount(0);
@@ -1175,7 +1178,7 @@ test.describe('the phone\'s home screen (Andreas 2026-11-23, shared pages 2026-1
     expect(gatewayTitles).toEqual([setupTitle, 'Records · Meeting notes'].sort());
 
     await phone.page.goto(stack.appUrl);
-    await phone.page.getByRole('button', { name: 'Open with a touch' }).click();
+    await phone.page.getByRole('button', { name: 'Open with your screen lock' }).click();
     const empty = phone.page.getByTestId('queue-empty');
     await expect(empty).toHaveText('Nothing waiting for you.', { timeout: 30_000 });
     // The phone shows no page title (the selected tab names the page); the heading stays for screen readers, 1 px big. The empty text sits
@@ -1266,7 +1269,7 @@ test.describe('WebKit', () => {
       // It must say WHICH ability is missing, in the app's own sentences; the Ed25519 / X25519 sentence means this WebKit is too old.
       const lines = await needs.locator('li').allTextContents();
       test.info().annotations.push({ type: 'webkit-needs', description: lines.join(' | ') });
-      for (const l of lines) expect(l).toMatch(/^(A screen lock|A newer system|A browser that can keep data|The app opened from its icon)/);
+      for (const l of lines) expect(l).toMatch(/^(A screen lock|A newer system|A browser that can keep data|Its own icon on your home screen)/);
     } else {
       test.info().annotations.push({ type: 'webkit-needs', description: 'none: this WebKit reports a platform authenticator' });
     }

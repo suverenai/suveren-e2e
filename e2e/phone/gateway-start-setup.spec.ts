@@ -36,7 +36,7 @@ import { http, show, stackFromEnv, type PhoneStack } from '../../src/helpers/pho
  */
 function stillMissingText(asUrl: string): RegExp {
   const host = new URL(asUrl).host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^Still missing: press Connect on the (suveren\\.ai|${host}) page in that tab\\.$`);
+  return new RegExp(`^Press Connect on the (suveren\\.ai|${host}) page in the other tab\\.$`);
 }
 
 const unavailable = process.env.HAP_E2E_PHONE_UNAVAILABLE ?? process.env.HAP_E2E_PHONE_GW_UNAVAILABLE;
@@ -200,7 +200,7 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
 
   // 3. The gateway page goes on by itself: the unlock password, naming the connected account.
   await expect(page.getByRole('heading', { name: 'Set an unlock password' })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(`Connected to the account of ${account.name} (${account.email}).`)).toBeVisible();
+  await expect(page.getByText(`Connected to ${account.name}'s account (${account.email}).`)).toBeVisible();
   await shot(page, info, 'a-password');
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
   await page.getByLabel('Password again').fill(PASSWORD);
@@ -304,7 +304,7 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
   await pageD.getByRole('button', { name: 'Connect', exact: true }).click();
   await confirmOnAs(await popupDP, info, account2.email, false, 'c2');
   await expect(pageD.getByRole('heading', { name: 'Set an unlock password' })).toBeVisible({ timeout: 30_000 });
-  await expect(pageD.getByText(`Connected to the account of ${account2.name} (${account2.email}).`)).toBeVisible();
+  await expect(pageD.getByText(`Connected to ${account2.name}'s account (${account2.email}).`)).toBeVisible();
   await shot(pageD, info, 'c2-password');
   await other.close();
 
@@ -325,7 +325,7 @@ test('DEC-93 + DEC-91: a new gateway starts at Connect without an account key, t
   expect(s7.signIn, 'no account-key sign-in after the unlock').toBe(false);
 });
 
-test('the Connect waiting page says what is missing, and after 45 s offers "Start again"', async ({ page, context }, info) => {
+test('the Connect waiting page says what is missing, and after 45 s offers "Start connecting again"', async ({ page, context }, info) => {
   test.setTimeout(180_000);
   const gw = await freshGateway('setup-w');
   // Playwright's clock (not a test hook in the product): the page's 45-second timer runs on it; fastForward moves it on.
@@ -337,12 +337,12 @@ test('the Connect waiting page says what is missing, and after 45 s offers "Star
   const popup = await popupP;
   await popup.close(); // the person closed the tab without pressing Connect
   await expect(page.getByText(stillMissingText(stack.asUrl))).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole('button', { name: 'Start again' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Start connecting again' })).toHaveCount(0);
   await shot(page, info, 'c-waiting');
   await page.clock.fastForward(46_000);
   await expect(page.getByText('Nothing has arrived yet.')).toBeVisible({ timeout: 10_000 });
   await shot(page, info, 'c-stuck');
-  await page.getByRole('button', { name: 'Start again' }).click();
+  await page.getByRole('button', { name: 'Start connecting again' }).click();
   await expect(page.getByRole('heading', { name: 'Connect to your Suveren account' })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeEnabled();
   await shot(page, info, 'c-start-again');

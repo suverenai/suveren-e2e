@@ -126,7 +126,7 @@ async function cardText(): Promise<{ text: string; hasEdit: boolean }> {
     const box = page.locator('[data-testid="sealed-values"]').first();
     await box.waitFor({ timeout: 20_000 });
     await page.locator('[data-testid="mandate-facts"]').first().waitFor({ timeout: 20_000 });
-    const parts = await Promise.all(['approval-summary'].map((id) => page.getByTestId(id).first().innerText().catch(() => '')));
+    const parts = await Promise.all(['approval-summary', 'approval-ai-text'].map((id) => page.getByTestId(id).first().innerText().catch(() => '')));
     const text = [...parts, await box.innerText()].join('\n');
     if (process.env.HAP_E2E_SHOW_CARD) console.error('[DL E2E] card:\n' + text);
     return { text, hasEdit: (await page.locator('[data-testid="edit-before-signing"]').count()) > 0 };
@@ -243,7 +243,8 @@ describe.skipIf(!available)('delegation outside simulation mode: bounded by the 
 
   it('in the browser, the card shows what would be signed — and offers Edit before signing', async () => {
     const { text, hasEdit } = await cardText();
-    expect(text).toMatch(/Sales/);
+    // The headline is the action and the area; the AI's title stands below it, labelled.
+    expect(text).toMatch(/^New mandate for Sales\nWRITTEN BY THE AI[\s:]*Innendienst Angebote$/im);
     expect(text).toContain('same day');
     expect(text).toMatch(/Written by the AI/i);
     expect(hasEdit).toBe(true);

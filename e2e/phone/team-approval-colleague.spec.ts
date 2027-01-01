@@ -404,6 +404,12 @@ test('an existing team: the admin starts the list, a colleague is added, the col
     await shotB('4-on-the-list');
 
     T('4 colleague added');
+    // No support (gateway #452): a member's message ends "Tell {name}, your team admin." with the name the admin SIGNED in the list
+    // this gateway verified, never one from the Authority Server's records. Each gateway says which side it stands on.
+    const trustB = await call(gwB, 'GET', '/api/mandate/team-trust?refresh=1');
+    expect(trustB.json, showRes(trustB)).toMatchObject({ state: 'verified', self: 'member', adminName: 'Anna Admin' });
+    const trustA = await call(gwA, 'GET', '/api/mandate/team-trust?refresh=1');
+    expect(trustA.json, showRes(trustA)).toMatchObject({ state: 'verified', self: 'admin' });
     // ── 5. A person in the team but not on the list is refused as an approver ────────
     await setTeam([bob.userId, carol.userId]);
     const outsider = await call(gwA, 'POST', '/api/mandate/prepare', REQUEST);
@@ -515,6 +521,49 @@ test('an existing team: the admin starts the list, a colleague is added, the col
       await giveCheck(card2);
       await card2.getByTestId('btn-approve').click();
       await until('the second action ran after the colleague approved', async () => ((await recordTitles(gwA.dataDir)).includes('Second big invoice') ? true : undefined), 120_000, 1_000);
+
+      // ── 7b. Review: the colleague's approval above the cap is in, and the owner still approves (0.8 Group roles, rule 7) ──
+      // The card on the colleague's page says so in words (independent review 2027-01-01), never "nothing more is needed";
+      // the action runs only after the owner approved on her own page. The two automatic mandates end first, so this one is the AI's.
+      for (const id of [authorizationId, own2.json.authorizationId as string]) {
+        const ended = await call(gwA, 'POST', '/api/mandate/revoke', withCheck({ authorizationId: id }));
+        expect(ended.status, showRes(ended)).toBeLessThan(300);
+      }
+      const REVIEW = { ...REQUEST, mode: 'review', title: 'Supplier payments (review)' };
+      const rp = await call(gwA, 'POST', '/api/mandate/prepare', REVIEW);
+      expect(rp.json.blocked, showRes(rp)).toBeFalsy();
+      expect(rp.json.mode, showRes(rp)).toBe('review');
+      const rs = await call(gwA, 'POST', '/api/mandate/sign', withCheck({ ...REVIEW, planHash: rp.json.planHash }));
+      expect(rs.status, showRes(rs)).toBe(200);
+      // by id: list-authorizations names each mandate's area twice on its line, so a word count says nothing
+      const reviewId = rs.json.authorizationId as string;
+      const endedIds = [authorizationId, own2.json.authorizationId as string];
+      await until('the Review mandate is live for the AI and the ended ones are not', async () => {
+        const t = (await callTool(agent, 'list-authorizations', {})).text;
+        return t.includes(`Mandate id: ${reviewId}`) && endedIds.every((id) => !t.includes(`Mandate id: ${id}`)) ? true : undefined;
+      }, 60_000, 1_000);
+      const rev = await callTool(agent, 'payments__create_record', { type: 'note', title: 'Reviewed big invoice', content: 'x', tags: tagsOf(12) });
+      const third = /Proposal ID: (\S+?)\./.exec(rev.text)?.[1];
+      expect(third, rev.text).toBeTruthy();
+      await pageB.goto(`${gwB.url}/approvals`);
+      await unlockIfAsked(pageB, '/approvals');
+      const card3 = await openCard(pageB, third!);
+      await giveCheck(card3);
+      await card3.getByTestId('btn-approve').click();
+      await expect(card3).toContainText('You approved this request. It runs only after Anna Admin approves it too.', { timeout: 60_000 });
+      await expect(card3).not.toContainText(/nothing more is needed/i);
+      await shotB('7b-colleague-approved-owner-still-approves');
+      await pageA.waitForTimeout(3_000);
+      expect(await recordTitles(gwA.dataDir), 'nothing ran on the colleague\'s approval alone').not.toContain('Reviewed big invoice');
+      // the owner approves on her page: now it runs, once
+      await pageA.goto(`${gwA.url}/approvals`);
+      await unlockIfAsked(pageA, '/approvals');
+      const ownerCard = await openCard(pageA, third!);
+      await giveCheck(ownerCard);
+      await ownerCard.getByTestId('btn-approve').click();
+      await until('the Review action ran after the owner approved too', async () => ((await recordTitles(gwA.dataDir)).includes('Reviewed big invoice') ? true : undefined), 120_000, 1_000);
+      expect((await recordTitles(gwA.dataDir)).filter((t) => t === 'Reviewed big invoice'), 'it ran once').toHaveLength(1);
+      T('7b review: colleague, then owner');
 
       // ── 8. An Authority Server that now says "no list" after this gateway PINNED one must not get a second version 1 ──
       // (a hacked or rolled-back server hiding the list the admin signed): the list rows are removed under the running gateway.
