@@ -208,7 +208,7 @@ describe('A3-1, A6-2, A6-5 on the real Authority Server', () => {
     expect(m.status, JSON.stringify(m.body)).toBe(201);
     const id = m.body.authorization_id as string;
     const byCarol = await charge(carol, id, 10);
-    // Answered like a mandate that does not exist (protocol.md, Ticket Issuance stage 2); up to 0.6.4 a 403 of its own.
+    // Answered like a mandate that does not exist (protocol.md, Ticket Issuance stage 2); older servers send a 403 of its own.
     expect(['404 MANDATE_NOT_FOUND', '403 NOT_AUTHORIZED_FOR_MANDATE']).toContain(`${byCarol.status} ${errCode(byCarol.body)}`);
     const filed = await api('POST', '/api/proposals', carol.apiKey, {
       authorization_id: id, profile_id: CHARGE, tool: 'mollie__CreatePayment', tool_args: { amount: 10 }, execution_context: { amount: 10, currency: 'EUR' },

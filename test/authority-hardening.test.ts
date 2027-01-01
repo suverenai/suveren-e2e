@@ -134,7 +134,7 @@ describe('H2 — receipt rejects a caller who does not own the attestation', () 
 
     // Bob is authenticated but is neither the creator nor a member of Alice's group.
     // protocol.md, Ticket Issuance stage 2: a mandate that is not the caller's is answered like one that does not
-    // exist, 404 MANDATE_NOT_FOUND. Authority Servers up to 0.6.4 answer 403 NOT_AUTHORIZED_FOR_MANDATE instead.
+    // exist, 404 MANDATE_NOT_FOUND. Older Authority Servers answer 403 NOT_AUTHORIZED_FOR_MANDATE instead.
     const r = await sp.postTicket(bobKey, receiptBody(att.authorization_id));
 
     const err = (r.body.errors as Array<Record<string, unknown>>)[0];
