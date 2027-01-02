@@ -122,7 +122,7 @@ test('1. policy AppOrigin: IT\'s address is the one the gateway holds for the ph
   await page.getByRole('button', { name: 'Add a phone' }).click();
   await page.getByRole('button', { name: 'Show the code' }).click();
   const host = new URL(IT_APP_ORIGIN).host;
-  await expect(page.getByText(`On your phone, open ${host}, choose Add this phone to my account, and scan this code.`, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(`On your phone, open ${host}. Press Scan the code there, then scan this code.`, { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(new URL(OTHER_APP_ORIGIN).host)).toHaveCount(0);
   await expect(page.getByTestId('pairing-qr')).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();

@@ -253,7 +253,7 @@ test('Touch ID on the gateway page: set-up, unlock, give, the card in place, an 
     await page.getByRole('button', { name: 'Add a phone' }).click();
     await page.getByRole('button', { name: 'Show the code' }).click();
     const appHost = new URL(process.env.HAP_E2E_PHONE_APP_URL!).host;
-    await expect(page.getByText(`On your phone, open ${appHost}, choose Add this phone to my account, and scan this code.`, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(`On your phone, open ${appHost}. Press Scan the code there, then scan this code.`, { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('pairing-qr')).toBeVisible();
     await shot('t10-add-phone-code');
     await page.getByRole('button', { name: 'Cancel' }).click();
