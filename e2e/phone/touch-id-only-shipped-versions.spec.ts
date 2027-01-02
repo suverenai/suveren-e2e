@@ -22,7 +22,7 @@ import { ProcessManager } from '../../src/helpers/process-manager';
 import { e2ePort } from '../../src/helpers/ports';
 import { newSecret, startControlPlane, startMcpServer, PROFILES_DIR, type StackOptions } from '../../src/helpers/gateway-stack';
 import { profilesDirWithout } from '../../src/helpers/local-profiles';
-import { newestProfileId } from '../../src/helpers/profiles';
+import { loadProfile, newestProfileId } from '../../src/helpers/profiles';
 import { connectDb, enrolmentCode, http, newPerson, show, until, stackFromEnv, type PhoneStack } from '../../src/helpers/phone-app';
 import { typeTitle } from '../../src/helpers/give-page';
 
@@ -70,6 +70,15 @@ test.afterAll(async () => {
   for (const d of [dir, olderDir]) if (d) rmSync(d, { recursive: true, force: true });
 });
 
+/** An answer for every field the profile declares: its default, else its first allowed value. Read from the profile, so a new field needs no edit here. */
+function answersFor(id: string, schema: 'boundsSchema' | 'scopeSchema'): Record<string, string | number> {
+  const fields = (loadProfile(id, PROFILES_DIR)[schema] as { fields?: Record<string, { default?: string | number; enum?: string[]; type?: string; boundType?: { values?: string[] } }> } | undefined)?.fields ?? {};
+  return Object.fromEntries(Object.entries(fields).filter(([k]) => k !== 'profile').map(([k, f]) => {
+    const v = f.default ?? f.enum?.[0] ?? f.boundType?.values?.[0] ?? (f.type === 'number' ? 1 : undefined);
+    if (v === undefined) throw new Error(`${id}: no default and no allowed value for ${k}; give this test an answer for it`);
+    return [k, v];
+  }));
+}
 async function unlockOnPage(page: Page): Promise<void> {
   await page.goto(gw);
   await page.getByRole('textbox', { name: 'Password' }).fill(PASSWORD, { timeout: 30_000 });
@@ -123,7 +132,7 @@ test('an older gateway gives Setup under its own newest version; after its updat
 
   // The limits page's answers, then the give page and the touch.
   await page.evaluate((gate) => { sessionStorage.setItem('agentGate', JSON.stringify(gate)); }, {
-    bounds: { profile: OLDER, read_access: 'unlimited', brief_daily_max: 5, mandate_daily_max: 30 }, context: { allowed_profiles: 'sales', allowed_modes: 'review' },
+    bounds: { profile: OLDER, ...answersFor(OLDER, 'boundsSchema') }, context: answersFor(OLDER, 'scopeSchema'),
     gateContent: { intent: 'The AI prepares the mandates its work needs. I decide.' }, ttlConfig: { default: 3_600, max: 86_400 },
   });
   await goInPage(page, '/mandates/new/sign');

@@ -28,6 +28,8 @@ const AS_URL = `http://localhost:${AS_PORT}`;
 const NEWER = newestProfileId('customers', PROFILES_DIR); // listed by the server only
 const OLDER_DIR = profilesDirWithout(PROFILES_DIR, (id) => id === NEWER || /\/records@/.test(id));
 const SHIPPED = newestProfileId('customers', OLDER_DIR);
+/** The shipped version before it: where a mandate given some time ago still is. */
+const BEFORE = newestProfileId('customers', profilesDirWithout(OLDER_DIR, (id) => id === SHIPPED));
 const KNOWN = Object.keys((JSON.parse(readFileSync(join(OLDER_DIR, 'index.json'), 'utf8')) as { profiles: Record<string, string> }).profiles);
 
 const LIMITS = { read_access: 'unlimited', export_access: 'none', write_daily_max: 5, delete_daily_max: 0, setup_daily_max: 0 };
@@ -52,6 +54,22 @@ const page = async (method: string, path: string, body?: unknown) => {
   const res = await cp.authed(apiKey, method, path, body);
   return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, any> };
 };
+/** The person approves; the decision carries the fingerprint of the sealed content, as the approval card's does. */
+async function approve(proposal: string): Promise<void> {
+  const row = ((await as('GET', '/api/proposals?domain=owner')).body.proposals as Array<{ id: string; content: { hash: string } }>).find((p) => p.id === proposal);
+  const ok = await as('POST', `/api/proposals/${proposal}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: row?.content.hash });
+  expect(ok.status, JSON.stringify(ok.body)).toBeLessThan(300);
+}
+/** The mandate that appeared after `before`. */
+async function appeared(before: string[]): Promise<Row | undefined> {
+  for (let i = 0; i < 60; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    const made = (await active()).find((m) => !before.includes(m.authorization_id));
+    if (made) return made;
+  }
+  return undefined;
+}
+
 /** The mandate is still active at the server a moment later, and this gateway honours it (its own list of mandates in force). */
 async function staysUsable(id: string, profile: string): Promise<void> {
   await new Promise((r) => setTimeout(r, 3_000));
@@ -106,7 +124,7 @@ describe('only profile versions this gateway ships (an older gateway, a newer se
     const r = await page('POST', '/api/mandate/sign', { ...GIVE, profile: NEWER });
     expect(r.status, JSON.stringify(r.body)).toBe(422);
     expect(r.body.code).toBe('gateway_outdated');
-    expect(r.body.message).toMatch(/^Update the gateway first: it does not know version [\d.]+ of \w+\.$/);
+    expect(r.body.message).toMatch(/^This mandate uses \w+ [\d.]+, which needs a newer gateway\. Update the gateway, then try again\.$/);
     expect(await issued(), 'nothing was signed').toBe(before);
   });
 
@@ -114,7 +132,7 @@ describe('only profile versions this gateway ships (an older gateway, a newer se
     const before = await issued();
     const r = await page('POST', '/api/mandate/sign', { ...GIVE, profile: 'records', limits: {}, scope: {} });
     expect(r.status, JSON.stringify(r.body)).toBe(422);
-    expect(r.body.message).toMatch(/^Update the gateway first: the Authority Server offers \w+ only in a version this gateway does not know\.$/);
+    expect(r.body.message).toMatch(/^\w+ needs a newer gateway\. Update the gateway, then try again\.$/);
     expect(await issued(), 'nothing was signed').toBe(before);
   });
 
@@ -130,16 +148,49 @@ describe('only profile versions this gateway ships (an older gateway, a newer se
     } }));
     const proposal = /Proposal ID: ([a-f0-9-]+)/.exec(answer)?.[1];
     expect(proposal, answer).toBeTruthy();
-    // The decision carries the fingerprint of the sealed content, as the approval card's does.
-    const row = ((await as('GET', '/api/proposals?domain=owner')).body.proposals as Array<{ id: string; content: { hash: string } }>).find((p) => p.id === proposal);
-    const ok = await as('POST', `/api/proposals/${proposal}/resolve`, { action: 'commit', domain: 'owner', proposalContentHash: row?.content.hash });
-    expect(ok.status, JSON.stringify(ok.body)).toBeLessThan(300);
-    let made: Row | undefined;
-    for (let i = 0; i < 60 && !made; i++) {
-      await new Promise((r) => setTimeout(r, 500));
-      made = (await active()).find((m) => !before.includes(m.authorization_id));
-    }
+    await approve(proposal!);
+    const made = await appeared(before);
     expect(made?.profileId).toBe(SHIPPED);
     await staysUsable(made!.authorization_id, SHIPPED);
   }, 90_000);
+
+  it('the AI proposes a change of a mandate on an older version: it moves to the newest shipped version, not the newest listed', async () => {
+    const given = await page('POST', '/api/mandate/sign', { ...GIVE, profile: BEFORE, title: 'On an older version' });
+    expect(given.status, JSON.stringify(given.body)).toBe(200);
+    await staysUsable(given.body.authorizationId, BEFORE);
+    const before = (await active()).map((m) => m.authorization_id);
+    const answer = textOf(await agent.callTool({ name: 'setup__change_mandate', arguments: { mandate_id: given.body.authorizationId, limits: { write_daily_max: 7 } } }));
+    const proposal = /Proposal ID: ([a-f0-9-]+)/.exec(answer)?.[1];
+    expect(proposal, answer).toBeTruthy();
+    await approve(proposal!);
+    const made = await appeared(before);
+    expect(made?.profileId).toBe(SHIPPED);
+    await staysUsable(made!.authorization_id, SHIPPED);
+  }, 90_000);
+
+  it('a team whose admin enabled only the newer version: update the gateway, not "ask an admin"', async () => {
+    const team = await as('POST', '/api/groups', { name: `Garten ${Date.now()}` });
+    expect(team.status, JSON.stringify(team.body)).toBeLessThan(300);
+    const groupId = team.body.group.id as string;
+    const put = await as('PUT', `/api/groups/${groupId}/profile-config/${encodeURIComponent(NEWER)}`, { approvers: [], grantors: 'all' });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const before = await issued();
+    const r = await page('POST', '/api/mandate/sign', { ...GIVE, team: groupId, profile: 'customers' });
+    expect(r.status, JSON.stringify(r.body)).toBe(422);
+    expect(r.body.code).toBe('gateway_outdated');
+    expect(r.body.message).toMatch(new RegExp(`^Your team uses \\w+ ${NEWER.split('@')[1].replace('.', '\\.')}, which needs a newer gateway\\. Update the gateway, then try again\\.$`));
+    expect(await issued(), 'nothing was signed').toBe(before);
+  });
+
+  it('the MCP server is down: no list of areas instead of an unchecked one, and nothing is given', async () => {
+    const before = await issued();
+    await pm.stopProcess('mcp', { confirmDownUrl: `http://localhost:${PORTS.mcp}/health` });
+    const list = await page('GET', '/api/profiles');
+    expect(list.status).toBe(503);
+    expect(list.body).toEqual({ error: 'shipped_profiles_unreadable', code: 'shipped_profiles_unreadable', message: 'The gateway could not read its areas. Try again in a moment.' });
+    const r = await page('POST', '/api/mandate/sign', { ...GIVE, profile: 'customers' });
+    expect(r.status, JSON.stringify(r.body)).toBe(422);
+    expect(r.body.message).toBe('The gateway could not read its areas. Nothing was given. Try again in a moment.');
+    expect(await issued(), 'nothing was signed').toBe(before);
+  }, 60_000);
 });
