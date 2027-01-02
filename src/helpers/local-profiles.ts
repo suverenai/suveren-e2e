@@ -64,3 +64,25 @@ export function profilesDirWithFixtures(baseDir: string, fixtures: Array<Record<
   writeFileSync(join(dir, 'index.json'), JSON.stringify(index));
   return dir;
 }
+
+/**
+ * A throwaway copy of `baseDir` whose index.json lists no profile for which `leaveOut` answers true: the profiles of an OLDER
+ * gateway, beside an Authority Server that serves `baseDir` as it is. Throws when nothing was left out (the test would prove nothing).
+ */
+export function profilesDirWithout(baseDir: string, leaveOut: (id: string) => boolean): string {
+  const dir = mkdtempSync(join(tmpdir(), 'hap-e2e-profiles-'));
+  cpSync(baseDir, dir, { recursive: true, dereference: true, filter: (src) => !src.includes('/.git') && !src.includes('node_modules') });
+  const index = JSON.parse(readFileSync(join(baseDir, 'index.json'), 'utf8')) as { profiles: Record<string, string> };
+  const kept = Object.entries(index.profiles).filter(([id]) => !leaveOut(id));
+  if (kept.length === Object.keys(index.profiles).length) throw new Error(`profilesDirWithout: nothing of ${baseDir} was left out`);
+  writeFileSync(join(dir, 'index.json'), JSON.stringify({ ...index, profiles: Object.fromEntries(kept) }));
+  return dir;
+}
+
+/** Changes one word in the copy of `id` under `dir` (a throwaway copy, never a checkout): the same version, other content. */
+export function changeProfileCopy(dir: string, id: string): void {
+  const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')) as { profiles: Record<string, string> };
+  const file = join(dir, index.profiles[id]);
+  const profile = JSON.parse(readFileSync(file, 'utf8')) as { description?: string };
+  writeFileSync(file, JSON.stringify({ ...profile, description: `${profile.description ?? ''} (edited)` }));
+}
