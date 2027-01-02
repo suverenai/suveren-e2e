@@ -365,6 +365,10 @@ test('a computer without Touch ID: the give page sends the mandate to the phone,
     const badId = /Proposal ID: (\S+?)\./.exec(bad.text)?.[1];
     expect(badId, bad.text).toBeTruthy();
     const badCard = await openCard(badId!);
+    // The version the mandate goes under stands beside the area, in words; the profile's id is nowhere on the card, folded rows included.
+    const records = (await import('../../src/helpers/profiles')).newestProfileId('records', process.env.HAP_E2E_PROFILES_DIR ?? join(import.meta.dirname, '..', '..', '..', 'hap-profiles'));
+    await expect(badCard.locator('[data-testid="approval-type"] .av3-area')).toHaveText(`Records ${records.split('@')[1]}`);
+    expect(await badCard.textContent()).not.toMatch(/profile.?id|hap-profiles/i);
     await shot('f1-card-before');
     const badUrl = page.url();
     await badCard.getByTestId('btn-approve').click();
