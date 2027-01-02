@@ -4,11 +4,12 @@
  * Two faults met by gateways up to 0.58 when a new version of an area (here the newest `delegation`, the Setup mandate) is on the
  * Authority Server:
  *   1. a gateway that does not ship it yet offered it, and the mandate was revoked right after the person's touch;
- *   2. a gateway that does ship it moves a mandate to it on Extend; in a team whose admin had not enabled it yet, the page said
- *      "The mandate was not ended. Nothing changed. Try again.", the words of a failed End, instead of the gateway's reason.
+ *   2. a gateway that does ship it moved a mandate to it on Extend; in a team whose admin had not enabled it yet, nobody could extend, and
+ *      the page said "The mandate was not ended. Nothing changed. Try again.", the words of a failed End. Now the mandate is extended on
+ *      its own version while the newer one waits, when the newer ones only add permission; otherwise the page says what the admin does.
  *
  * Real: the Authority Server (device keys on, every version of the local hap-profiles checkout), the gateway built from source, first
- * with the newest `delegation` left out of its own profiles (an older gateway), then the same data folder with all of them (the same
+ * with the newest `delegation` versions left out of its own profiles (an older gateway), then the same data folder with all of them (the same
  * gateway after an update), the unlock helper's DEBUG build doing the Touch ID check in software, the page in a real browser.
  *
  * Runs in touchid.yml (its filter `touch-id` matches this file's name).
@@ -44,8 +45,7 @@ const versionOf = (id: string) => id.split('@')[1];
 
 let stack: PhoneStack;
 let db: pg.Client;
-let dir: string;
-let olderDir: string;
+const folders: string[] = [];
 let options: StackOptions;
 const pm = new ProcessManager();
 
@@ -58,19 +58,11 @@ test.beforeAll(async () => {
   if (!helper || unavailable) return;
   stack = stackFromEnv();
   db = await connectDb(stack);
-  dir = mkdtempSync(join(tmpdir(), 'hap-e2e-shipped-'));
-  olderDir = profilesDirWithout(PROFILES_DIR, (id) => id === NEWER);
-  changeProfileCopy(olderDir, DIFFERS);
-  options = {
-    dataDir: dir, ports: PORTS, secret: newSecret(), asUrl: stack.asUrl,
-    extraEnv: { SUVEREN_DEVICE_KEYS: 'on', SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_HELPER_APP: helper, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' },
-  };
-  await startGateway(olderDir);
 });
 test.afterAll(async () => {
   await pm.killAll();
   await db?.end().catch(() => undefined);
-  for (const d of [dir, olderDir]) if (d) rmSync(d, { recursive: true, force: true });
+  for (const d of folders) rmSync(d, { recursive: true, force: true });
 });
 
 /** An answer for every field the profile declares: its default, else its first allowed value. Read from the profile, so a new field needs no edit here. */
@@ -92,11 +84,25 @@ async function goInPage(page: Page, path: string): Promise<void> {
   await page.evaluate((to) => { window.history.pushState({}, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }, path);
 }
 
-test('an older gateway gives Setup under its own newest version; after its update, Extend names what the team admin must do', async ({ page }, testInfo) => {
+/** The signable versions of Setup, newest first, as the checkout has them. */
+const VERSIONS = ['0.7', '0.6', '0.5'].map((v) => `${NEWER.split('@')[0]}@${v}`);
+// 0.6 → 0.7 only lengthens the maximum duration; 0.5 → 0.6 changes what "areas" means, so 0.5 never stands in.
+for (const c of [{ has: VERSIONS[1], standsIn: true }, { has: VERSIONS[2], standsIn: false }]) test(`an older gateway gives Setup under ${versionOf(c.has)}; after its update, Extend ${c.standsIn ? 'stays on it while the newer one waits' : 'says what the team admin must do'}`, async ({ page }, testInfo) => {
+  test.skip(NEWER !== VERSIONS[0], `needs delegation@0.7 as the newest in ${PROFILES_DIR}`);
   test.setTimeout(300_000);
   const shot = async (n: string) => { const path = testInfo.outputPath(`${n}.png`); await page.screenshot({ path, fullPage: true }); await testInfo.attach(n, { path, contentType: 'image/png' }); };
-  const OLDER = newestProfileId('delegation', olderDir);
-  expect(OLDER).not.toBe(NEWER);
+  const OLDER = c.has;
+  const olderDir = profilesDirWithout(PROFILES_DIR, (id) => VERSIONS.slice(0, VERSIONS.indexOf(c.has)).includes(id));
+  changeProfileCopy(olderDir, DIFFERS);
+  const dir = mkdtempSync(join(tmpdir(), 'hap-e2e-shipped-'));
+  folders.push(dir, olderDir);
+  options = {
+    dataDir: dir, ports: PORTS, secret: newSecret(), asUrl: stack.asUrl,
+    extraEnv: { SUVEREN_DEVICE_KEYS: 'on', SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_HELPER_APP: helper!, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' },
+  };
+  await pm.killAll();
+  await startGateway(olderDir);
+  expect(newestProfileId('delegation', olderDir)).toBe(OLDER);
 
   // A team account whose admin enabled the older version only (as the Configure form saves it: everyone may give, no approvers).
   const p = await newPerson(stack, 'Shipped versions');
@@ -109,6 +115,7 @@ test('an older gateway gives Setup under its own newest version; after its updat
     expect(put.status, show(put)).toBe(200);
   };
   await enable(OLDER);
+  await enable(DIFFERS);
 
   // The computer: signed in, password set, its device chain with a check key made by the debug helper.
   const login = await fetch(`${gw}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': p.apiKey }, body: '{}' });
@@ -127,7 +134,6 @@ test('an older gateway gives Setup under its own newest version; after its updat
 
   // A version whose copies differ is refused when the give is prepared, that is before any touch.
   const differs = await fetch(`${gw}/api/mandate/prepare`, { method: 'POST', headers, body: JSON.stringify({ team: groupId, profile: DIFFERS, limits: answersFor(DIFFERS, 'boundsSchema'), scope: answersFor(DIFFERS, 'scopeSchema'), intent: 'x', mode: 'review', ttlSeconds: 3_600, title: 'x', discloseIdentity: false }) });
-  // (the account is in a team: the team's settings are asked after the copy is compared)
   expect(await differs.json()).toMatchObject({ code: 'profile_differs' });
 
   // 1. The picker: the Setup card is offered, under the version this gateway ships.
@@ -170,27 +176,49 @@ test('an older gateway gives Setup under its own newest version; after its updat
   await goInPage(page, '/mandates');
   const card = page.getByTestId('mandate-card').first();
   await expect(card).toBeVisible({ timeout: 30_000 });
-  const extend = async () => {
+  const openExtend = async () => {
     const head = card.locator('button.ob-head');
     if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
     await card.getByRole('button', { name: 'Extend', exact: true }).click();
+  };
+  const pickDay = async (d = '7d') => {
     const modal = page.locator('.modal');
-    await modal.getByRole('button', { name: '24h' }).click();
+    await modal.getByRole('button', { name: d }).click();
     await modal.getByRole('button', { name: 'Extend', exact: true }).click();
   };
-  await extend();
-  const refusal = page.getByRole('dialog').getByRole('alert');
-  await expect(refusal).toHaveText(`Setup ${versionOf(NEWER)} is not enabled in "${teamName}". Ask an admin of "${teamName}" to enable Setup ${versionOf(NEWER)} and name who may give its mandates.`, { timeout: 30_000 });
-  await shot('s3-extend-refused');
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
-  expect((await mine()).map((m) => m.profileId), 'the mandate is as it was').toEqual([OLDER]);
+  const touch = async () => {
+    await page.getByRole('dialog').getByRole('button', { name: /with Touch ID$/ }).click();
+    await expect(page.getByTestId('change-done')).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  };
+  if (c.standsIn) {
+    await openExtend();
+    await expect(page.getByTestId('newer-waits')).toHaveText(`Setup ${versionOf(NEWER)} is available. An admin of "${teamName}" has to enable it first.`, { timeout: 30_000 });
+    await expect(page.locator('.modal').getByRole('button', { name: '30d' })).toBeVisible();
+    await expect(page.locator('.modal').getByRole('button', { name: '1y' }), 'only what this version allows').toHaveCount(0);
+    await shot('s3-extend-waits');
+    await pickDay();
+    await expect(page.getByTestId('extend-mandate'), 'only the end moves').toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('change-version')).toHaveCount(0);
+    await touch();
+    await page.waitForTimeout(4_000);
+    expect((await mine()).map((m) => m.profileId), 'extended on its own version').toEqual([OLDER]);
+  } else {
+    await openExtend();
+    await expect(page.locator('.modal').getByRole('alert')).toHaveText(`Setup ${versionOf(NEWER)} is not enabled in "${teamName}". Ask an admin of "${teamName}" to enable Setup ${versionOf(NEWER)} and name who may give its mandates.`, { timeout: 30_000 });
+    await expect(page.locator('.modal').getByRole('button', { name: 'Extend', exact: true })).toBeDisabled();
+    await shot('s3-extend-refused');
+    await page.locator('.modal').getByRole('button', { name: 'Cancel' }).click();
+    expect((await mine()).map((m) => m.profileId), 'the mandate is as it was').toEqual([OLDER]);
+  }
 
   // 3. The admin enables it, and the same Extend goes through: the mandate moves to the version this gateway ships now, and stays.
   await enable(NEWER);
-  await extend();
+  await openExtend();
+  await expect(page.getByTestId('newer-waits')).toHaveCount(0);
+  await pickDay('1y');
   await expect(page.getByTestId('change-version')).toContainText(versionOf(NEWER), { timeout: 30_000 });
-  await page.getByRole('dialog').getByRole('button', { name: /with Touch ID$/ }).click();
-  await expect(page.getByTestId('change-done')).toBeVisible({ timeout: 60_000 });
+  await touch();
   await until('the extended mandate is the active one', async () => { const m = await mine(); return m.length === 1 && m[0].profileId === NEWER ? true : undefined; }, 30_000);
   await page.waitForTimeout(4_000);
   expect((await mine()).map((m) => m.profileId)).toEqual([NEWER]);
