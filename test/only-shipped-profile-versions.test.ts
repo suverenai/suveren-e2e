@@ -18,7 +18,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
-import { profilesDirWithout } from '../src/helpers/local-profiles.js';
+import { changeProfileCopy, profilesDirWithout } from '../src/helpers/local-profiles.js';
 import { newestProfileId } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
@@ -28,6 +28,9 @@ const AS_URL = `http://localhost:${AS_PORT}`;
 const NEWER = newestProfileId('customers', PROFILES_DIR); // listed by the server only
 const OLDER_DIR = profilesDirWithout(PROFILES_DIR, (id) => id === NEWER || /\/records@/.test(id));
 const SHIPPED = newestProfileId('customers', OLDER_DIR);
+/** The same version on both sides, one word different in the gateway's copy. */
+const DIFFERS = newestProfileId('calendar', OLDER_DIR);
+changeProfileCopy(OLDER_DIR, DIFFERS);
 /** The shipped version before it: where a mandate given some time ago still is. */
 const BEFORE = newestProfileId('customers', profilesDirWithout(OLDER_DIR, (id) => id === SHIPPED));
 const KNOWN = Object.keys((JSON.parse(readFileSync(join(OLDER_DIR, 'index.json'), 'utf8')) as { profiles: Record<string, string> }).profiles);
@@ -124,7 +127,7 @@ describe('only profile versions this gateway ships (an older gateway, a newer se
     const r = await page('POST', '/api/mandate/sign', { ...GIVE, profile: NEWER });
     expect(r.status, JSON.stringify(r.body)).toBe(422);
     expect(r.body.code).toBe('gateway_outdated');
-    expect(r.body.message).toMatch(/^This mandate uses \w+ [\d.]+, which needs a newer gateway\. Update the gateway, then try again\.$/);
+    expect(r.body.message).toMatch(/^\w+ [\d.]+ needs a newer gateway\. Update the gateway, then try again\.$/);
     expect(await issued(), 'nothing was signed').toBe(before);
   });
 
@@ -133,6 +136,17 @@ describe('only profile versions this gateway ships (an older gateway, a newer se
     const r = await page('POST', '/api/mandate/sign', { ...GIVE, profile: 'records', limits: {}, scope: {} });
     expect(r.status, JSON.stringify(r.body)).toBe(422);
     expect(r.body.message).toMatch(/^\w+ needs a newer gateway\. Update the gateway, then try again\.$/);
+    expect(await issued(), 'nothing was signed').toBe(before);
+  });
+
+  it('the server and the gateway hold different copies of one version: refused, nothing signed, and the other areas still work', async () => {
+    const before = await issued();
+    for (const profile of ['calendar', DIFFERS]) {
+      const r = await page('POST', '/api/mandate/sign', { ...GIVE, profile, limits: {}, scope: {} });
+      expect(r.status, JSON.stringify(r.body)).toBe(422);
+      expect(r.body.code).toBe('profile_differs');
+      expect(r.body.message).toMatch(/^\w+ [\d.]+ on your Authority Server and on this gateway are not the same\. Nothing was given\. Ask your administrator to look at it\.$/);
+    }
     expect(await issued(), 'nothing was signed').toBe(before);
   });
 

@@ -21,7 +21,7 @@ import type pg from 'pg';
 import { ProcessManager } from '../../src/helpers/process-manager';
 import { e2ePort } from '../../src/helpers/ports';
 import { newSecret, startControlPlane, startMcpServer, PROFILES_DIR, type StackOptions } from '../../src/helpers/gateway-stack';
-import { profilesDirWithout } from '../../src/helpers/local-profiles';
+import { changeProfileCopy, profilesDirWithout } from '../../src/helpers/local-profiles';
 import { loadProfile, newestProfileId } from '../../src/helpers/profiles';
 import { connectDb, enrolmentCode, http, newPerson, show, until, stackFromEnv, type PhoneStack } from '../../src/helpers/phone-app';
 import { typeTitle } from '../../src/helpers/give-page';
@@ -38,6 +38,8 @@ const PASSWORD = 'correct horse battery staple 42';
 const PORTS = { cp: Number(process.env.HAP_E2E_SHIPPED_GW_CP_PORT ?? e2ePort(19746)), mcp: Number(process.env.HAP_E2E_SHIPPED_GW_MCP_PORT ?? e2ePort(19747)) };
 const gw = `http://localhost:${PORTS.cp}`;
 const NEWER = newestProfileId('delegation', PROFILES_DIR);
+/** The same version on the server and in the gateway, one word different. */
+const DIFFERS = newestProfileId('records', PROFILES_DIR);
 const versionOf = (id: string) => id.split('@')[1];
 
 let stack: PhoneStack;
@@ -58,6 +60,7 @@ test.beforeAll(async () => {
   db = await connectDb(stack);
   dir = mkdtempSync(join(tmpdir(), 'hap-e2e-shipped-'));
   olderDir = profilesDirWithout(PROFILES_DIR, (id) => id === NEWER);
+  changeProfileCopy(olderDir, DIFFERS);
   options = {
     dataDir: dir, ports: PORTS, secret: newSecret(), asUrl: stack.asUrl,
     extraEnv: { SUVEREN_DEVICE_KEYS: 'on', SUVEREN_DISABLE_AUTO_INTEGRATIONS: '1', SUVEREN_HELPER_APP: helper, SUVEREN_HELPER_ARGS: '--backend software --allow-any-caller' },
@@ -72,9 +75,9 @@ test.afterAll(async () => {
 
 /** An answer for every field the profile declares: its default, else its first allowed value. Read from the profile, so a new field needs no edit here. */
 function answersFor(id: string, schema: 'boundsSchema' | 'scopeSchema'): Record<string, string | number> {
-  const fields = (loadProfile(id, PROFILES_DIR)[schema] as { fields?: Record<string, { default?: string | number; enum?: string[]; type?: string; boundType?: { values?: string[] } }> } | undefined)?.fields ?? {};
+  const fields = (loadProfile(id, PROFILES_DIR)[schema] as { fields?: Record<string, { default?: string | number; enum?: string[]; type?: string; valuesFrom?: string; boundType?: { values?: string[] } }> } | undefined)?.fields ?? {};
   return Object.fromEntries(Object.entries(fields).filter(([k]) => k !== 'profile').map(([k, f]) => {
-    const v = f.default ?? f.enum?.[0] ?? f.boundType?.values?.[0] ?? (f.type === 'number' ? 1 : undefined);
+    const v = f.default ?? f.enum?.[0] ?? f.boundType?.values?.[0] ?? (f.valuesFrom === 'profiles' ? 'records' : undefined) ?? (f.type === 'number' ? 1 : undefined);
     if (v === undefined) throw new Error(`${id}: no default and no allowed value for ${k}; give this test an answer for it`);
     return [k, v];
   }));
@@ -121,6 +124,11 @@ test('an older gateway gives Setup under its own newest version; after its updat
   const fin = await fetch(`${gw}/auth/device/setup/finish`, { method: 'POST', headers, body: JSON.stringify({ setupId: started.setupId, enrolmentCode: await enrolmentCode(stack, db, p) }) });
   expect(fin.status, await fin.clone().text()).toBe(200);
   await unlockOnPage(page);
+
+  // A version whose copies differ is refused when the give is prepared, that is before any touch.
+  const differs = await fetch(`${gw}/api/mandate/prepare`, { method: 'POST', headers, body: JSON.stringify({ team: groupId, profile: DIFFERS, limits: answersFor(DIFFERS, 'boundsSchema'), scope: answersFor(DIFFERS, 'scopeSchema'), intent: 'x', mode: 'review', ttlSeconds: 3_600, title: 'x', discloseIdentity: false }) });
+  // (the account is in a team: the team's settings are asked after the copy is compared)
+  expect(await differs.json()).toMatchObject({ code: 'profile_differs' });
 
   // 1. The picker: the Setup card is offered, under the version this gateway ships.
   await goInPage(page, '/mandates?new=1');

@@ -78,3 +78,11 @@ export function profilesDirWithout(baseDir: string, leaveOut: (id: string) => bo
   writeFileSync(join(dir, 'index.json'), JSON.stringify({ ...index, profiles: Object.fromEntries(kept) }));
   return dir;
 }
+
+/** Changes one word in the copy of `id` under `dir` (a throwaway copy, never a checkout): the same version, other content. */
+export function changeProfileCopy(dir: string, id: string): void {
+  const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')) as { profiles: Record<string, string> };
+  const file = join(dir, index.profiles[id]);
+  const profile = JSON.parse(readFileSync(file, 'utf8')) as { description?: string };
+  writeFileSync(file, JSON.stringify({ ...profile, description: `${profile.description ?? ''} (edited)` }));
+}
