@@ -18,6 +18,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { ProcessManager } from '../src/helpers/process-manager.js';
 import { SPClient } from '../src/helpers/sp-client.js';
 import { ControlPlaneClient, newSecret, startControlPlane, startMcpServer, textOf, PROFILES_DIR, type StackOptions } from '../src/helpers/gateway-stack.js';
+import { loadProfile } from '../src/helpers/profiles.js';
 import { e2ePort } from '../src/helpers/ports.js';
 
 const AS_PORT = e2ePort(18575);
@@ -125,21 +126,40 @@ describe.skipIf(!available)('a team whose admin has not enabled the newest versi
     const agent = new Client({ name: 'team-version', version: '1.0.0' }, { capabilities: {} });
     await agent.connect(new SSEClientTransport(new URL(`http://localhost:${member.mcp}/sse`)));
     try {
-      const fields = (await import('../src/helpers/profiles.js')).loadProfile(`${P}/${expected}`, PROFILES_DIR) as { boundsSchema: { fields: Record<string, { type: string; default?: unknown; boundType?: { values?: string[] } }> }; scopeSchema: { fields: Record<string, { enum?: string[] }> } };
+      const fields = loadProfile(`${P}/${expected}`, PROFILES_DIR) as { boundsSchema: { fields: Record<string, { type: string; default?: unknown; boundType?: { values?: string[] } }> }; scopeSchema: { fields: Record<string, { enum?: string[] }> } };
       const limits = Object.fromEntries(Object.entries(fields.boundsSchema.fields).filter(([k]) => k !== 'profile').map(([k, f]) => [k, f.default ?? f.boundType?.values?.[0] ?? 1]));
       const scope = Object.fromEntries(Object.entries(fields.scopeSchema.fields).flatMap(([k, f]) => (f.enum ? [[k, f.enum[0]]] : [])));
+      const propose = async (): Promise<string> => {
+        const answer = textOf(await agent.callTool({ name: 'setup__create_mandate', arguments: { profile: 'purchase', limits, scope, intent: 'Why — buy paper.', mode: 'review', duration_hours: 2, title: 'Paper' } }));
+        const id = /Proposal ID: ([a-f0-9-]+)/.exec(answer)?.[1];
+        expect(id, answer).toBeTruthy();
+        return id!;
+      };
+      const approve = async (proposal: string): Promise<void> => {
+        const row = ((await as(member, 'GET', `/api/proposals?domain=${member.id}`)).body.proposals as Array<{ id: string; content: { hash: string } }>).find((p) => p.id === proposal);
+        const done = await as(member, 'POST', `/api/proposals/${proposal}/resolve`, { action: 'commit', domain: member.id, proposalContentHash: row?.content.hash });
+        expect(done.status, JSON.stringify(done.body)).toBeLessThan(300);
+      };
       const before = (await active(member)).map((m) => m.authorization_id);
-      const answer = textOf(await agent.callTool({ name: 'setup__create_mandate', arguments: { profile: 'purchase', limits, scope, intent: 'Why — buy paper.', mode: 'review', duration_hours: 2, title: 'Paper' } }));
-      const proposal = /Proposal ID: ([a-f0-9-]+)/.exec(answer)?.[1];
-      expect(proposal, answer).toBeTruthy();
-      const row = ((await as(member, 'GET', `/api/proposals?domain=${member.id}`)).body.proposals as Array<{ id: string; content: { hash: string } }>).find((p) => p.id === proposal);
-      const done = await as(member, 'POST', `/api/proposals/${proposal}/resolve`, { action: 'commit', domain: member.id, proposalContentHash: row?.content.hash });
-      expect(done.status, JSON.stringify(done.body)).toBeLessThan(300);
+      await approve(await propose());
       let made: Row | undefined;
       for (let i = 0; i < 60 && !made; i++) { await new Promise((r) => setTimeout(r, 500)); made = (await active(member)).find((m) => !before.includes(m.authorization_id)); }
       expect(made?.profileId).toBe(`${P}/${expected}`);
+
+      // The admin enables the newest between the proposal and the approval: the approval gives nothing, never another version than shown.
+      if (expected !== 'purchase@0.8') {
+        const waiting = await propose();
+        const count = await issued(member);
+        await enable(admin, 'purchase@0.8');
+        await approve(waiting);
+        const told = async () => textOf(await agent.callTool({ name: 'check-pending-commitments', arguments: { proposal_id: waiting } }));
+        let text = '';
+        for (let i = 0; i < 40 && !/Propose the mandate again/.test(text); i++) { await new Promise((r) => setTimeout(r, 500)); text = await told(); }
+        expect(text).toContain('Your team uses Purchasing 0.8 now, so this proposal no longer fits. Nothing was given. Propose the mandate again.');
+        expect(await issued(member), 'nothing was signed').toBe(count);
+      }
     } finally { await agent.close().catch(() => {}); }
-  }, 90_000);
+  }, 120_000);
 
   it('a newer version that restricts something: the older one never stands in, and nothing is signed until the admin saved', async () => {
     expect(await serverHas(admin, 'calendar@0.7')).toBe(false);
@@ -166,5 +186,20 @@ describe.skipIf(!available)('a team whose admin has not enabled the newest versi
       expect(ok.status, JSON.stringify(ok.body)).toBe(200);
       await stays(who, ok.body.authorizationId, 'delegation@0.7');
     }
+  }, 60_000);
+
+  it('a member the newest settings no longer name cannot extend, although the older settings still name everyone', async () => {
+    const old = (await active(member)).find((m) => m.profileId === `${P}/delegation@0.6`)!;
+    const renew = (who: Person, id: string) => page(who, 'POST', '/api/mandate/renew', { authorizationId: id, profileId: `${P}/delegation@0.6`, groupId: team, bounds: { profile: `${P}/delegation@0.6`, ...SETUP.limits }, context: SETUP.scope, intent: SETUP.intent, mode: 'review', domain: who.id, ttlSeconds: 30 * DAY });
+    expect((await renew(member, old.authorization_id)).status, 'the newer version only adds: its own version goes on').toBe(200);
+    const put = await as(admin, 'PUT', `/api/groups/${team}/profile-config/${encodeURIComponent(`${P}/delegation@0.7`)}`, { approvers: [], grantors: [admin.id] });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const count = await issued(member);
+    const r = await renew(member, old.authorization_id);
+    expect(r.status).toBe(422);
+    expect(r.body).toMatchObject({ code: 'not_a_grantor', message: 'Only the people your team named for Setup can give this mandate. Ask a team admin to add you.' });
+    expect(await issued(member)).toBe(count);
+    const admins = (await active(admin)).find((m) => m.profileId === `${P}/delegation@0.6`)!;
+    expect((await renew(admin, admins.authorization_id)).status).toBe(200);
   }, 60_000);
 });
